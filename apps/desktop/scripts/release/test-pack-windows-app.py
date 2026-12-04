@@ -104,6 +104,23 @@ class PackTests(unittest.TestCase):
         self.refused("already exists", out=existing)
         self.assertEqual(existing.read_bytes(), b"kept")
 
+    def test_a_python_that_cannot_see_junctions_is_refused(self):
+        # The script run as itself, by a Python whose os.path has no isjunction (older than 3.12).
+        older = ("import os.path, runpy, sys; del os.path.isjunction; sys.argv = sys.argv[1:]; "
+                 "runpy.run_path(sys.argv[0], run_name='__main__')")
+        out = self.tmp / "voice-windows-x64.zip"
+        result = subprocess.run([sys.executable, "-I", "-c", older, str(SCRIPT), str(self.release), "x64", str(self.runtime), str(out)],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("cannot tell a junction from a folder", result.stderr)
+        self.assertFalse(out.exists())
+
+    @unittest.skipIf(os.name == "nt", "named pipes in the file system are POSIX only")
+    def test_any_other_kind_of_entry_in_the_app_is_refused(self):
+        os.mkfifo(self.release / "win-unpacked" / "resources" / "pipe")
+        out = self.refused("is not a file or folder")
+        self.assertFalse(out.exists())
+
     def test_other_arguments_are_refused(self):
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), str(self.release), "ia32", str(self.runtime), str(self.tmp / "o.zip")],
                                 capture_output=True, text=True, check=False)

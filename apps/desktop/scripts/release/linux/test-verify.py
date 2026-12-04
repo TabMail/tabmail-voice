@@ -158,6 +158,28 @@ class ReleaseTests(unittest.TestCase):
                     verify(self.package, self.app, 'arm64', recheck=True)
         helper.chmod(0o755)
 
+    def test_a_desktop_entry_without_its_launch_argument_or_icon_is_refused(self):
+        desktop = self.payload / 'usr/share/applications/ai.tabmail.voice.desktop'
+        for content in [b'Icon=tabmail-voice\nExec=tabmail-voice\n', b'Exec=tabmail-voice --ozone-platform=x11\n']:
+            desktop.write_bytes(content)
+            self.build()
+            for recheck in [False, True]:
+                with self.subTest(content=content, recheck=recheck):
+                    with self.assertRaisesRegex(ValueError, 'Desktop identity or launch arguments missing'):
+                        verify(self.package, self.app, 'arm64', recheck=recheck)
+
+    def test_a_wrong_extension_uuid_is_refused_even_when_the_checkout_has_it_too(self):
+        """The UUID is checked on its own: the package's metadata.json equals the checkout's, both wrong."""
+        wrong = b'{"uuid":"another@example.invalid"}'
+        (self.app / 'native/linux/gnome/voice-caret@tabmail.ai/metadata.json').write_bytes(wrong)
+        for prefix in ['usr/share/gnome-shell/extensions', 'opt/TabMail Voice/resources/linux/gnome']:
+            (self.payload / prefix / 'voice-caret@tabmail.ai/metadata.json').write_bytes(wrong)
+        self.build()
+        for recheck in [False, True]:
+            with self.subTest(recheck=recheck):
+                with self.assertRaisesRegex(ValueError, 'Wrong GNOME extension UUID'):
+                    verify(self.package, self.app, 'arm64', recheck=recheck)
+
     def test_world_writable_files_are_refused(self):
         for name in [verifier.SOURCES, verifier.KEYRING, 'opt/TabMail Voice/resources/helpers/voice-linux']:
             with self.subTest(name=name):

@@ -94,6 +94,22 @@ def misplaced_expressions(text):
     return [line for line in text.split("\n") if "${{" in line and not EXPRESSION_LINE.fullmatch(line)]
 
 
+# YAML forms that would let an expression reach a run script without `${{` on the script's own line: an anchor or
+# alias (an allowed value aliased into `run:`), a merge key, and a double-quoted escape (`"\\u0024{{ ... }}"`, which YAML
+# decodes before GitHub evaluates it). The workflow uses none of them, so each is refused anywhere in the raw text.
+HIDING_FORMS = re.compile(r"""^\s*(- )?([^\s#'"][^:#]*:\s+)?[&*][^\s]|<<:|\\[uUx]""")
+# Running a received file: an interpreter given one, or one run as a command. Received files are under
+# $RUNNER_TEMP/in, then copied to $RUNNER_TEMP/out ($in and $out in the scripts), and the bundle is $BUNDLE.
+RECEIVED = r'"?\$(\{?RUNNER_TEMP\}?/(in|out)|\{?in\}?|\{?out\}?|\{?BUNDLE\}?)\b'
+RUNS_RECEIVED = re.compile(rf"(^|[;&|(`]|\$\(|\s)(python3?|bash|sh|zsh|node|perl|ruby|pwsh|source|exec|env|\.)(\s+-\S+)*\s+{RECEIVED}"
+                           rf"|^\s*{RECEIVED}", re.M)
+
+
+def hiding_forms(text):
+    """Every raw line holding a YAML anchor, alias, merge key or escape."""
+    return [line for line in text.split("\n") if HIDING_FORMS.search(line)]
+
+
 def jobs(all_lines):
     """Each job's lines, keyed by its name."""
     start = all_lines.index("jobs:")
@@ -201,6 +217,23 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
         for allowed in ("          TAG: ${{ github.ref_name }}", "      - path: ${{ runner.temp }}/in",
                         "  group: build-unsigned-${{ github.ref }}"):
             self.assertEqual(misplaced_expressions(allowed), [], allowed)
+
+    def test_no_yaml_anchor_alias_or_escape_can_carry_an_expression_into_a_script(self):
+        self.assertEqual(hiding_forms(self.text), [])
+        cases = {
+            "an anchor": "          TAG: &tag ${{ github.ref_name }}\n",
+            "an alias": "        run: *tag\n",
+            "an aliased list item": "      - *steps\n",
+            "a merge key": "        env:\n          <<: *env\n",
+            "a unicode escape": '        run: "echo \\u0024{{ github.ref_name }}"\n',
+            "a long unicode escape": '        run: "echo \\U00000024{{ github.ref_name }}"\n',
+            "a hex escape": '        run: "echo \\x24{{ github.ref_name }}"\n',
+        }
+        for name, fixture in cases.items():
+            with self.subTest(name):
+                self.assertEqual(len(hiding_forms(fixture)), 1, fixture)
+        for allowed in ('          cp "$in/a" "$out/"', "          make && echo done 2>&1", '          ls "$RUNNER_TEMP"/out/*'):
+            self.assertEqual(hiding_forms(allowed), [], allowed)
 
     def test_no_step_or_job_runs_on_a_condition_or_continues_on_error(self):
         for line in self.lines:
@@ -356,6 +389,20 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
                         "--appimage-extract", "ditto", "chmod"):
             self.assertNotIn(command, text)
         self.assertNotIn("setup-node", text)
+        # apt and dpkg in any form (dpkg-deb, which only reads, is the recheck's, inside verify.py).
+        self.assertIsNone(re.search(r"\bapt(-get)?\b|\bdpkg\b(?!-deb)", text))
+        self.assertEqual(RUNS_RECEIVED.findall(text), [])
+
+    def test_a_received_file_run_in_any_form_is_found(self):
+        for line in ('          python3 "$RUNNER_TEMP/in/x.py"', '          bash -e "$in/x.sh"', "          sh $out/x",
+                     '          node "${RUNNER_TEMP}/in/x.js"', '          . "$BUNDLE"', '          "$RUNNER_TEMP/in/TabMail.AppImage" --version',
+                     '          "$in/x"', "          x=$(sh $in/x)", "          true && perl $in/x", "          env $in/x"):
+            with self.subTest(line):
+                self.assertIsNotNone(RUNS_RECEIVED.search(line), line)
+        for line in ('          python3 -I "$checks/verify.py" --recheck "$RUNNER_TEMP/in/x.deb" apps/desktop x64',
+                     '          cp "$in/x.zip" "$out/y.zip"', '          cp "$BUNDLE" "$RUNNER_TEMP/out/z.jsonl"'):
+            with self.subTest(line):
+                self.assertIsNone(RUNS_RECEIVED.search(line), line)
 
     def test_the_attest_job_receives_each_file_by_name_and_checks_it_before_attesting(self):
         attest_steps = steps(self.jobs["attest"])
@@ -427,6 +474,14 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
         for line in uses:
             reference = line.split("@", 1)[1].split(" ", 1)[0] if "@" in line else ""
             self.assertRegex(reference, r"^[0-9a-f]{40}$", line)
+
+    def test_the_tag_check_and_the_attest_job_check_out_the_whole_history(self):
+        """The tag check asks whether the tag is on main, and the release notes read the log since the last
+        release: both need every commit, not the shallow default."""
+        for job in ("check-tag", "attest"):
+            checkout = step_named(self.jobs[job], "Check out the tagged commit")
+            self.assertIn("fetch-depth: 0", [line.strip() for line in checkout.split("\n")], job)
+        self.assertEqual(self.body.count("fetch-depth:"), 2)
 
     def test_every_checkout_drops_its_credentials(self):
         stripped = [line.strip() for line in self.lines]

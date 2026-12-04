@@ -36,7 +36,7 @@ def fail(message):
 def kind(path):
     """'file' or 'dir' for a plain file or folder (never through a link or junction), otherwise None."""
     mode = os.lstat(path).st_mode
-    if stat.S_ISLNK(mode) or (hasattr(os.path, "isjunction") and os.path.isjunction(path)):
+    if stat.S_ISLNK(mode) or os.path.isjunction(path):
         return None
     if stat.S_ISREG(mode):
         return "file"
@@ -76,6 +76,9 @@ def write(archive, name, path):
 def main(argv):
     if len(argv) != 5 or argv[2] not in APPS:
         fail("usage: pack-windows-app.py <release folder> x64|arm64 <vc_redist.exe> <out.zip>")
+    # Python 3.12 added the junction check; an older one could not tell a junction from a folder.
+    if not hasattr(os.path, "isjunction"):
+        fail("this Python cannot tell a junction from a folder; run it with Python 3.12 or later")
     app = Path(argv[1]).absolute() / APPS[argv[2]]
     runtime, out = Path(argv[3]).absolute(), Path(argv[4]).absolute()
     if not os.path.lexists(app) or kind(app) != "dir":

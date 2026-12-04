@@ -31,18 +31,34 @@ an unrecorded ref cannot be checked against the source by anyone else.
     signed, so these are the shipped bytes (ADR-DESK-058, ADR-DESK-059).
   Each has offline tests beside it (`test-*.py`, `test-*.cjs`), each refusal beside the built app
   passing; vitest does not run them (it includes only `test/`), the release's checks job does.
-- The workflow is `.github/workflows/build-unsigned.yml`. A tag check (`check-release-tag.py`: vX.Y.Z,
-  on main, `apps/desktop/package.json`'s version) and the app's own checks run before any build. Each
-  platform builds in its own job with read-only access and hands on exactly its files with each one's
-  SHA-256; the Mac apps are packed with `ditto`, the Windows app and its runtime installer with
-  `pack-windows-app.py`. A last job, which builds nothing, checks it received exactly those files
-  (`check-release-artifacts.py`), rechecks the Linux packages against the tag's files without
-  installing or running them (`verify.py --recheck`), then attests and publishes. Its own rules (no
-  expression in a run script, every action pinned to a full commit, exact runner labels and
-  toolchain, no step condition) are tested by `test-build-unsigned-workflow.py`.
 
 **Consequences:**
 - Anyone can check that a shipped file was built from a given commit by this workflow.
 - A check that needs the signature (the Developer ID, notarization, the hardened runtime, the
   installer's signature) runs where the signing does, after these.
 - A failed release build is fixed by a new version; a tag is never moved.
+
+**Amendment 2026-12-04 — the release build workflow.** The workflow is
+`.github/workflows/build-unsigned.yml`.
+- A tag check (`check-release-tag.py`: vX.Y.Z, on main, `apps/desktop/package.json`'s version) and
+  the app's own checks run before any build.
+- Each platform builds in its own job with read-only access (`contents: read`, no secret, no
+  environment, no cache) and hands on exactly its files with each one's SHA-256. The Mac apps are
+  packed with `ditto`, the Windows app and its runtime installer with `pack-windows-app.py`. The
+  Linux release checks' suites (`linux/test-*`) run in the Linux build jobs, beside the packages they
+  check; the checks job runs the others.
+- A last job, `attest`, builds nothing. It checks it received exactly those files
+  (`check-release-artifacts.py`), rechecks the Linux packages against the tag's files without
+  installing or running them (`verify.py --recheck`), then attests and publishes. It is the one job
+  that holds write access: `contents: write` to create the pre-release, `id-token: write` and
+  `attestations: write` to attest. So "holds no credential" above means the build jobs; the attest
+  job holds no secret, only the run's own token and OIDC identity.
+- The files it publishes, which the signing run relies on: each `voice-<platform>-<arch>.zip` it
+  received as `TabMail-Voice-<version>-<platform>-<arch>-unsigned.zip` (macOS arm64, x64 and
+  universal; Windows x64 and arm64), the Linux `.deb` and AppImage files under their shipped names,
+  `THIRD_PARTY_LICENSES.md` and `THIRD_PARTY_NOTICES.md`, and the attestation bundle as
+  `TabMail-Voice-<version>-unsigned.attestation.jsonl`.
+- A failed run of a tag may run again while that tag has no Release; once its pre-release exists,
+  `gh release create` refuses a second, and a fix is a new version (the tag is never moved).
+- Its own rules (no expression in a run script, every action pinned to a full commit, exact runner
+  labels and toolchain, no step condition) are tested by `test-build-unsigned-workflow.py`.

@@ -10,6 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { findFile, parseUpdateInfo, resolveFiles } from "electron-updater/out/providers/Provider.js";
 import { describe, expect, test } from "vitest";
 
@@ -21,15 +22,15 @@ const FEEDS = {
 } as const;
 
 function feed(name: keyof typeof FEEDS): string {
-  return readFileSync(new URL(`feeds/${FEEDS[name].file}`, import.meta.url), "utf8");
+  return readFileSync(join(__dirname, "feeds", FEEDS[name].file), "utf8");
 }
 
 /** The file an updater would download, as electron-updater picks it from the feed at `folder`. */
 function picked(raw: string, folder: string, extension: string, not?: string[]) {
   const base = new URL(`${CDN}/${folder}/`);
-  const info = parseUpdateInfo(raw, "feed", base.href);
+  const info = parseUpdateInfo(raw, "feed", base);
   const file = findFile(resolveFiles(info, base), extension, not);
-  if (file === undefined) throw new Error(`no ${extension} in the feed`);
+  if (file == null) throw new Error(`no ${extension} in the feed`);
   return { info, file };
 }
 
