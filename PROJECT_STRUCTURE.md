@@ -24,7 +24,7 @@ Every file, folder and what it holds: [the file tree](Companion/Memory/Current/0
 ```
 apps/desktop/
 ├── resources/           Icons, tray images, DMG background, entitlements; Linux apt source and keys (ADR-DESK-058); Windows installer.nsh, the VC++ runtime (ADR-DESK-057)
-├── scripts/             build-native (macOS SwiftPM, Windows CMake), memory-helper (ADR-DESK-061), third-party-notices, home-folder, gen-registries, swift-errors.sh, preview/
+├── scripts/             build-native (macOS SwiftPM, Windows CMake), memory-helper (ADR-DESK-061), third-party-notices, home-folder, gen-registries, swift-errors.sh, preview/, release/ (a built app's checks before a release hands it on, ADR-DESK-068)
 ├── native/shared/       rust/ (the ONE home of logic the helpers share, ADR-DESK-054), context/, dictionary/ (the word list screen terms are judged by, its generator and cases, ADR-DESK-038), browser-pages/ (real browser editors the Linux and Windows helpers are read against in the test machines), microphone/, privacy/ (redactors.json, ADR-DESK-046/047): cases every helper runs
 ├── native/memory/       native-fts.json, the tabmail-native-fts commit `voice-memory` is built from (ADR-DESK-061)
 ├── native/macos/        SwiftPM helpers voice-hotkey, voice-macos, voice-microphone, voice-screen-reader, voice-field-reader (ADR-DESK-044)
@@ -43,7 +43,7 @@ What a new file, target or name must match (the folders' rules are ADR-DESK-044'
 |---|---|---|
 | TypeScript files and folders | camelCase; an entry point is `index`; no file repeats its folder's name; a platform's own code in a `macos/` or `windows/` folder | `audioCapture.ts`, `native/helperClient.ts`, `agent/chat.ts`, `native/macos/system.ts` |
 | TypeScript tests | The module's name and folder under `test/`, ending `.test.ts`; shared stand-ins in `test/support/` | `test/main/audioCapture.test.ts`, `test/support/fakeHelper.mjs` |
-| Scripts | kebab-case `.mts` (Node runs them directly); a platform's in its folder | `scripts/build-native.mts`, `scripts/macos/build-native.mts` |
+| Scripts | kebab-case `.mts` (Node runs them directly); a platform's in its folder; a release check in another language is kebab-case too, its test `test-<name>` beside it, except a Python module its test imports (snake_case) | `scripts/build-native.mts`, `scripts/macos/build-native.mts`, `scripts/release/check-app.py`, `scripts/release/linux/verify.py` |
 | TypeScript names | Types, classes and React components PascalCase; functions, variables and every constant camelCase (no `SCREAMING_CASE`, `config.ts` included); an error class ends `Error`; a number in `config.ts` says its unit in its comment, and is milliseconds where it is a time | `SessionAudioCapture`, `MicrophoneError`, `microphoneStartTimeout` |
 | Helper executables | kebab-case, `voice-<what>` (`.exe` on Windows); the name is also the helper's name in the log; one built from another repository is renamed so (`voice-memory`, Thunderbird's `fts_helper`) | `voice-hotkey`, `voice-macos`, `voice-microphone`, `voice-screen-reader`, `voice-field-reader`, `voice-memory`, `voice-windows.exe`, `voice-microphone.exe` |
 | Swift targets | PascalCase: `Voice<What>` (the executable, only its `main.swift`) over `Voice<What>Kit` (the library), tested by `Voice<What>KitTests` | `VoiceMicrophone`, `VoiceMicrophoneKit`, `VoiceMicrophoneKitTests` |

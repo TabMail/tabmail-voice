@@ -31,6 +31,12 @@ export default tseslint.config(
     },
   },
   {
+    // A release's checks of a built app run as CommonJS, under Node or the app's own Electron (ADR-DESK-068).
+    files: ["scripts/release/**/*.cjs"],
+    languageOptions: { sourceType: "commonjs" },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
+  {
     // A request to TabMail's servers goes through `liveTransport` (src/core/backend/http.ts), which
     // never follows a redirect: the requests carry the access token or the refresh token.
     files: ["src/**"],
