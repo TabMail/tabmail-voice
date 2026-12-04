@@ -37,6 +37,8 @@ concurrency:
 
 env:
   NODE_VERSION: "v24.22.1"
+  # The Windows packer needs Python 3.12 or later; the runner image's own python is not pinned.
+  PYTHON_VERSION: "3.14.10"
   RUSTC_VERSION: "rustc 1.97.1 (8bab26f4f 2026-07-14)"
   XCODE_APP: "/Applications/Xcode_26.5.app"
   XCODE_VERSION: "Xcode 26.5"
@@ -252,12 +254,22 @@ jobs:
           architecture: x64
           package-manager-cache: false
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.14.10
+          architecture: x64
+
       - name: Check the toolchain
         shell: bash
         run: |
           set -euo pipefail
           [ "$(node -v)" = "$NODE_VERSION" ] || {
             echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          [ "$(python -c 'import platform; print(platform.python_version())')" = "$PYTHON_VERSION" ] || {
+            echo "::error::Python $PYTHON_VERSION is required"
             exit 1
           }
           cd apps/desktop/native/shared/rust
@@ -323,12 +335,22 @@ jobs:
           architecture: arm64
           package-manager-cache: false
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.14.10
+          architecture: arm64
+
       - name: Check the toolchain
         shell: bash
         run: |
           set -euo pipefail
           [ "$(node -v)" = "$NODE_VERSION" ] || {
             echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          [ "$(python -c 'import platform; print(platform.python_version())')" = "$PYTHON_VERSION" ] || {
+            echo "::error::Python $PYTHON_VERSION is required"
             exit 1
           }
           cd apps/desktop/native/shared/rust
