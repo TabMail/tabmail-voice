@@ -1,0 +1,10 @@
+version: 1.2.3
+files:
+  - url: TabMail-Voice-1.2.3-arm64.zip
+    sha512: pbgezY//T9kbAqIRamrrqGOcWUML5Kzof9yaeg76N11KOenGR8yLrKLXcAuMuoWBES0yAEoUQINocWiuQbuaPw==
+    size: 1280
+  - url: TabMail-Voice-latest-arm64.dmg
+    sha512: Q91AWfsoc2vM5j7ir5ieb5ZlFqKZ+X6v2eG7vWNIg2hRK43a9Zm9SLtbMEEnBNWOVwCVq3FTFaZ4X2mG/5Pynw==
+    size: 1296
+path: TabMail-Voice-1.2.3-arm64.zip
+sha512: pbgezY//T9kbAqIRamrrqGOcWUML5Kzof9yaeg76N11KOenGR8yLrKLXcAuMuoWBES0yAEoUQINocWiuQbuaPw==

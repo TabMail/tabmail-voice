@@ -334,7 +334,7 @@ clean.
   `mac.x64ArchFiles` lets it keep the two single-architecture binaries as they are.
 - The release (`tabmail-release-helpers/voice/release-mac.sh`) builds, notarizes, verifies and
   publishes all three, each in its own CDN folder (`macos-<arch>`); the universal app is a DMG
-  alone, with no ZIP and no feed.
+  alone, with no ZIP and no feed. *(Amended by ADR-DESK-068, 2026-12-04: each app is built unsigned from the release tag by this repository's workflow, checked there with `scripts/release/check-app.py`, and signed and notarized later from the attested file.)*
 
 **Consequences:**
 - Nobody here has an Intel Mac: the x64 app is checked under Rosetta on Apple silicon, the same

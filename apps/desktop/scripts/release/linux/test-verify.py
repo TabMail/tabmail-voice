@@ -112,6 +112,7 @@ class ReleaseTests(unittest.TestCase):
             ('not conffiles', another_conffile),
             ('not conffiles', lambda: conffiles.write_text(f'/{verifier.SOURCES}\n')),
             ('not conffiles', lambda: conffiles.write_text(f'/{verifier.KEYRING}\n')),
+            ('not conffiles', lambda: (another_conffile(), conffiles.write_text(f'/{verifier.SOURCES}\n/{verifier.KEYRING}\n/etc/other.conf\n'))),
         ]
         for index, (error, change) in enumerate(cases):
             with self.subTest(case=index, error=error):
@@ -123,6 +124,61 @@ class ReleaseTests(unittest.TestCase):
                 self.build()
                 with self.assertRaisesRegex(ValueError, error):
                     verify(self.package, self.app, 'arm64')
+
+    def test_the_recheck_needs_no_build(self):
+        """The attest job's recheck: the tag's checkout has no dist/, so the helpers are only present and
+        executable; everything else the checkout holds is compared byte for byte."""
+        self.build()
+        shutil.rmtree(self.app / 'dist')
+        with self.assertRaises(FileNotFoundError):
+            verify(self.package, self.app, 'arm64')
+        self.assertEqual(len(verify(self.package, self.app, 'arm64', recheck=True)), 15)
+
+    def test_the_recheck_refuses_another_keyring_source_or_extension(self):
+        cases = [(verifier.KEYRING, self.keyring + b' and an extra key'), (verifier.SOURCES, b'Types: deb\nURIs: http://example.invalid\n'),
+                 ('usr/share/gnome-shell/extensions/voice-caret@tabmail.ai/extension.js', b'stale'),
+                 ('usr/share/icons/hicolor/256x256/apps/tabmail-voice.png', b'another icon')]
+        for name, content in cases:
+            with self.subTest(name=name):
+                path = self.payload / name
+                original = path.read_bytes()
+                path.write_bytes(content)
+                self.build()
+                with self.assertRaisesRegex(ValueError, 'differs from build'):
+                    verify(self.package, self.app, 'arm64', recheck=True)
+                path.write_bytes(original)
+
+    def test_the_recheck_still_refuses_a_helper_that_is_writable_or_not_executable(self):
+        helper = self.payload / 'opt/TabMail Voice/resources/helpers/voice-linux'
+        for mode, error in [(0o777, 'World-writable payload'), (0o644, 'Helper is not executable')]:
+            with self.subTest(error=error):
+                helper.chmod(mode)
+                self.build()
+                with self.assertRaisesRegex(ValueError, error):
+                    verify(self.package, self.app, 'arm64', recheck=True)
+        helper.chmod(0o755)
+
+    def test_a_desktop_entry_without_its_launch_argument_or_icon_is_refused(self):
+        desktop = self.payload / 'usr/share/applications/ai.tabmail.voice.desktop'
+        for content in [b'Icon=tabmail-voice\nExec=tabmail-voice\n', b'Exec=tabmail-voice --ozone-platform=x11\n']:
+            desktop.write_bytes(content)
+            self.build()
+            for recheck in [False, True]:
+                with self.subTest(content=content, recheck=recheck):
+                    with self.assertRaisesRegex(ValueError, 'Desktop identity or launch arguments missing'):
+                        verify(self.package, self.app, 'arm64', recheck=recheck)
+
+    def test_a_wrong_extension_uuid_is_refused_even_when_the_checkout_has_it_too(self):
+        """The UUID is checked on its own: the package's metadata.json equals the checkout's, both wrong."""
+        wrong = b'{"uuid":"another@example.invalid"}'
+        (self.app / 'native/linux/gnome/voice-caret@tabmail.ai/metadata.json').write_bytes(wrong)
+        for prefix in ['usr/share/gnome-shell/extensions', 'opt/TabMail Voice/resources/linux/gnome']:
+            (self.payload / prefix / 'voice-caret@tabmail.ai/metadata.json').write_bytes(wrong)
+        self.build()
+        for recheck in [False, True]:
+            with self.subTest(recheck=recheck):
+                with self.assertRaisesRegex(ValueError, 'Wrong GNOME extension UUID'):
+                    verify(self.package, self.app, 'arm64', recheck=recheck)
 
     def test_world_writable_files_are_refused(self):
         for name in [verifier.SOURCES, verifier.KEYRING, 'opt/TabMail Voice/resources/helpers/voice-linux']:
@@ -310,6 +366,47 @@ class AppImageTests(unittest.TestCase):
                     verifier.main([str(package), str(self.app), 'arm64', *flags])
                 self.assertEqual(json.loads(output.getvalue()), {'files': {'opt/TabMail Voice/tabmail-voice': 'sha256'}, 'installedPayloadVerified': installed})
                 self.assertEqual(calls, [(package.resolve(), self.app.resolve(), 'arm64', installed)])
+
+    def test_the_recheck_reads_the_appimage_and_never_runs_it(self):
+        def refuse(*args, **kwargs):
+            raise AssertionError('the recheck ran a command')
+        path, _ = self.appimage()
+        with patch('subprocess.run', refuse), patch('subprocess.Popen', refuse):
+            size = verifier.recheck_appimage(path, self.app, 'arm64')
+            self.assertEqual(size, verifier.embedded_blockmap_size(path))
+            cases = [
+                ('Unexpected AppImage name', lambda path: path.rename(path.with_name('TabMail-Voice-1.2.4-linux-arm64.AppImage'))),
+                ('not the static one', lambda path: path.write_bytes(elf(0xB7, True) + path.read_bytes()[len(elf(0xB7, False)):])),
+                ('architecture mismatch', lambda path: path.write_bytes(elf(0x3E, False) + path.read_bytes()[len(elf(0xB7, False)):])),
+                ('no embedded block map', lambda path: path.write_bytes(elf(0xB7, False) + b'squashfs')),
+            ]
+            for error, change in cases:
+                with self.subTest(error=error):
+                    path, _ = self.appimage()
+                    renamed = change(path)
+                    path = renamed if isinstance(renamed, Path) else path
+                    with self.assertRaisesRegex(ValueError, error):
+                        verifier.recheck_appimage(path, self.app, 'arm64')
+
+    def test_the_command_line_rechecks_without_installing_or_extracting(self):
+        calls = []
+
+        def verify(package, app, arch, installed=False, recheck=False):
+            calls.append((package, app, arch, installed, recheck))
+            return {'opt/TabMail Voice/tabmail-voice': 'sha256'}
+        package = self.root / 'TabMail-Voice-1.2.3-linux-arm64.deb'
+        output = io.StringIO()
+        with patch.object(verifier, 'verify', verify), contextlib.redirect_stdout(output):
+            verifier.main(['--recheck', str(package), str(self.app), 'arm64'])
+        self.assertEqual(json.loads(output.getvalue()), {'files': {'opt/TabMail Voice/tabmail-voice': 'sha256'}, 'recheck': True})
+        self.assertEqual(calls, [(package.resolve(), self.app.resolve(), 'arm64', False, True)])
+        path, _ = self.appimage()
+        output = io.StringIO()
+        with patch('subprocess.run', None), contextlib.redirect_stdout(output):
+            verifier.main(['--recheck', '--appimage', str(path), str(self.app), 'arm64'])
+        self.assertEqual(json.loads(output.getvalue()), {'appImage': path.name, 'blockMapSize': verifier.embedded_blockmap_size(path)})
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            verifier.main(['--recheck', '--installed', str(package), str(self.app), 'arm64'])
 
     def test_a_wrong_appimage_is_refused_whole(self):
         def failed(command, **kwargs):

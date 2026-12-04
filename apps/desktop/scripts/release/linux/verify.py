@@ -1,7 +1,12 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""Verify a real Debian artifact against the built source, then its installed payload."""
+"""Verify a real Debian artifact against the built source, then its installed payload.
+
+With --recheck (the release build's attest job, which builds nothing and runs nothing from the packages), only what
+reading the files can show: the .deb's control fields, its two conffiles, no world-writable entry, and its keyring,
+apt source, GNOME extension and icons byte-equal to the checkout's files (the helpers, which only a build makes, only
+present and executable); the AppImage's name, static runtime and block map, never extracted."""
 import argparse
 import hashlib
 import json
@@ -26,7 +31,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def verify(package, app, arch, installed=False):
+def verify(package, app, arch, installed=False, recheck=False):
     expected_arch = {'x64': 'amd64', 'arm64': 'arm64'}[arch]
     version = json.loads((app / 'package.json').read_text())['version']
     for field, expected in [('Package', 'tabmail-voice'), ('Architecture', expected_arch), ('Version', version)]:
@@ -46,7 +51,7 @@ def verify(package, app, arch, installed=False):
         KEYRING: app / 'resources/linux/tabmail-voice-archive-keyring.gpg',
     }
     for name in HELPERS:
-        expected[f'opt/TabMail Voice/resources/helpers/{name}'] = app / 'dist/helpers' / name
+        expected[f'opt/TabMail Voice/resources/helpers/{name}'] = None if recheck else app / 'dist/helpers' / name
     for name in ['extension.js', 'metadata.json']:
         source = app / 'native/linux/gnome' / extension / name
         for prefix in ['usr/share/gnome-shell/extensions', 'opt/TabMail Voice/resources/linux/gnome']:
@@ -95,7 +100,8 @@ def verify(package, app, arch, installed=False):
     # dpkg keeps a user's edit or removal of a conffile across upgrades, and the source and its keys
     # as conffiles share one lifetime: `apt remove` never leaves the source without its keys.
     conffiles = subprocess.run(['dpkg-deb', '--info', str(package), 'conffiles'], capture_output=True, text=True)
-    if conffiles.returncode != 0 or not {f'/{SOURCES}', f'/{KEYRING}'} <= set(conffiles.stdout.splitlines()):
+    # Exactly these two: fpm makes every file under /etc a conffile, and the package has no other.
+    if conffiles.returncode != 0 or sorted(conffiles.stdout.splitlines()) != sorted([f'/{SOURCES}', f'/{KEYRING}']):
         raise ValueError('The apt source and keyring are not conffiles')
     if installed:
         for name, checksum in found.items():
@@ -180,6 +186,15 @@ def check_appimage_payload(root, app, version):
     return found
 
 
+def recheck_appimage(appimage, app, arch):
+    """What reading the AppImage shows, for a job that must not run it: its name, its runtime and its block map."""
+    version = json.loads((app / 'package.json').read_text())['version']
+    if appimage.name != appimage_name(version, arch):
+        raise ValueError(f'Unexpected AppImage name: {appimage.name}')
+    check_runtime(appimage, arch)
+    return embedded_blockmap_size(appimage)
+
+
 def verify_appimage(appimage, app, arch):
     """Verify a real AppImage against the built source: its runtime, its block map, and what it
     holds, extracted by its own runtime (which needs no FUSE for that)."""
@@ -200,8 +215,15 @@ def main(argv=None):
     parser.add_argument('arch', choices=['x64', 'arm64'])
     parser.add_argument('--installed', action='store_true')
     parser.add_argument('--appimage', action='store_true', help='the package is the AppImage')
+    parser.add_argument('--recheck', action='store_true', help='read the package only, against the checkout')
     args = parser.parse_args(argv)
-    if args.appimage:
+    if args.recheck and args.installed:
+        parser.error('--recheck reads the package only; it cannot check an installed payload')
+    if args.recheck and args.appimage:
+        print(json.dumps({'appImage': args.package.name, 'blockMapSize': recheck_appimage(args.package.resolve(), args.app.resolve(), args.arch)}, indent=2))
+    elif args.recheck:
+        print(json.dumps({'files': verify(args.package.resolve(), args.app.resolve(), args.arch, recheck=True), 'recheck': True}, indent=2))
+    elif args.appimage:
         print(json.dumps({'files': verify_appimage(args.package.resolve(), args.app.resolve(), args.arch), 'appImage': args.package.name}, indent=2))
     else:
         payload = verify(args.package.resolve(), args.app.resolve(), args.arch, args.installed)

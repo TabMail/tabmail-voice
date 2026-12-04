@@ -25,7 +25,7 @@ off the website until this ships.
   `Release.gpg`, and `main/binary-{amd64,arm64}/Packages` (and `.gz`), the latest version per
   architecture. `Packages` points at the versioned `.deb` in `linux-x64/…` and `linux-arm64/…`; the
   website links a `TabMail-Voice-latest-linux-<arch>.deb` copy of the same bytes there, which the
-  release writes after the index (amended 2026-10-12: the site never names a version). The release (`tabmail-release-helpers`) signs it
+  release writes after the index (amended 2026-10-12: the site never names a version). The release (`tabmail-release-helpers`) *(Amended by ADR-DESK-068, 2026-12-04: the `.deb` is built, verified and attested from the release tag by this repository's workflow; the release publishes and signs the index from that file.)* signs it
   with the primary key, refuses to sign with a key the package's own keyring doesn't hold, checks the
   signatures with `gpgv` against that keyring, never replaces a newer version with an older one, and
   writes `InRelease` last.
