@@ -235,8 +235,9 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
             self.assertIn(f"          {suite}\n", suites + "\n", suite)
         for name in ("build-linux-x64", "build-linux-arm64"):
             linux = step_named(self.jobs[name], "Run the Linux release checks' suites")
-            in_order(self, linux, "python3 scripts/release/linux/test-verify.py", "python3 scripts/release/linux/test-package-permissions.py",
-                     "node scripts/release/linux/test-stage-runtime.cjs")
+            in_order(self, linux, "python3 scripts/release/linux/test-verify.py", "python3 scripts/release/linux/test-package-permissions.py")
+            # test-stage-runtime.cjs is the packaging test's stand-in builder, not a suite: run alone it has no inputs.
+            self.assertNotIn("test-stage-runtime", linux)
             in_order(self, self.job_text[name], "Run the Linux release checks' suites", "Package, verify and install the packages")
 
     def test_the_jobs_before_attesting_may_only_read(self):

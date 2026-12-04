@@ -72,7 +72,7 @@ old version runs works.
   that, so Restart Now again, or the quit, tries again. After Restart Now the app opens the new AppImage from a shell of its own
   once it has quit (`relaunchAfterExit`), never `app.relaunch()` (no_new_privs, ADR-DESK-050, would
   stop `fusermount3` mounting it); an install that didn't happen fails, and nothing quits or reopens.
-- **Release** (`tabmail-release-helpers`): CI builds and checks the AppImage with the package; the
+- **Release** (`tabmail-release-helpers`): CI builds and checks the AppImage with the package *(Amended by ADR-DESK-068, 2026-12-04: this repository's workflow builds, verifies and attests it from the release tag)*; the
   publish signs each architecture's statement with `VOICE_APT_SIGNING_KEY`, checks it with `gpgv`
   against the package's keyring, writes `signature` into the feed, and uploads the AppImage, then the
   feed (never one older than the CDN's), then the `latest` copy.

@@ -63,7 +63,7 @@ no user data.
 - Released with `tabmail-release-helpers/voice/release-mac.sh` (skill `tabmail-voice-release`):
   electron-builder notarizes and staples the app before it zips it (`APPLE_KEYCHAIN_PROFILE`), so the
   ZIP and the feed's hash are the published ones; the DMG is signed, notarized and stapled after, and
-  the feed rewritten with its final hash.
+  the feed rewritten with its final hash. *(Amended by ADR-DESK-068, 2026-12-04: the app is built unsigned from the release tag by this repository's workflow and attested; signing, notarization and the feed follow from the attested file, apart from any build.)*
 
 **Consequences:**
 - 0.1.0 has no updater: its users download 0.1.1 once by hand; every release after reaches them.

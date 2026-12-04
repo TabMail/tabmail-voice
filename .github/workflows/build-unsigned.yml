@@ -432,7 +432,6 @@ jobs:
           set -euo pipefail
           python3 scripts/release/linux/test-verify.py
           python3 scripts/release/linux/test-package-permissions.py
-          node scripts/release/linux/test-stage-runtime.cjs
 
       - name: Package, verify and install the packages
         shell: bash
@@ -523,7 +522,6 @@ jobs:
           set -euo pipefail
           python3 scripts/release/linux/test-verify.py
           python3 scripts/release/linux/test-package-permissions.py
-          node scripts/release/linux/test-stage-runtime.cjs
 
       - name: Package, verify and install the packages
         shell: bash
