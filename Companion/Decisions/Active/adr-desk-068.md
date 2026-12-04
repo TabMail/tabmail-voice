@@ -31,6 +31,15 @@ an unrecorded ref cannot be checked against the source by anyone else.
     signed, so these are the shipped bytes (ADR-DESK-058, ADR-DESK-059).
   Each has offline tests beside it (`test-*.py`, `test-*.cjs`), each refusal beside the built app
   passing; vitest does not run them (it includes only `test/`), the release's checks job does.
+- The workflow is `.github/workflows/build-unsigned.yml`. A tag check (`check-release-tag.py`: vX.Y.Z,
+  on main, `apps/desktop/package.json`'s version) and the app's own checks run before any build. Each
+  platform builds in its own job with read-only access and hands on exactly its files with each one's
+  SHA-256; the Mac apps are packed with `ditto`, the Windows app and its runtime installer with
+  `pack-windows-app.py`. A last job, which builds nothing, checks it received exactly those files
+  (`check-release-artifacts.py`), rechecks the Linux packages against the tag's files without
+  installing or running them (`verify.py --recheck`), then attests and publishes. Its own rules (no
+  expression in a run script, every action pinned to a full commit, exact runner labels and
+  toolchain, no step condition) are tested by `test-build-unsigned-workflow.py`.
 
 **Consequences:**
 - Anyone can check that a shipped file was built from a given commit by this workflow.

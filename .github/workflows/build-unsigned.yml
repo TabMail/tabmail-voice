@@ -1,0 +1,712 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Builds TabMail Voice from a release tag (vX.Y.Z), unsigned, for macOS (arm64, x64 and universal), Windows
+# (x64 and arm64) and Linux (x64 and arm64), attests each file and the third-party notices, and attaches them to
+# the tag's pre-release (ADR-DESK-068).
+#
+# The Mac and Windows apps are the input to a separate signing run, which checks their attestation before using
+# them; the Linux .deb and AppImage carry no signature, so they are the shipped files. The build jobs hold no
+# secret and no token that can write: the dependencies' install scripts and the native builds run there. A
+# separate job, which builds nothing, checks that it received exactly the files the build jobs reported, rechecks
+# the Linux packages against the tag's files without running them, then attests and publishes.
+#
+# Rules this file keeps (apps/desktop/scripts/release/test-build-unsigned-workflow.py checks them):
+# - started only by pushing a tag; the tag must be vX.Y.Z on main, matching apps/desktop/package.json;
+# - the app's own checks pass before any build;
+# - no secrets, no environment, no cache; every action pinned to a full commit SHA;
+# - exact runner labels and the exact Node, Xcode and Rust; the run stops if any differs;
+# - electron-builder builds its real targets with signing, notarization and publishing off, and every app is
+#   checked before it is handed on;
+# - no expression inside a run script, comment lines included: values reach scripts only through env;
+# - no step or job condition and no continue-on-error, so every check stops the run.
+
+name: Build unsigned release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+concurrency:
+  group: build-unsigned-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "v24.22.1"
+  RUSTC_VERSION: "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+  XCODE_APP: "/Applications/Xcode_26.5.app"
+  XCODE_VERSION: "Xcode 26.5"
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+jobs:
+  check-tag:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check the tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 -I apps/desktop/scripts/release/check-release-tag.py "$TAG" origin/main
+
+  checks:
+    needs: check-tag
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          sudo xcode-select -s "$XCODE_APP"
+          [ "$(xcodebuild -version | head -n 1)" = "$XCODE_VERSION" ] || {
+            echo "::error::$XCODE_VERSION is required"
+            exit 1
+          }
+          cd apps/desktop/native/shared/rust
+          rustup toolchain install --no-self-update
+          [ "$(rustc -V)" = "$RUSTC_VERSION" ] || {
+            echo "::error::$RUSTC_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies
+        shell: bash
+        working-directory: apps/desktop
+        run: npx --yes npm@11.19.1 ci
+
+      - name: Run the app's checks
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm test
+          npm run typecheck
+          npm run lint
+          ./scripts/swift-errors.sh test -c release --no-parallel
+          python3 scripts/macos/test-ownership.py
+
+      - name: Run the release checks' suites
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          python3 scripts/release/test-check-app.py
+          python3 scripts/release/test-macos-architectures.py
+          python3 -I scripts/release/test-release-checks.py
+          python3 -I scripts/release/test-pack-windows-app.py
+          python3 -I scripts/release/test-build-unsigned-workflow.py
+          node scripts/release/test-verify-pdf.cjs
+
+  build-macos:
+    needs: checks
+    runs-on: macos-26
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      arm64: ${{ steps.hash.outputs.arm64 }}
+      x64: ${{ steps.hash.outputs.x64 }}
+      universal: ${{ steps.hash.outputs.universal }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          sudo xcode-select -s "$XCODE_APP"
+          [ "$(xcodebuild -version | head -n 1)" = "$XCODE_VERSION" ] || {
+            echo "::error::$XCODE_VERSION is required"
+            exit 1
+          }
+          cd apps/desktop/native/shared/rust
+          rustup toolchain install --no-self-update
+          [ "$(rustc -V)" = "$RUSTC_VERSION" ] || {
+            echo "::error::$RUSTC_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies
+        shell: bash
+        working-directory: apps/desktop
+        run: npx --yes npm@11.19.1 ci
+
+      - name: Build, check and pack the arm64 app
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VOICE_MAC_ARCH=arm64 npm run dist -- --mac zip --arm64 --publish never -c.directories.output=release/arm64 -c.mac.identity=null -c.mac.notarize=false
+          app="release/arm64/mac-arm64/TabMail Voice.app"
+          python3 -I scripts/release/check-app.py macos "$app" arm64 "${TAG#v}"
+          node node_modules/electron/cli.js scripts/release/verify-pdf.cjs "$app/Contents/Resources" "$RUNNER_TEMP/pdf-arm64.json"
+          mkdir -p "$RUNNER_TEMP/out"
+          ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$app" "$RUNNER_TEMP/out/voice-macos-arm64.zip"
+
+      - name: Build, check and pack the x64 app
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VOICE_MAC_ARCH=x64 npm run dist -- --mac zip --x64 --publish never -c.directories.output=release/x64 -c.mac.identity=null -c.mac.notarize=false
+          app="release/x64/mac/TabMail Voice.app"
+          python3 -I scripts/release/check-app.py macos "$app" x64 "${TAG#v}"
+          node node_modules/electron/cli.js scripts/release/verify-pdf.cjs "$app/Contents/Resources" "$RUNNER_TEMP/pdf-x64.json"
+          ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$app" "$RUNNER_TEMP/out/voice-macos-x64.zip"
+
+      - name: Build, check and pack the universal app
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VOICE_MAC_ARCH=universal npm run dist -- --mac dmg --universal --publish never -c.directories.output=release/universal -c.mac.identity=null -c.mac.notarize=false
+          app="release/universal/mac-universal/TabMail Voice.app"
+          python3 -I scripts/release/check-app.py macos "$app" universal "${TAG#v}"
+          node node_modules/electron/cli.js scripts/release/verify-pdf.cjs "$app/Contents/Resources" "$RUNNER_TEMP/pdf-universal.json"
+          ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$app" "$RUNNER_TEMP/out/voice-macos-universal.zip"
+
+      - name: Hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in arm64 x64 universal; do
+            echo "$arch=$(shasum -a 256 "$RUNNER_TEMP/out/voice-macos-$arch.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Hand the apps on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: voice-macos
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+          if-no-files-found: error
+
+  build-windows-x64:
+    needs: checks
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          cd apps/desktop/native/shared/rust
+          rustup toolchain install --no-self-update
+          [ "$(rustc -V)" = "$RUSTC_VERSION" ] || {
+            echo "::error::$RUSTC_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies
+        shell: bash
+        working-directory: apps/desktop
+        run: npx --yes npm@11.19.1 ci
+
+      - name: Build the app
+        shell: bash
+        working-directory: apps/desktop
+        run: npm run dist -- --win nsis --x64 --publish never
+
+      - name: Check and pack the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I apps/desktop/scripts/release/check-app.py windows apps/desktop/release/win-unpacked x64
+          mkdir -p "$RUNNER_TEMP/out"
+          python -I apps/desktop/scripts/release/pack-windows-app.py apps/desktop/release x64 apps/desktop/dist/runtime/vc_redist.exe "$RUNNER_TEMP/out/voice-windows-x64.zip"
+
+      - name: Hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          # From stdin: Git Bash keeps RUNNER_TEMP as a Windows path, and sha256sum marks a name holding a
+          # backslash by putting a backslash before the hash.
+          echo "sha256=$(sha256sum < "$RUNNER_TEMP/out/voice-windows-x64.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the app on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: voice-windows-x64
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+          if-no-files-found: error
+
+  build-windows-arm64:
+    needs: checks
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          cd apps/desktop/native/shared/rust
+          rustup toolchain install --no-self-update
+          [ "$(rustc -V)" = "$RUSTC_VERSION" ] || {
+            echo "::error::$RUSTC_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies
+        shell: bash
+        working-directory: apps/desktop
+        run: npx --yes npm@11.19.1 ci
+
+      - name: Build the app
+        shell: bash
+        working-directory: apps/desktop
+        run: npm run dist -- --win nsis --arm64 --publish never
+
+      - name: Check and pack the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I apps/desktop/scripts/release/check-app.py windows apps/desktop/release/win-arm64-unpacked arm64
+          mkdir -p "$RUNNER_TEMP/out"
+          python -I apps/desktop/scripts/release/pack-windows-app.py apps/desktop/release arm64 apps/desktop/dist/runtime/vc_redist.exe "$RUNNER_TEMP/out/voice-windows-arm64.zip"
+
+      - name: Hash
+        id: hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          # From stdin: Git Bash keeps RUNNER_TEMP as a Windows path, and sha256sum marks a name holding a
+          # backslash by putting a backslash before the hash.
+          echo "sha256=$(sha256sum < "$RUNNER_TEMP/out/voice-windows-arm64.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the app on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: voice-windows-arm64
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+          if-no-files-found: error
+
+  build-linux-x64:
+    needs: checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      deb: ${{ steps.hash.outputs.deb }}
+      appimage: ${{ steps.hash.outputs.appimage }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          architecture: x64
+          package-manager-cache: false
+
+      - name: Install the native build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config nlohmann-json3-dev libatspi2.0-dev libpulse-dev libibus-1.0-dev libicu-dev libtinysparql-dev libebook1.2-dev libecal2.0-dev libsecret-1-dev
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          cd apps/desktop/native/shared/rust
+          rustup toolchain install --no-self-update
+          [ "$(rustc -V)" = "$RUSTC_VERSION" ] || {
+            echo "::error::$RUSTC_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies and build
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npx --yes npm@11.19.1 ci
+          npm run build
+
+      - name: Run the Linux release checks' suites
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          python3 scripts/release/linux/test-verify.py
+          python3 scripts/release/linux/test-package-permissions.py
+          node scripts/release/linux/test-stage-runtime.cjs
+
+      - name: Package, verify and install the packages
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export TARGET_ARCH=x64 VOICE_VERSION="${TAG#v}"
+          bash apps/desktop/scripts/release/linux/package.sh
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "apps/desktop/release/TabMail-Voice-$VOICE_VERSION-linux-x64.deb" "apps/desktop/release/TabMail-Voice-$VOICE_VERSION-linux-x86_64.AppImage" "$RUNNER_TEMP/out/"
+
+      - name: Hash
+        id: hash
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          echo "deb=$(sha256sum < "$RUNNER_TEMP/out/TabMail-Voice-$version-linux-x64.deb" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "appimage=$(sha256sum < "$RUNNER_TEMP/out/TabMail-Voice-$version-linux-x86_64.AppImage" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the packages on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: voice-linux-x64
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+          if-no-files-found: error
+
+  build-linux-arm64:
+    needs: checks
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      deb: ${{ steps.hash.outputs.deb }}
+      appimage: ${{ steps.hash.outputs.appimage }}
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Install the native build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config nlohmann-json3-dev libatspi2.0-dev libpulse-dev libibus-1.0-dev libicu-dev libtinysparql-dev libebook1.2-dev libecal2.0-dev libsecret-1-dev
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          cd apps/desktop/native/shared/rust
+          rustup toolchain install --no-self-update
+          [ "$(rustc -V)" = "$RUSTC_VERSION" ] || {
+            echo "::error::$RUSTC_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies and build
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npx --yes npm@11.19.1 ci
+          npm run build
+
+      - name: Run the Linux release checks' suites
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          python3 scripts/release/linux/test-verify.py
+          python3 scripts/release/linux/test-package-permissions.py
+          node scripts/release/linux/test-stage-runtime.cjs
+
+      - name: Package, verify and install the packages
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          export TARGET_ARCH=arm64 VOICE_VERSION="${TAG#v}"
+          bash apps/desktop/scripts/release/linux/package.sh
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "apps/desktop/release/TabMail-Voice-$VOICE_VERSION-linux-arm64.deb" "apps/desktop/release/TabMail-Voice-$VOICE_VERSION-linux-arm64.AppImage" "$RUNNER_TEMP/out/"
+
+      - name: Hash
+        id: hash
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          echo "deb=$(sha256sum < "$RUNNER_TEMP/out/TabMail-Voice-$version-linux-arm64.deb" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "appimage=$(sha256sum < "$RUNNER_TEMP/out/TabMail-Voice-$version-linux-arm64.AppImage" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the packages on
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: voice-linux-arm64
+          path: ${{ runner.temp }}/out
+          retention-days: 1
+          if-no-files-found: error
+
+  attest:
+    needs: [build-macos, build-windows-x64, build-windows-arm64, build-linux-x64, build-linux-arm64]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Receive the Mac apps
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: voice-macos
+          path: ${{ runner.temp }}/in
+
+      - name: Receive the Windows x64 app
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: voice-windows-x64
+          path: ${{ runner.temp }}/in
+
+      - name: Receive the Windows arm64 app
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: voice-windows-arm64
+          path: ${{ runner.temp }}/in
+
+      - name: Receive the Linux x64 packages
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: voice-linux-x64
+          path: ${{ runner.temp }}/in
+
+      - name: Receive the Linux arm64 packages
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: voice-linux-arm64
+          path: ${{ runner.temp }}/in
+
+      - name: Check the files are the ones the build jobs reported
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          MACOS_ARM64_SHA256: ${{ needs.build-macos.outputs.arm64 }}
+          MACOS_X64_SHA256: ${{ needs.build-macos.outputs.x64 }}
+          MACOS_UNIVERSAL_SHA256: ${{ needs.build-macos.outputs.universal }}
+          WINDOWS_X64_SHA256: ${{ needs.build-windows-x64.outputs.sha256 }}
+          WINDOWS_ARM64_SHA256: ${{ needs.build-windows-arm64.outputs.sha256 }}
+          LINUX_X64_DEB_SHA256: ${{ needs.build-linux-x64.outputs.deb }}
+          LINUX_X64_APPIMAGE_SHA256: ${{ needs.build-linux-x64.outputs.appimage }}
+          LINUX_ARM64_DEB_SHA256: ${{ needs.build-linux-arm64.outputs.deb }}
+          LINUX_ARM64_APPIMAGE_SHA256: ${{ needs.build-linux-arm64.outputs.appimage }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          python3 -I apps/desktop/scripts/release/check-release-artifacts.py "$RUNNER_TEMP/in" \
+            voice-macos-arm64.zip "$MACOS_ARM64_SHA256" \
+            voice-macos-x64.zip "$MACOS_X64_SHA256" \
+            voice-macos-universal.zip "$MACOS_UNIVERSAL_SHA256" \
+            voice-windows-x64.zip "$WINDOWS_X64_SHA256" \
+            voice-windows-arm64.zip "$WINDOWS_ARM64_SHA256" \
+            "TabMail-Voice-$version-linux-x64.deb" "$LINUX_X64_DEB_SHA256" \
+            "TabMail-Voice-$version-linux-x86_64.AppImage" "$LINUX_X64_APPIMAGE_SHA256" \
+            "TabMail-Voice-$version-linux-arm64.deb" "$LINUX_ARM64_DEB_SHA256" \
+            "TabMail-Voice-$version-linux-arm64.AppImage" "$LINUX_ARM64_APPIMAGE_SHA256"
+
+      - name: Recheck the Linux packages against the tag's files
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          checks=apps/desktop/scripts/release/linux
+          python3 -I "$checks/verify.py" --recheck "$RUNNER_TEMP/in/TabMail-Voice-$version-linux-x64.deb" apps/desktop x64
+          python3 -I "$checks/verify.py" --recheck --appimage "$RUNNER_TEMP/in/TabMail-Voice-$version-linux-x86_64.AppImage" apps/desktop x64
+          python3 -I "$checks/verify.py" --recheck "$RUNNER_TEMP/in/TabMail-Voice-$version-linux-arm64.deb" apps/desktop arm64
+          python3 -I "$checks/verify.py" --recheck --appimage "$RUNNER_TEMP/in/TabMail-Voice-$version-linux-arm64.AppImage" apps/desktop arm64
+
+      - name: Name the release files
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          in="$RUNNER_TEMP/in"
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          cp "$in/voice-macos-arm64.zip" "$out/TabMail-Voice-$version-macos-arm64-unsigned.zip"
+          cp "$in/voice-macos-x64.zip" "$out/TabMail-Voice-$version-macos-x64-unsigned.zip"
+          cp "$in/voice-macos-universal.zip" "$out/TabMail-Voice-$version-macos-universal-unsigned.zip"
+          cp "$in/voice-windows-x64.zip" "$out/TabMail-Voice-$version-windows-x64-unsigned.zip"
+          cp "$in/voice-windows-arm64.zip" "$out/TabMail-Voice-$version-windows-arm64-unsigned.zip"
+          cp "$in/TabMail-Voice-$version-linux-x64.deb" "$out/"
+          cp "$in/TabMail-Voice-$version-linux-x86_64.AppImage" "$out/"
+          cp "$in/TabMail-Voice-$version-linux-arm64.deb" "$out/"
+          cp "$in/TabMail-Voice-$version-linux-arm64.AppImage" "$out/"
+          cp THIRD_PARTY_LICENSES.md THIRD_PARTY_NOTICES.md "$out/"
+
+      - name: Attest the files and the notices
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/out/*
+
+      - name: Publish the pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          cp "$BUNDLE" "$RUNNER_TEMP/out/TabMail-Voice-$version-unsigned.attestation.jsonl"
+          previous="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts \
+            --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          {
+            echo "Unsigned build of commit $GITHUB_SHA, made by this repository's release build workflow."
+            echo "The signed apps are made from these files after their attestation is checked; the Linux packages are the shipped files."
+            echo ""
+            echo "## What's Changed"
+            echo ""
+            if [ -n "$previous" ]; then
+              commits="$(git log "$previous..$TAG" --pretty=format:'%s' --no-merges)"
+            else
+              commits="$(git log "$TAG" --pretty=format:'%s' --no-merges)"
+            fi
+            if [ -z "$commits" ]; then
+              echo "- Maintenance release"
+            else
+              while IFS= read -r msg; do
+                [ -z "$msg" ] && continue
+                echo "- $msg"
+              done <<< "$commits"
+            fi
+            if [ -n "$previous" ]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/out/*
