@@ -96,13 +96,20 @@ def misplaced_expressions(text):
 
 # YAML forms that would let an expression reach a run script without `${{` on the script's own line: an anchor or
 # alias (an allowed value aliased into `run:`), a merge key, and a double-quoted escape (`"\\u0024{{ ... }}"`, which YAML
-# decodes before GitHub evaluates it). The workflow uses none of them, so each is refused anywhere in the raw text.
-HIDING_FORMS = re.compile(r"""^\s*(- )?([^\s#'"][^:#]*:\s+)?[&*][^\s]|<<:|\\[uUx]""")
+# decodes before GitHub evaluates it), and a double-quoted value whose line ends in an escaped line break, which YAML
+# joins to the next line (`"echo $\` then `{{ ... }}"`). The workflow uses none of them, so each is refused anywhere in
+# the raw text; its own trailing backslashes are all inside `run: |` blocks.
+HIDING_FORMS = re.compile(r"""^\s*(- )?([^\s#'"][^:#]*:\s+)?[&*][^\s]|<<:|\\[uUx]|:\s+"(?:[^"\\]|\\.)*\\$""")
 # Running a received file: an interpreter given one, or one run as a command. Received files are under
 # $RUNNER_TEMP/in, then copied to $RUNNER_TEMP/out ($in and $out in the scripts), and the bundle is $BUNDLE.
+# As an interpreter's argument the folder may be quoted on its own (`"$RUNNER_TEMP"/in/x`, the attest job's own style);
+# at a line's start only the whole path is, since `"$RUNNER_TEMP"/out/*` starts gh release create's continuation line.
 RECEIVED = r'"?\$(\{?RUNNER_TEMP\}?/(in|out)|\{?in\}?|\{?out\}?|\{?BUNDLE\}?)\b'
-RUNS_RECEIVED = re.compile(rf"(^|[;&|(`]|\$\(|\s)(python3?|bash|sh|zsh|node|perl|ruby|pwsh|source|exec|env|\.)(\s+-\S+)*\s+{RECEIVED}"
+RECEIVED_ARGUMENT = r'"?\$(\{?RUNNER_TEMP\}?"?/(in|out)|\{?in\}?|\{?out\}?|\{?BUNDLE\}?)\b'
+RUNS_RECEIVED = re.compile(rf"(^|[;&|(`]|\$\(|\s)(python3?|bash|sh|zsh|node|perl|ruby|pwsh|source|exec|env|\.)(\s+-\S+)*\s+{RECEIVED_ARGUMENT}"
                            rf"|^\s*{RECEIVED}", re.M)
+# apt and dpkg in any form; dpkg-deb, which only reads, is the recheck's, inside verify.py.
+APT_OR_DPKG = re.compile(r"\bapt(-get)?\b|\bdpkg\b(?!-deb)")
 
 
 def hiding_forms(text):
@@ -224,10 +231,11 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
             "an anchor": "          TAG: &tag ${{ github.ref_name }}\n",
             "an alias": "        run: *tag\n",
             "an aliased list item": "      - *steps\n",
-            "a merge key": "        env:\n          <<: *env\n",
+            "a merge key": "        env:\n          <<: [*env]\n",
             "a unicode escape": '        run: "echo \\u0024{{ github.ref_name }}"\n',
             "a long unicode escape": '        run: "echo \\U00000024{{ github.ref_name }}"\n',
             "a hex escape": '        run: "echo \\x24{{ github.ref_name }}"\n',
+            "an escaped line break": '        run: "echo $\\\n          {{ github.ref_name }}"\n',
         }
         for name, fixture in cases.items():
             with self.subTest(name):
@@ -389,20 +397,29 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
                         "--appimage-extract", "ditto", "chmod"):
             self.assertNotIn(command, text)
         self.assertNotIn("setup-node", text)
-        # apt and dpkg in any form (dpkg-deb, which only reads, is the recheck's, inside verify.py).
-        self.assertIsNone(re.search(r"\bapt(-get)?\b|\bdpkg\b(?!-deb)", text))
+        self.assertIsNone(APT_OR_DPKG.search(text))
         self.assertEqual(RUNS_RECEIVED.findall(text), [])
 
     def test_a_received_file_run_in_any_form_is_found(self):
         for line in ('          python3 "$RUNNER_TEMP/in/x.py"', '          bash -e "$in/x.sh"', "          sh $out/x",
                      '          node "${RUNNER_TEMP}/in/x.js"', '          . "$BUNDLE"', '          "$RUNNER_TEMP/in/TabMail.AppImage" --version',
-                     '          "$in/x"', "          x=$(sh $in/x)", "          true && perl $in/x", "          env $in/x"):
+                     '          "$in/x"', "          x=$(sh $in/x)", "          true && perl $in/x", "          env $in/x",
+                     '          python3 "$RUNNER_TEMP"/in/x.py', '          bash "${RUNNER_TEMP}"/out/x.sh'):
             with self.subTest(line):
                 self.assertIsNotNone(RUNS_RECEIVED.search(line), line)
         for line in ('          python3 -I "$checks/verify.py" --recheck "$RUNNER_TEMP/in/x.deb" apps/desktop x64',
-                     '          cp "$in/x.zip" "$out/y.zip"', '          cp "$BUNDLE" "$RUNNER_TEMP/out/z.jsonl"'):
+                     '          cp "$in/x.zip" "$out/y.zip"', '          cp "$BUNDLE" "$RUNNER_TEMP/out/z.jsonl"',
+                     '            "$RUNNER_TEMP"/out/*'):
             with self.subTest(line):
                 self.assertIsNone(RUNS_RECEIVED.search(line), line)
+
+    def test_apt_or_dpkg_in_any_form_is_found(self):
+        for line in ("sudo apt install -y x", "apt-get update", 'sudo dpkg -i "$in/x.deb"', "dpkg --install x.deb"):
+            with self.subTest(line):
+                self.assertIsNotNone(APT_OR_DPKG.search(line), line)
+        for line in ("dpkg-deb -f x.deb Package", "cd apps/desktop"):
+            with self.subTest(line):
+                self.assertIsNone(APT_OR_DPKG.search(line), line)
 
     def test_the_attest_job_receives_each_file_by_name_and_checks_it_before_attesting(self):
         attest_steps = steps(self.jobs["attest"])

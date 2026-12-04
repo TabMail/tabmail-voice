@@ -36,7 +36,7 @@ class PackTests(unittest.TestCase):
     def pack(self, arch="x64", runtime=None, out=None):
         out = out or self.tmp / f"voice-windows-{arch}.zip"
         result = subprocess.run([sys.executable, "-I", str(SCRIPT), str(self.release), arch, str(runtime or self.runtime), str(out)],
-                                capture_output=True, text=True, check=False)
+                                capture_output=True, text=True, check=False, timeout=60)
         return result, out
 
     def refused(self, reason, **kwargs):
@@ -110,9 +110,20 @@ class PackTests(unittest.TestCase):
                  "runpy.run_path(sys.argv[0], run_name='__main__')")
         out = self.tmp / "voice-windows-x64.zip"
         result = subprocess.run([sys.executable, "-I", "-c", older, str(SCRIPT), str(self.release), "x64", str(self.runtime), str(out)],
-                                capture_output=True, text=True, check=False)
+                                capture_output=True, text=True, check=False, timeout=60)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("cannot tell a junction from a folder", result.stderr)
+        self.assertFalse(out.exists())
+
+    def test_a_junction_in_the_app_is_refused(self):
+        # A junction is a Windows-only kind; here os.path.isjunction says the fixture's empty folder is one.
+        junction = ("import os.path, runpy, sys; os.path.isjunction = lambda path: os.path.basename(path) == 'empty'; "
+                    "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')")
+        out = self.tmp / "voice-windows-x64.zip"
+        result = subprocess.run([sys.executable, "-I", "-c", junction, str(SCRIPT), str(self.release), "x64", str(self.runtime), str(out)],
+                                capture_output=True, text=True, check=False, timeout=60)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("is not a file or folder", result.stderr)
         self.assertFalse(out.exists())
 
     @unittest.skipIf(os.name == "nt", "named pipes in the file system are POSIX only")

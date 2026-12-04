@@ -45,7 +45,7 @@ an unrecorded ref cannot be checked against the source by anyone else.
 - Each platform builds in its own job with read-only access (`contents: read`, no secret, no
   environment, no cache) and hands on exactly its files with each one's SHA-256. The Mac apps are
   packed with `ditto`, the Windows app and its runtime installer with `pack-windows-app.py`. The
-  Linux release checks' suites (`linux/test-*`) run in the Linux build jobs, beside the packages they
+  Linux release checks' suites (`linux/test-verify.py`, `linux/test-package-permissions.py`) run in the Linux build jobs, beside the packages they
   check; the checks job runs the others.
 - A last job, `attest`, builds nothing. It checks it received exactly those files
   (`check-release-artifacts.py`), rechecks the Linux packages against the tag's files without
@@ -60,5 +60,7 @@ an unrecorded ref cannot be checked against the source by anyone else.
   `TabMail-Voice-<version>-unsigned.attestation.jsonl`.
 - A failed run of a tag may run again while that tag has no Release; once its pre-release exists,
   `gh release create` refuses a second, and a fix is a new version (the tag is never moved).
-- Its own rules (no expression in a run script, every action pinned to a full commit, exact runner
-  labels and toolchain, no step condition) are tested by `test-build-unsigned-workflow.py`.
+- Its own rules (no expression in a run script, and no YAML anchor, alias, merge key or escape that could
+  carry one there; every action pinned to a full commit; exact runner labels and toolchain; no step
+  condition; the attest job running no received file and no apt or dpkg) are tested by
+  `test-build-unsigned-workflow.py`.
