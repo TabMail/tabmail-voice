@@ -81,6 +81,10 @@ XCODE = ('          sudo xcode-select -s "$XCODE_APP"\n'
          '            echo "::error::$XCODE_VERSION is required"\n'
          '            exit 1\n'
          '          }')
+PYTHON = ('          [ "$(python -c \'import platform; print(platform.python_version())\')" = "$PYTHON_VERSION" ] || {\n'
+          '            echo "::error::Python $PYTHON_VERSION is required"\n'
+          '            exit 1\n'
+          '          }')
 DITTO = 'ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$app" "$RUNNER_TEMP/out/voice-macos-{arch}.zip"'
 
 
@@ -351,6 +355,24 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
                          f'python -I apps/desktop/scripts/release/pack-windows-app.py apps/desktop/release {arch} apps/desktop/dist/runtime/vc_redist.exe "$RUNNER_TEMP/out/voice-windows-{arch}.zip"')
                 self.assertIn(f"          architecture: {arch}", job)
 
+    def test_each_windows_job_checks_and_packs_with_the_pinned_python(self):
+        """pack-windows-app.py needs Python 3.12 or later (os.path.isjunction): a runner image's own python could be
+        older, and the job would fail only after the tag is pushed, which costs a version."""
+        found = re.search(r'\n  PYTHON_VERSION: "(3\.(\d+)\.\d+)"\n', self.body)
+        self.assertIsNotNone(found)
+        version, minor = found.group(1), int(found.group(2))
+        self.assertGreaterEqual(minor, 12)
+        self.assertEqual(self.body.count("uses: actions/setup-python@"), len(WINDOWS_APPS))
+        for arch in WINDOWS_APPS:
+            with self.subTest(arch=arch):
+                name = f"build-windows-{arch}"
+                setup = step_named(self.jobs[name], "Set up Python")
+                self.assertIn("        uses: actions/setup-python@", setup)
+                self.assertIn(f"          python-version: {version}", setup.split("\n"))
+                self.assertIn(f"          architecture: {arch}", setup.split("\n"))
+                self.assertIn(PYTHON, step_named(self.jobs[name], "Check the toolchain"))
+                in_order(self, self.job_text[name], "- name: Set up Python", "- name: Check the toolchain", "- name: Check and pack the app")
+
     def test_each_linux_job_hands_on_the_packages_package_sh_verified(self):
         for arch, appimage in LINUX_APPIMAGES.items():
             with self.subTest(arch=arch):
@@ -487,7 +509,7 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
 
     def test_every_action_is_pinned_to_a_full_commit(self):
         uses = [line.strip() for line in self.lines if re.match(r"^\s*(- )?uses:", line)]
-        self.assertEqual(len(uses), 25)
+        self.assertEqual(len(uses), 27)
         for line in uses:
             reference = line.split("@", 1)[1].split(" ", 1)[0] if "@" in line else ""
             self.assertRegex(reference, r"^[0-9a-f]{40}$", line)
