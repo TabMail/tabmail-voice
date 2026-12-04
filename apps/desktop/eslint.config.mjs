@@ -33,7 +33,9 @@ export default tseslint.config(
   {
     // A release's checks of a built app run as CommonJS, under Node or the app's own Electron (ADR-DESK-068).
     files: ["scripts/release/**/*.cjs"],
-    languageOptions: { sourceType: "commonjs" },
+    // typescript-eslint's parser reads "commonjs" as "script"; globalReturn gives the file its own scope,
+    // so its top-level bindings (`crypto`) do not redeclare the configured globals.
+    languageOptions: { sourceType: "commonjs", parserOptions: { ecmaFeatures: { globalReturn: true } } },
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   {

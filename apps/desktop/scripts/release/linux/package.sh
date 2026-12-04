@@ -13,7 +13,8 @@ set -euo pipefail
 case "$TARGET_ARCH" in x64|arm64) ;; *) exit 1;; esac
 app="$PWD/apps/desktop"
 checks="$app/scripts/release/linux"
-[[ $(git -C "$PWD" rev-parse HEAD) == "$GITHUB_SHA" ]]
+# An explicit exit: bash before 4.1 (macOS's /bin/bash) does not stop on a failed [[ ]] under set -e.
+[[ $(git -C "$PWD" rev-parse HEAD) == "$GITHUB_SHA" ]] || exit 1
 # Electron's Linux ZIP can mark runtime files group/world-writable. Keep their bytes and
 # executable bits, but remove those write permissions before either archive is produced.
 # find's default no-follow traversal leaves symlink targets outside this runtime untouched.

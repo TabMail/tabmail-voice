@@ -162,7 +162,7 @@ app.whenReady().then(async () => {
   // Explicit synthetic-file authorization: production consent UI is tested separately.
   for (const item of cases) {
     try { await check(item); }
-    catch (error) { throw new Error(`${item.name} (last PDF worker exit ${lastExit}; workers: ${workers.slice(-3).map(events => events.join(', ')).join(' | ')}): ${error}`); }
+    catch (error) { throw new Error(`${item.name} (last PDF worker exit ${lastExit}; workers: ${workers.slice(-3).map(events => events.join(', ')).join(' | ')}): ${error}`, { cause: error }); }
   }
   async function check(item) {
     const file = path.join(temporary, item.name + '.pdf');

@@ -6,6 +6,7 @@ Mach-O binaries (macOS: clang and lipo): python3 scripts/release/test-check-app.
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -126,6 +127,8 @@ class MacTests(unittest.TestCase):
             # More than the app's architectures is refused too: each helper is built for this app.
             ('voice-hotkey is not', lambda: self.component('Contents/Resources/helpers/voice-hotkey', 'universal')),
             ('voice-hotkey is not', lambda: ((helpers / 'voice-hotkey').unlink(), (helpers / 'voice-hotkey').mkdir())),
+            # A link to another helper is refused, though the file it names has the right architectures.
+            ('voice-hotkey is not', lambda: ((helpers / 'voice-hotkey').unlink(), (helpers / 'voice-hotkey').symlink_to('voice-macos'))),
         ]
         for error, change in cases:
             with self.subTest(error=error):
@@ -186,11 +189,23 @@ class MacTests(unittest.TestCase):
         self.build('arm64')
         for arguments in [['macos', str(self.app), 'arm64'], ['macos', str(self.app), 'arm64', 'v1.2.3'],
                           ['macos', str(self.app), 'arm64', '1.2.3-beta'], ['macos', str(self.app), 'x86_64', '1.2.3'],
-                          ['linux', str(self.app), 'x64'], ['windows', str(self.app), 'universal']]:
+                          ['linux', str(self.app), 'x64'], ['windows', str(self.app), 'universal'],
+                          ['windows', str(self.app), 'x64', 'extra']]:
             with self.subTest(arguments=arguments):
                 result = subprocess.run([sys.executable, '-I', str(SCRIPT), *arguments], capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('passes its checks', result.stdout)
+                # Refused by the argument check itself, not by a check of the app.
+                self.assertIn('check-app.py macos <TabMail Voice.app>', result.stderr)
+
+    def test_the_helpers_are_the_ones_the_build_makes(self):
+        desktop = SCRIPT.parents[2]
+        built = (desktop / 'scripts/macos/build-native.mts').read_text(encoding='utf-8')
+        listed = re.search(r'^const helpers = \[([^\]]*)\];$', built, re.M)
+        self.assertIsNotNone(listed)
+        names = re.findall(r'"([^"]+)"', listed.group(1))
+        self.assertIn('`voice-memory`', (desktop / 'scripts/memory-helper.mts').read_text(encoding='utf-8'))
+        self.assertEqual(check.MAC_HELPERS, sorted([*names, 'voice-memory']))
 
 
 class WindowsTests(unittest.TestCase):

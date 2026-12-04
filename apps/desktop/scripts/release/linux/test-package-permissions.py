@@ -20,7 +20,8 @@ class PackagePermissionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='voice-package-permissions-')
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        # Resolved: package.sh sees the real path ($PWD), which on macOS is under /private.
+        self.root = Path(self.temp.name).resolve()
         self.app = self.root / 'apps/desktop'
         self.runtime = self.app / 'node_modules/electron/dist'
         self.runtime.mkdir(parents=True)
