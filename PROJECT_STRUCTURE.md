@@ -24,15 +24,15 @@ Every file, folder and what it holds: [the file tree](Companion/Memory/Current/0
 
 ```
 apps/desktop/
-├── resources/           Icons, tray images, DMG background, entitlements; Linux apt source and keys (ADR-DESK-058); Windows installer.nsh, the VC++ runtime (ADR-DESK-057)
-├── scripts/             build-native (macOS SwiftPM, Windows CMake), memory-helper (ADR-DESK-061), third-party-notices, home-folder, gen-registries, swift-errors.sh, preview/, release/ (a built app's checks before a release hands it on, and the release build's tag, artifact, Windows zip and workflow checks, ADR-DESK-068)
-├── native/shared/       rust/ (the ONE home of logic the helpers share, ADR-DESK-054), context/, dictionary/ (the word list screen terms are judged by, its generator and cases, ADR-DESK-038), browser-pages/ (real browser editors the Linux and Windows helpers are read against in the test machines), microphone/, privacy/ (redactors.json, ADR-DESK-046/047): cases every helper runs
+├── resources/           Icons, tray images, DMG background, entitlements
+├── scripts/             Build, generators and release checks (build-native, gen-registries, third-party-notices, release/)
+├── native/shared/       rust/, the one home of logic the helpers share (ADR-DESK-054), with its shared cases
 ├── native/memory/       native-fts.json, the tabmail-native-fts commit `voice-memory` is built from (ADR-DESK-061)
-├── native/macos/        SwiftPM helpers voice-hotkey, voice-macos, voice-microphone, voice-screen-reader, voice-field-reader (ADR-DESK-044)
+├── native/macos/        SwiftPM helpers voice-hotkey, voice-macos, voice-microphone, voice-screen-reader, voice-field-reader
 ├── native/windows/      CMake/MSVC helpers (Win32 hotkey, UI Automation and paste, WASAPI, the screen read)
-├── src/core/            Platform-free logic: config, palette, log, settings; agent/ (flat toolRegistry, tool definitions, connectors/, ADR-DESK-011), dictation/, audio/, backend/, dictionary/, memory/, personalization/ (the knowledge base and writing style, ADR-DESK-063), sync/ (Device Sync, ADR-DESK-066), hotkey/, onboarding/, ui/, util/
-├── src/main/            Main process: index.ts, audioCapture, deviceSyncSocket (ADR-DESK-066), windows and tray, documents/ (ADR-DESK-051), updater (ADR-DESK-041/050), native/ (helper clients; macos/, windows/, linux/), storage/
-├── src/preload/, src/shared/ipc.ts, src/renderer/ (one folder per window: overlay, settings, welcome, history, contextDebug)
+├── src/core/            Platform-free logic: config, palette, log, settings
+├── src/main/            Main process: index.ts, audioCapture, deviceSyncSocket
+├── src/preload/, src/shared/ipc.ts, src/renderer/ (one folder per window)
 └── test/                Vitest, mirroring src/; support/ (stubs, fakes)
 ```
 
@@ -75,8 +75,3 @@ ADR-DESK-050). On Linux apt updates the package from the signed repository at `c
 whose source and keys the package installs (ADR-DESK-058).
 
 Captured-window identities, helper methods and GNOME integration: [the target-window flow](Companion/Memory/Current/003-captured-windows.md).
-
-Private screen-source transport: `caretSelectionOnly` follows an approved non-field caret source
-through native reservation and shared Rust finalization, where only its selected part is shown.
-Windows `native/windows/src/page_selection.h` admits that source domain before any text read;
-`tests/page-selection.cpp` pins its metadata and projection effects without an OS provider.

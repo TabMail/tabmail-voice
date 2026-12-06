@@ -6,6 +6,8 @@
 #include "../../shared/context/walk.h"
 
 namespace voice {
+// The private screen source `caretSelectionOnly` (ADR-DESK-007): this admits the source's page before any text is
+// read; the shared Rust finalization then shows only its selected part. tests/page-selection.cpp pins both.
 // `document` encloses the actual TextPattern document range, not just the selected span.
 // Recognition-only neighbors require the same metadata admission as any aggregate text read.
 template<class Tree, class Exclusions, class Read>
