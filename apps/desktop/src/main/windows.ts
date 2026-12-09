@@ -28,6 +28,10 @@ type PresentedWindow = (typeof presentedWindows)[number];
 /** Where the built app lives: the main script is `dist/node/main/index.js`. */
 const distDirectory = join(__dirname, "../..");
 
+/** Chromium's net error for a load that a newer load of the same page replaced (`ERR_ABORTED`): the
+ * page is not dead, the newer load goes on. */
+const loadReplacedErrorCode = -3;
+
 /** Every window the app opens: at most one of each, locked down (context isolation, a sandboxed
  * preload, no navigation, no new windows), each drawing the state the main process pushes. */
 export class Windows {
@@ -37,6 +41,8 @@ export class Windows {
    * a hide waiting for its turn. */
   private dock: { shownAt: number; shown: Promise<void> } | null = null;
   private dockHideTimer: NodeJS.Timeout | null = null;
+  /** The overlay's page died (`watchPage`): it is loaded again at the next hold (`reloadDeadOverlay`). */
+  private overlayPageDead = false;
 
   constructor(private readonly state: <Name extends WindowName>(name: Name) => WindowStates[Name]) {}
 
@@ -64,16 +70,21 @@ export class Windows {
     });
   }
 
+  /** Loads the overlay's page again if it died (`watchPage`). Called as each hold starts, the next
+   * time the overlay is needed, so a page that dies as it loads is tried once a hold, never in a
+   * loop. The window stays: `OverlayWindowController` keeps it for the app's life. The reloaded page
+   * asks for its state, as every page does when it loads, so it draws the hold it is shown for. */
+  reloadDeadOverlay(): void {
+    const window = this.open.get("overlay");
+    if (!this.overlayPageDead || !window || window.isDestroyed()) return;
+    this.overlayPageDead = false;
+    log.debug("windows: overlay page loaded again");
+    void window.loadFile(join(distDirectory, "renderer", pages.overlay));
+  }
+
   /** The hidden window that owns the microphone (`getUserMedia` needs a renderer). */
   audio(): BrowserWindow {
-    return this.window("audio", { show: false, width: 1, height: 1, skipTaskbar: true, webPreferences: { backgroundThrottling: false } }, (window) => {
-      // A page whose renderer died stays dead: drop the window, and the next command opens a fresh
-      // one (otherwise every dictation after a crash fails until the app is relaunched).
-      window.webContents.on("render-process-gone", (_event, details) => {
-        log.error(`windows: audio page gone (${details.reason})`);
-        window.destroy();
-      });
-    });
+    return this.window("audio", { show: false, width: 1, height: 1, skipTaskbar: true, webPreferences: { backgroundThrottling: false } });
   }
 
   isAudioWindow(contents: Electron.WebContents): boolean {
@@ -231,11 +242,34 @@ export class Windows {
     configure?.(window);
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
+    this.watchPage(name, window);
     window.on("closed", () => {
       if (this.open.get(name) === window) this.open.delete(name);
     });
     this.open.set(name, window);
     void window.loadFile(join(distDirectory, "renderer", pages[name]));
     return window;
+  }
+
+  /** A page whose renderer died, or that failed to load, stays dead: nothing in it draws or answers
+   * again. It is logged in every build and replaced the next time it is needed. The overlay is loaded
+   * again at the next hold (`reloadDeadOverlay`); every other window is dropped, so the next use
+   * opens a fresh one (the audio page at the next dictation's command, Settings at its next
+   * opening). A page that stops answering is logged; it may answer again. Without this a dead
+   * overlay left dictation working with no pill, and its windows unable to show, until a relaunch. */
+  private watchPage(name: WindowName | "audio", window: BrowserWindow): void {
+    const dead = (what: string) => {
+      log.error(`windows: ${name} page ${what}`);
+      if (name === "overlay") this.overlayPageDead = true;
+      else if (!window.isDestroyed()) window.destroy();
+    };
+    window.webContents.on("render-process-gone", (_event, details) => {
+      dead(`gone (${details.reason}, exit code ${details.exitCode})`);
+    });
+    window.webContents.on("did-fail-load", (_event, errorCode, errorDescription, _url, isMainFrame) => {
+      if (isMainFrame && errorCode !== loadReplacedErrorCode) dead(`failed to load (${errorCode} ${errorDescription})`);
+    });
+    window.on("unresponsive", () => log.error(`windows: ${name} page not answering`));
+    window.on("responsive", () => log.debug(`windows: ${name} page answering again`));
   }
 }

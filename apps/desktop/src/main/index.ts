@@ -949,6 +949,8 @@ function launch(): void {
     });
   };
   controller.onPhaseChange = (phase) => {
+    // A hold is the next time the overlay is needed: a page that died since the last one loads again.
+    if (phase.kind === "arming") windows.reloadDeadOverlay();
     overlay.update(phase, controller.chat !== null);
     tray.update();
     updater?.appIsFree();
