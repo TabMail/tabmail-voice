@@ -67,6 +67,8 @@ const app = vi.hoisted(() => ({
   quits: 0,
   /** The windows other than the overlay that are open. */
   openWindows: [] as string[],
+  /** How often the app asked for a dead overlay page to be loaded again (`Windows.reloadDeadOverlay`). */
+  overlayReloads: 0,
   /** What the history window does when it loses the focus. */
   historyBlur: null as (() => void) | null,
   /** The paste history as the app made it: whether it is open and has the focus, and what it calls as
@@ -623,6 +625,9 @@ vi.mock("../../src/main/windows.js", () => ({
     overlay() {
       return {};
     }
+    reloadDeadOverlay() {
+      app.overlayReloads += 1;
+    }
     audio() {
       return { webContents: { isLoading: () => false, send: (_channel: string, command: unknown) => app.audioCommands.push(command) } };
     }
@@ -694,6 +699,7 @@ afterEach(() => {
   app.clipboardFails = false;
   app.historyWindow = [];
   app.hides = 0;
+  app.overlayReloads = 0;
   app.openWindows = [];
   app.historyBlur = null;
   app.historyOpen = false;
@@ -1383,6 +1389,21 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     if (controller) controller.chat = null;
     controller?.onPhaseChange?.({ kind: "listening" });
     expect(app.overlay?.updates.at(-1)).toEqual(["listening", false]);
+  });
+
+  /** Each hold is the next time the overlay is needed: as it starts (arming), a page that died since
+   * the last hold is loaded again, before the overlay is placed for it; no other phase asks. */
+  test("each hold asks for a dead overlay page to be loaded again", async () => {
+    await launch("darwin");
+    const controller = app.controller;
+
+    expect(app.overlayReloads).toBe(0);
+    controller?.onPhaseChange?.({ kind: "arming" });
+    expect(app.overlayReloads).toBe(1);
+    for (const kind of ["listening", "transcribing", "idle"]) controller?.onPhaseChange?.({ kind });
+    expect(app.overlayReloads).toBe(1);
+    controller?.onPhaseChange?.({ kind: "arming" });
+    expect(app.overlayReloads).toBe(2);
   });
 
   /** The chat window's commands (a touch, closing, the answer to its question) reach the controller

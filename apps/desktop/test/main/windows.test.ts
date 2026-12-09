@@ -5,6 +5,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as config from "../../src/core/config.js";
+import { log } from "../../src/core/log.js";
 import { palette } from "../../src/core/palette.js";
 import { Windows } from "../../src/main/windows.js";
 
@@ -62,7 +63,10 @@ const electron = vi.hoisted(() => {
       this.emit("close");
       this.destroy();
     }
-    loadFile(): Promise<void> {
+    /** The pages it was asked to load, in order. */
+    readonly loads: string[] = [];
+    loadFile(path: string): Promise<void> {
+      this.loads.push(path);
       return Promise.resolve();
     }
     ignoresMouse = false;
@@ -105,6 +109,7 @@ const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 const resourcesDescriptor = Object.getOwnPropertyDescriptor(process, "resourcesPath");
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   electron.app.dock.calls = [];
   electron.app.dock.shown = [];
@@ -265,6 +270,100 @@ describe("Windows", () => {
     expect(crashed.isDestroyed()).toBe(true);
     expect(windows.isAudioWindow(crashed.webContents)).toBe(false);
     expect(windows.isAudioWindow(fresh.webContents)).toBe(true);
+  });
+  /** A dead overlay page (its renderer gone, or its load failed) is logged in every build and loaded
+   * again in the same window the next time a hold needs it, once: the overlay's controller keeps that
+   * window for the app's life, so it is never dropped. Before, it stayed dead with nothing logged, and
+   * dictation went on with no pill until the app was relaunched. */
+  test.each([
+    { death: "its renderer gone", kill: (window: InstanceType<typeof electron.BrowserWindow>) => window.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 }), logged: "windows: overlay page gone (crashed, exit code 1)" },
+    { death: "its load failed", kill: (window: InstanceType<typeof electron.BrowserWindow>) => window.webContents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", "file:///overlay", true), logged: "windows: overlay page failed to load (-6 ERR_FILE_NOT_FOUND)" },
+  ])("a dead overlay page loads again at the next hold: $death", ({ kill, logged }) => {
+    const errors = vi.spyOn(log, "error").mockImplementation(() => {});
+    const windows = new Windows(() => null as never);
+    const overlay = windows.overlay() as unknown as InstanceType<typeof electron.BrowserWindow>;
+    const page = overlay.loads[0];
+    expect(page?.endsWith(join("renderer", "overlay", "index.html"))).toBe(true);
+
+    // A hold while the page is alive loads nothing.
+    windows.reloadDeadOverlay();
+    expect(overlay.loads).toHaveLength(1);
+
+    kill(overlay);
+    expect(errors).toHaveBeenCalledWith(logged);
+    expect(overlay.isDestroyed()).toBe(false);
+    expect(windows.overlay()).toBe(overlay);
+
+    windows.reloadDeadOverlay();
+    expect(overlay.loads).toEqual([page, page]);
+    // Loaded again once: the hold after that, its page alive, loads nothing.
+    windows.reloadDeadOverlay();
+    expect(overlay.loads).toHaveLength(2);
+  });
+
+  /** Every other window is dropped when its page dies, logged in every build, and its next use opens
+   * a fresh one: a dead Settings page would otherwise leave a window that never draws, brought forward
+   * blank on every opening. */
+  test.each([
+    { name: "settings", open: (windows: Windows) => windows.showSettings() },
+    { name: "welcome", open: (windows: Windows) => windows.showWelcome() },
+    { name: "contextDebug", open: (windows: Windows) => windows.showContextDebug() },
+    { name: "history", open: (windows: Windows) => windows.showHistory({ x: 0, y: 0, width: config.pasteHistoryWindowWidth, height: 100 }, () => {}, () => {}) },
+  ] as const)("a dead $name page is dropped, and its next opening makes a fresh one", ({ name, open }) => {
+    const errors = vi.spyOn(log, "error").mockImplementation(() => {});
+    for (const kill of [
+      (window: InstanceType<typeof electron.BrowserWindow>) => window.webContents.emit("render-process-gone", {}, { reason: "killed", exitCode: 9 }),
+      (window: InstanceType<typeof electron.BrowserWindow>) => window.webContents.emit("did-fail-load", {}, -2, "ERR_FAILED", "file:///page", true),
+    ]) {
+      const windows = new Windows(() => null as never);
+      open(windows);
+      const dead = electron.BrowserWindow.instances.at(-1);
+      if (!dead) throw new Error("no window");
+      kill(dead);
+      expect(dead.isDestroyed()).toBe(true);
+      expect(windows.isOpen(name)).toBe(false);
+      open(windows);
+      const fresh = electron.BrowserWindow.instances.at(-1);
+      expect(fresh).not.toBe(dead);
+      expect(windows.isOpen(name)).toBe(true);
+    }
+    expect(errors.mock.calls.map(([message]) => message)).toEqual([
+      `windows: ${name} page gone (killed, exit code 9)`,
+      `windows: ${name} page failed to load (-2 ERR_FAILED)`,
+    ]);
+  });
+
+  /** A failed load of a frame inside the page, or one a newer load of the page replaced, leaves the
+   * page alive: nothing is logged or replaced. */
+  test("a frame's failed load, or a load replaced by a newer one, leaves the page alive", () => {
+    const errors = vi.spyOn(log, "error").mockImplementation(() => {});
+    const windows = new Windows(() => null as never);
+    const overlay = windows.overlay() as unknown as InstanceType<typeof electron.BrowserWindow>;
+    windows.showSettings();
+    const settings = electron.BrowserWindow.instances.at(-1);
+    if (!settings) throw new Error("no window");
+    for (const window of [overlay, settings]) {
+      window.webContents.emit("did-fail-load", {}, -2, "ERR_FAILED", "file:///frame", false);
+      window.webContents.emit("did-fail-load", {}, -3, "ERR_ABORTED", "file:///page", true);
+    }
+    windows.reloadDeadOverlay();
+    expect(overlay.loads).toHaveLength(1);
+    expect(settings.isDestroyed()).toBe(false);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  /** A page that stops answering is logged in every build and kept: it may answer again. */
+  test("a page that stops answering is logged and kept", () => {
+    const errors = vi.spyOn(log, "error").mockImplementation(() => {});
+    const windows = new Windows(() => null as never);
+    const overlay = windows.overlay() as unknown as InstanceType<typeof electron.BrowserWindow>;
+    overlay.emit("unresponsive");
+    expect(errors).toHaveBeenCalledWith("windows: overlay page not answering");
+    overlay.emit("responsive");
+    expect(errors).toHaveBeenCalledTimes(1);
+    windows.reloadDeadOverlay();
+    expect(overlay.loads).toHaveLength(1);
+    expect(overlay.isDestroyed()).toBe(false);
   });
   /** On macOS the app is in the Dock while one of its own windows is open (ADR-DESK-065): the icon
    * shows as the window opens, and the window comes forward only once it has, since showing the icon
