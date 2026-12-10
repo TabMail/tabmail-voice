@@ -351,9 +351,13 @@ describe("MemoryTools", () => {
         expect(memory.rows).toHaveLength(exchanges.length);
       }
 
+      /** A zone with a 23-hour and a 25-hour day every year. Not America/Vancouver: current time zone
+       * data keeps it on UTC-7 all year, so it has no such day. */
+      const clockChangeZone = "America/New_York";
+
       test.each<[string, number, boolean]>([
-        ["America/Vancouver", 23, false],
-        ["America/Vancouver", 25, false],
+        [clockChangeZone, 23, false],
+        [clockChangeZone, 25, false],
         ["America/Santiago", 23, true],
       ])("a day in %s of %s hours (midnight skipped: %s) is that whole day", async (zone, hours, skipsMidnight) => {
         const start = transitionDay(zone, hours, skipsMidnight);
