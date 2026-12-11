@@ -180,6 +180,7 @@ final class MicrophoneCapture: @unchecked Sendable {
                 HelperLog.error("MicrophoneCapture: session \(session) lost: the input's configuration changed")
                 onEnd()
             }
+            let starting = ContinuousClock.now
             do {
                 try engine.start()
             } catch {
@@ -191,6 +192,7 @@ final class MicrophoneCapture: @unchecked Sendable {
                 throw error
             }
             started = engine
+            HelperLog.debug("MicrophoneCapture: engine started in \(Self.milliseconds(since: starting))")
         } catch {
             sessions.failed(session)
             // A start the app tries again goes to a fresh process.
@@ -214,31 +216,54 @@ final class MicrophoneCapture: @unchecked Sendable {
     /// Prepares the process's engine, unless one is prepared or has started.
     private func prepareOnQueue() {
         guard prepared == nil, sessions.mayPrepare else { return }
+        HelperLog.debug("MicrophoneCapture: preparing")
         do {
             let device = Self.defaultInputDevice()
             let began = ContinuousClock.now
             prepared = Prepared(engine: try makeEngine(), device: device)
-            HelperLog.debug("MicrophoneCapture: prepared for device \(device) (\(Self.transportName(Self.transport(of: device)))) in \((ContinuousClock.now - began).formatted(.units(allowed: [.milliseconds])))")
+            HelperLog.debug("MicrophoneCapture: prepared for device \(device) (\(Self.transportName(Self.transport(of: device)))) in \(Self.milliseconds(since: began))")
         } catch {
             HelperLog.error("MicrophoneCapture: prepare failed: \(type(of: error))")
         }
     }
 
     private func makeEngine() throws -> AVAudioEngine {
+        // Each step's time goes to the debug log: on a Bluetooth headset building the engine took
+        // over 3 s, and the total alone does not say which call waits.
+        var step = ContinuousClock.now
+        var steps: [String] = []
+        func mark(_ name: String) {
+            steps.append("\(name) \(Self.milliseconds(since: step))")
+            step = ContinuousClock.now
+        }
         let engine = AVAudioEngine()
+        mark("engine")
         let input = engine.inputNode
+        mark("input node")
         // The device's own format: `installTap` raises an exception Swift cannot catch when it has
         // no sample rate or channels (no input).
         let hardware = input.inputFormat(forBus: 0)
-        guard hardware.sampleRate > 0, hardware.channelCount > 0 else { throw CaptureError.noInputDevice }
+        mark("format")
+        guard hardware.sampleRate > 0, hardware.channelCount > 0 else {
+            HelperLog.debug("MicrophoneCapture: no input after \(steps.joined(separator: ", "))")
+            throw CaptureError.noInputDevice
+        }
         HelperLog.debug("MicrophoneCapture: input at \(Int(hardware.sampleRate)) Hz, \(hardware.channelCount) channel(s)")
         // No format given: the tap takes the node's own. One read here and passed in can already
         // differ from the device's by the time it is installed, which raises the same exception.
         input.installTap(onBus: 0, bufferSize: HelperConfig.tapBufferSize, format: nil) { [weak self] buffer, _ in
             self?.deliver(buffer)
         }
+        mark("tap")
         engine.prepare()
+        mark("prepare")
+        HelperLog.debug("MicrophoneCapture: engine built: \(steps.joined(separator: ", "))")
         return engine
+    }
+
+    /// The time since `start` in whole milliseconds, as the debug log writes it.
+    private static func milliseconds(since start: ContinuousClock.Instant) -> String {
+        (ContinuousClock.now - start).formatted(.units(allowed: [.milliseconds]))
     }
 
     /// Converts a captured buffer for the running session and hands it on. On the render thread.
