@@ -448,9 +448,10 @@ switch.
 - Each `microphonePrepare` answer is `{bluetooth}`: whether the input the next start opens (the
   pick while it is connected, else the OS's default) is a Bluetooth one. macOS reads the device's
   transport type (Bluetooth or Bluetooth LE), Windows the endpoint's instance ID as the list does,
-  Linux the source's `device.bus` (the pick, else `@DEFAULT_SOURCE@`). A helper that has already
-  run a capture answers `{}`, as the app's next prepare goes to a fresh process; the app keeps the
-  last flag it was given, false until one comes.
+  Linux the source's `device.bus` (the pick, else `@DEFAULT_SOURCE@`). On Windows and Linux a
+  helper that has already run a capture answers `{}`, as the app's next prepare goes to a fresh
+  process (on macOS the process ends at once after a capture); the app keeps the last flag it was
+  given, false until one comes. As with the list, each helper builds this reply, not the core.
 - The tip ("Bluetooth mic: slower to start." / "Built-in mic in Settings > Dictation") is one of the
   hold's tips (`TipBook`, id `bluetoothMic`): it is due at key-down when the input was Bluetooth
   then and neither hold tip (what's new, agent mode and history) may show, at most once a launch
