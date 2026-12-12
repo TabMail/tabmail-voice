@@ -71,8 +71,13 @@ function stopsOnTheWire(wire: Wire) {
   return { reads, stopped, stops };
 }
 
+/** What the driver gives the recorder for a case. */
+interface Recorded { browser: string; page: Page; size: Size; testCase: unknown; report: unknown; screen: unknown; target: unknown; url: string }
+/** The window the stand-in main helper names for a later read (`captureTarget`). */
+const captured = { window: 7, pid: 42, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" };
+
 /** A page in a browser, the helpers reading it, and everything each was asked, in order. */
-function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire } = {}) {
+function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire; recordTree?: (recorded: Recorded) => unknown } = {}) {
   let opened = 0;
   const events: string[] = [];
   const requests: { helper: string; method: string; params: unknown }[] = [];
@@ -148,8 +153,9 @@ function world(options: { platform?: string; selected?: (command: Command, text:
     started += 1;
     events.push("start helpers");
     const helpers: Helpers = {
-      main: helper("main", ["frontmostApp", "caretAnchor"], (method) => {
+      main: helper("main", ["frontmostApp", "caretAnchor", "captureTarget"], (method) => {
         if (method === "frontmostApp") return { pid: 42, window: 7 };
+        if (method === "captureTarget") return captured;
         const right = placed ? { x: content.x + (placed.to ?? 0) * 8, y: content.y + (placed.line ?? 0) * 20, height: 16 } : null;
         return options.anchor ? options.anchor(count(`anchor ${key()}`), right) : right;
       }),
@@ -197,6 +203,7 @@ function world(options: { platform?: string; selected?: (command: Command, text:
     channel,
     url: (page, size) => `http://page/${page}.html?size=${size}`,
     write: (line) => { output.push(line); },
+    ...(options.recordTree ? { recordTree: (recorded: Recorded) => { events.push(`record ${recorded.page} ${(recorded.testCase as { name: string }).name}`); return options.recordTree?.(recorded); } } : {}),
     wait: (ms) => { waits.push(ms); now += ms; return Promise.resolve(); },
     // A page that never loads fails at once.
     times: { ...timing, page: options.loads === undefined || options.loads === true ? timing.page : 1 },
@@ -215,7 +222,7 @@ function every(browser: string): string[] {
 
 describe("the browser-page driver", () => {
   test("reads every case of every page three ways, a selection's anchor too, and passes when every read is right", async () => {
-    const { run, events, forbidden, windows, output } = world();
+    const { run, events, requests, forbidden, windows, output } = world();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await run();
@@ -243,6 +250,64 @@ describe("the browser-page driver", () => {
     expect(events).not.toContain("activate");
     // Nothing but reads: no request that touches the clipboard, keys or windows.
     expect(forbidden).toEqual([]);
+    // Without a recorder, no window is named for one.
+    expect(requests.filter(({ method }) => method === "captureTarget")).toEqual([]);
+  });
+
+  test("records each case's window after its three reads, while its caret is still placed, with the page's report, the screen read, the window read and the page's address", async () => {
+    const recorded: Recorded[] = [];
+    const { run, events } = world({ recordTree: (each) => { recorded.push(each); } });
+    const { status } = await run();
+    expect(status).toBe(0);
+    expect(recorded.map(({ page, testCase }) => `${page} ${(testCase as { name: string }).name}`)).toEqual(
+      (["codemirror", "compose"] as const).flatMap((page) => (["short", "long"] as const).flatMap((size) => cases(page).filter((each) => each.size === size).map(({ name }) => `${page} ${name}`))));
+    for (const { page, size, testCase, report, screen: read, target, url } of recorded) {
+      const { line, from, to } = testCase as { line: number; from: number; to: number };
+      expect(size).toBe((testCase as { size: Size }).size);
+      expect((report as PageReport).selected).toBe(lines(page, size)[line]?.slice(from, to));
+      expect((read as { selectedText: string }).selectedText).toBe(lines(page, size)[line]?.slice(from, to));
+      // The window the main helper names for a later read, and the page's own address.
+      expect(target).toEqual(captured);
+      expect(url).toBe(`http://page/${page}.html?size=${size}`);
+    }
+    // Every case, short and long, recorded after its three reads, with the window named just before, and
+    // before the next caret is placed or the page is done.
+    const records = [...events.entries()].filter(([, event]) => event.startsWith("record "));
+    expect(records).toHaveLength(recorded.length);
+    for (const [index] of records) {
+      let placed = index;
+      while (placed > 0 && !(events[placed] ?? "").startsWith("select ")) placed -= 1;
+      const since = events.slice(placed + 1, index);
+      expect(since).toEqual(expect.arrayContaining(["reader readScreen", "main frontmostApp", "field focusedFieldValue", "main caretAnchor"]));
+      expect(since.at(-1)).toBe("main captureTarget");
+      expect(since.filter((each) => each === "main captureTarget")).toHaveLength(1);
+      expect(events[index + 1]).toMatch(/^(select \d+ \d+ \d+|deliver done)$/);
+    }
+  });
+
+  test("a recording that fails fails its page, and the other pages are still read and recorded", async () => {
+    let calls = 0;
+    const { run, output } = world({ recordTree: () => { calls += 1; if (calls === 1) throw new Error("no window in front"); } });
+    const { status } = await run();
+    expect(status).toBe(1);
+    expect(output).toContain("FAIL edge codemirror short-document: no window in front\n");
+    expect(calls).toBe(1 + 2 + 5 + 2);
+  });
+
+  test("a recording that takes its time is waited for before the next caret is placed, and one refused later fails its page as one refused at once", async () => {
+    let calls = 0;
+    const { run, events, output } = world({ recordTree: async () => {
+      calls += 1;
+      await new Promise((resolve) => setImmediate(resolve));
+      events.push("recorded");
+      if (calls === 1) throw new Error("refused: the window shows another page");
+    } });
+    const { status } = await run();
+    expect(status).toBe(1);
+    expect(output).toContain("FAIL edge codemirror short-document: refused: the window shows another page\n");
+    // Each recording finished before anything else was asked of the page or the helpers.
+    for (const [index, event] of events.entries()) if (event.startsWith("record ")) expect(events[index + 1]).toBe("recorded");
+    expect(calls).toBe(1 + 2 + 5 + 2);
   });
 
   test("asks for a field as long as the app does", () => {
@@ -718,6 +783,7 @@ describe("run.mjs", () => {
       const { browser, page, size, line: at, from, to } = state();
       const text = lines(page, size);
       const result = method === "frontmostApp" ? { pid: 7 }
+        : method === "captureTarget" && name === "voice-linux" ? { window: 7, pid: 7, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" }
         : method === "readScreen" ? { bundleID: \`\${browser}.desktop\`, appName: browser, textBeforeCaret: \`\${text.slice(0, at).join("\\n")}\\n\${text[at].slice(0, from)}\`, selectedText: text[at].slice(from, to), textAfterCaret: \`\${text[at].slice(to)}\\n\${text.slice(at + 1).join("\\n")}\` }
         : method === "focusedFieldValue" ? { value: text.join("\\n") }
         : method === "caretAnchor" && (name === "voice-linux" || name === "voice-windows") ? { x: 5 + to * 8, y: 9 + at * 20, height: 16 }
@@ -771,12 +837,20 @@ describe("run.mjs", () => {
     if (command.includes("AppActivate") && started.length) writeFileSync(join(dir, \`activated-\${started[0]}\`), "");
     if (command.includes("Stop-Process")) for (const pid of started) process.kill(pid);
   `;
+  // The recorder, as AT-SPI would give the window: here the caret the page was last given, which it
+  // reads at once, and the arguments it was given.
+  const recorderScript = `
+    import { readFileSync } from "node:fs";
+    import { join } from "node:path";
+    const caret = JSON.parse(readFileSync(join(process.env.FAKE_STATE, "caret.json"), "utf8"));
+    process.stdout.write(JSON.stringify({ nodes: [{ role: 75, caret, args: process.argv.slice(2) }] }) + "\\n");
+  `;
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
   interface Started { browser: string; args: string[]; launcher: string | null; accessibility: (string | undefined)[]; userJs: string | null }
 
   /** Runs run.mjs with stand-in helpers and browsers, as on Linux, or as on Windows (`win32`). */
-  async function runDriver(platform: "linux" | "win32" = "linux") {
+  async function runDriver(platform: "linux" | "win32" = "linux", extra: (root: string) => string[] = () => []) {
     const root = mkdtempSync(join(tmpdir(), "voice-run-"));
     const [home, helpers, state, bin] = ["home", "helpers", "state", "bin"].map((name) => join(root, name)) as [string, string, string, string];
     for (const dir of [home, helpers, state, bin]) mkdirSync(dir);
@@ -790,6 +864,7 @@ describe("run.mjs", () => {
     const names = windows ? ["voice-windows", "voice-screen-reader", "voice-field-reader"] : ["voice-linux", "voice-screen-reader", "voice-field-reader", "voice-hotkey"];
     for (const name of names) program(join(helpers, windows ? `${name}.exe` : name), join(root, `${name}.mjs`), helperScript);
     program(join(root, "browser"), join(root, "browser.mjs"), browserScript);
+    if (!windows) program(join(helpers, "voice-record-tree"), join(root, "voice-record-tree.mjs"), recorderScript);
     program(join(bin, "powershell.exe"), join(root, "powershell.mjs"), powershellScript);
     // Another process with a profile of its own, which the run must leave running.
     const other = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)", "--", `--user-data-dir=${join(home, "voice-browser-pages-other")}`], { stdio: "ignore" });
@@ -799,24 +874,26 @@ describe("run.mjs", () => {
       // On Windows, as Node there names it.
       ...(windows ? ["--import", `data:text/javascript,Object.defineProperty(process, "platform", { value: "win32" });`] : []),
       join(pages, "run.mjs"), "--helpers", helpers, "--browser", `firefox=${join(root, "browser")}`,
-      "--browser", `chrome=${join(root, "browser")}`, ...(windows ? [] : ["--desktop-file", `chrome=${launcher}`])], {
+      "--browser", `chrome=${join(root, "browser")}`, ...(windows ? [] : ["--desktop-file", `chrome=${launcher}`]), ...extra(root)], {
       env: { ...process.env, HOME: home, FAKE_STATE: state, PATH: `${bin}:${process.env.PATH ?? ""}` },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
+    let errors = "";
     child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => { errors += chunk.toString(); });
     const status = await new Promise<number | null>((resolve) => child.on("exit", resolve));
     const pids = (kind: string) => readdirSync(state).filter((name) => name.startsWith(`pid-${kind}-`)).map((name) => Number(name.split("-").at(-1)));
     const started = readdirSync(state).filter((name) => name.startsWith("pid-browser-")).map((name) => JSON.parse(readFileSync(join(state, name), "utf8")) as Started);
     const helperNames = readdirSync(state).filter((name) => name.startsWith("pid-helper-")).map((name) => name.split("-").slice(2, -1).join("-"));
     const activated = readdirSync(state).filter((name) => name.startsWith("activated-")).map((name) => Number(name.split("-").at(-1)));
-    return { root, home, launcher, output, status, started, browsers: pids("browser"), helpers: pids("helper"), helperNames, activated, other };
+    return { root, home, launcher, output, errors, status, started, browsers: pids("browser"), helpers: pids("helper"), helperNames, activated, other };
   }
 
   // The stand-ins are POSIX shell scripts; on Windows the driver starts the helpers' .exe programs,
   // which only the real helpers are, so there it runs against them (the browser-page runs).
   test.skipIf(process.platform === "win32")("serves the pages, reads them through the helpers, starts them afresh after a page that failed, cleans up after itself, and exits 1", async () => {
-    const { root, home, launcher, output, status, started, browsers, helpers } = await runDriver();
+    const { root, home, launcher, output, status, started, browsers, helpers, other } = await runDriver();
     try {
       // The short code page read whole, right, in each browser; every other page's first caret placed wrong.
       for (const browser of ["firefox", "chrome"]) {
@@ -835,6 +912,8 @@ describe("run.mjs", () => {
         expect(each.args.slice(0, 3)).toEqual(["-no-remote", "-new-instance", "-profile"]);
         expect(each.args[3]?.startsWith(join(home, "voice-browser-pages-"))).toBe(true);
         expect(each.userJs).toContain('user_pref("termsofuse.bypassNotification", true);');
+        // No new tab loaded ahead: it is a hidden page in the window, which the recorder refuses.
+        expect(each.userJs).toContain('user_pref("browser.newtab.preload", false);');
         expect(each.launcher).toBeNull();
       }
       for (const each of chromium) {
@@ -850,7 +929,62 @@ describe("run.mjs", () => {
       expect([...browsers, ...helpers].filter(alive)).toEqual([]);
       expect(readdirSync(home)).toEqual([]);
     } finally {
+      other.kill();
       rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("with --record, makes the folder and writes each case's window the helpers read, as the recorder gives it, with the case, the page's whole report and the app read", async () => {
+    const { root, output, status, other } = await runDriver("linux", (root) => ["--record", join(root, "recorded", "linux")]);
+    try {
+      expect(output).toContain("38 of 44 reads as expected");
+      expect(status).toBe(1);
+      // Only the pages read whole (the short code page) have their cases recorded, each in a file of its own.
+      const short = cases("codemirror").filter((each) => each.size === "short");
+      const recorded = join(root, "recorded", "linux");
+      expect(readdirSync(recorded).sort()).toEqual(["chrome", "firefox"].flatMap((browser) => short.map(({ name }) => `${browser}-codemirror-${name}.json`)).sort());
+      for (const browser of ["firefox", "chrome"]) for (const testCase of short) {
+        const file = JSON.parse(readFileSync(join(recorded, `${browser}-codemirror-${testCase.name}.json`), "utf8")) as { browser: string; page: string; case: unknown; report: PageReport; app: unknown; nodes: { caret: Command; args: string[] }[] };
+        expect(Object.keys(file).sort()).toEqual(["app", "browser", "case", "nodes", "page", "report"]);
+        expect(file.browser).toBe(browser);
+        expect(file.page).toBe("codemirror");
+        expect(file.case).toEqual(testCase);
+        // The page's report as it gave it, everything the replay judges an anchor by.
+        const at = (offset: number) => ({ x: offset * 8, y: testCase.line * 20, height: 16 });
+        expect(file.report).toEqual({ selected: lines("codemirror", "short")[testCase.line]?.slice(testCase.from, testCase.to), caret: at(testCase.to), start: at(testCase.from), scale: 1, screen: { x: 0, y: 0, frameX: 0, frameY: 0 } });
+        // The stand-in helpers name the app as the stand-in browser says it is (Chrome runs as Chromium).
+        const app = browser === "chrome" ? "chromium" : browser;
+        expect(file.app).toEqual({ id: `${app}.desktop`, name: app });
+        // Recorded with the case's own caret still placed, of the window the main helper named, for the page's address.
+        expect(file.nodes[0]?.caret).toMatchObject({ kind: "select", line: testCase.line, from: testCase.from, to: testCase.to });
+        expect(file.nodes[0]?.args.slice(0, 5)).toEqual(["--bus", ":1.7", "--path", "/org/a11y/atspi/accessible/9", "--url"]);
+        expect(file.nodes[0]?.args[5]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/codemirror\.html\?size=short$/);
+      }
+    } finally {
+      other.kill();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("--record with no folder, one that cannot be made, or one holding files already fails before any browser starts; Windows takes no --record", async () => {
+    for (const [platform, extra, why] of [
+      ["linux", () => ["--record"], "--record needs the folder to write the recordings to"],
+      ["linux", (root: string) => { writeFileSync(join(root, "file"), ""); return ["--record", join(root, "file", "recorded")]; }, "ENOTDIR"],
+      ["linux", (root: string) => { mkdirSync(join(root, "held")); writeFileSync(join(root, "held", "earlier.json"), "{}"); return ["--record", join(root, "held")]; }, "holds files already: record into an empty folder"],
+      ["win32", (root: string) => ["--record", join(root, "recorded")], "unknown option --record"],
+    ] as const) {
+      const { root, errors, status, started, other } = await runDriver(platform, extra);
+      try {
+        expect(status).not.toBe(0);
+        expect(errors).toContain(why);
+        expect(started).toEqual([]);
+        expect(readdirSync(root)).not.toContain("recorded");
+        // A folder holding files keeps them as they were.
+        if (readdirSync(root).includes("held")) expect(readdirSync(join(root, "held"))).toEqual(["earlier.json"]);
+      } finally {
+        other.kill();
+        rmSync(root, { recursive: true, force: true });
+      }
     }
   }, 120_000);
 

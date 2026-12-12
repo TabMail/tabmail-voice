@@ -6,7 +6,7 @@
 import type { Readable, Writable } from "node:stream";
 import type { Page, Size } from "./document.mjs";
 
-export interface Timing { request: number; page: number; settle: number; retry: number; tries: number; front: number; loads: number }
+export interface Timing { request: number; page: number; settle: number; retry: number; record: number; tries: number; front: number; loads: number }
 export const timing: Timing;
 export const fieldMaxLength: number;
 export const pages: Page[];
@@ -33,6 +33,7 @@ export function readPages(options: {
   channel: PageChannel;
   url: (page: Page, size: Size) => string;
   write: (line: string) => void;
+  recordTree?: ((recorded: { browser: Browser["name"]; page: Page; size: Size; testCase: unknown; report: unknown; screen: unknown; target: unknown; url: string }) => unknown) | null;
   wait?: (ms: number) => Promise<unknown>;
   times?: Timing;
 }): Promise<{ results: { key: string; outcome: "pass" | "fail" | "known" | "fixed" }[]; status: number }>;
