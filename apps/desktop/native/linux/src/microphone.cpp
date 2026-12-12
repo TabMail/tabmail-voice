@@ -8,8 +8,10 @@
 // or the running capture fails; the app starts it afresh at once and prepares it again. A dictation
 // running when it ends ends as any exit of its helper ends it: what was said is sent.
 //
-// - `microphonePrepare` → `{}`: connects to the sound server and back, ahead of the dictation.
-// - `microphoneStart {session, sampleRate}` → `{}` once the microphone runs; then events
+// - `microphoneList` → `{devices: [{id, name, bluetooth}]}`: the inputs, for Settings' picker.
+// - `microphonePrepare {device?}` → `{}`: connects to the sound server and back, ahead of the dictation.
+// - `microphoneStart {session, sampleRate, device?}` → `{}` once the microphone runs, from `device`
+//   (a listed input's ID) while it is there, else the system's default input; then events
 //   `{"event": "microphoneChunk", session, samples}`, `samples` being base64 of little-endian
 //   32-bit float mono samples at `sampleRate`. `microphoneStop {session}` → `{}`: the microphone off.
 #include <iostream>
@@ -32,7 +34,11 @@ int main(int argc, char**) {
     voice::MicrophoneSessions sessions;
     // Requests, PulseAudio and its callbacks all run on this thread's main loop.
     voice::Channel channel(output, [&](const std::string& method, const JSON& params, voice::Channel::Reply reply, int64_t) {
-        if (method == "microphonePrepare") {
+        if (method == "microphoneList") {
+            voice::InputDevices::list(microphone.mainLoop(), reply);
+        } else if (method == "microphonePrepare") {
+            // Checked as a start's would be; the input itself is opened only by the start.
+            voice::microphonePrepareDevice(params);
             if (!sessions.mayPrepare()) reply(JSON::object(), true);
             else microphone.prepare([reply](bool success) { reply(JSON::object(), success); });
         } else if (method == "microphoneStart") {
@@ -49,7 +55,7 @@ int main(int argc, char**) {
                 end();
                 break;
             case voice::MicrophoneSessions::Start::runs:
-                microphone.start(started, request.sampleRate, [&, reply, started](bool success) {
+                microphone.start(started, request.sampleRate, request.device, [&, reply, started](bool success) {
                     reply(JSON::object(), success);
                     if (success) return;
                     sessions.failed(started);

@@ -8,12 +8,89 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
+#include <nlohmann/json.hpp>
 #include "output.h"
 
 namespace voice {
+// The sound server's inputs for Settings' picker, `{devices: [{id, name, bluetooth}]}`: every source
+// but the monitors of outputs, its ID the source's name (what a start opens it by), its name the
+// description, Bluetooth from its bus. Its own connection, ended once listed or failed, on the main
+// loop; a capture running meanwhile is not touched.
+class InputDevices {
+public:
+    using Reply = std::function<void(nlohmann::json, bool)>;
+    static void list(pa_glib_mainloop* loop, Reply reply) { new InputDevices(loop, std::move(reply)); }
+private:
+    Reply reply;
+    pa_context* context = nullptr;
+    guint timeout = 0;
+    bool finished = false;
+    nlohmann::json devices = nlohmann::json::array();
+    InputDevices(pa_glib_mainloop* loop, Reply done) : reply(std::move(done)) {
+        auto deadline = g_timeout_source_new(3000);
+        g_source_set_callback(deadline, [](gpointer data) -> gboolean {
+            auto self = static_cast<InputDevices*>(data);
+            self->timeout = 0;
+            self->finish(false);
+            return G_SOURCE_REMOVE;
+        }, this, nullptr);
+        timeout = g_source_attach(deadline, nullptr);
+        g_source_unref(deadline);
+        context = pa_context_new(pa_glib_mainloop_get_api(loop), "TabMail Voice");
+        if (!context) { finish(false); return; }
+        pa_context_set_state_callback(context, [](pa_context* value, void* data) {
+            auto self = static_cast<InputDevices*>(data);
+            const auto state = pa_context_get_state(value);
+            if (state == PA_CONTEXT_READY) self->connected();
+            else if (!PA_CONTEXT_IS_GOOD(state)) self->finish(false);
+        }, this);
+        if (pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0) finish(false);
+    }
+    void connected() {
+        auto operation = pa_context_get_source_info_list(context, [](pa_context*, const pa_source_info* info, int eol, void* data) {
+            auto self = static_cast<InputDevices*>(data);
+            if (eol < 0) { self->finish(false); return; }
+            if (eol > 0) { self->finish(true); return; }
+            self->add(*info);
+        }, this);
+        if (!operation) { finish(false); return; }
+        pa_operation_unref(operation);
+    }
+    void add(const pa_source_info& info) {
+        if (info.monitor_of_sink != PA_INVALID_INDEX || !info.name || !*info.name) return;
+        const char* bus = pa_proplist_gets(info.proplist, PA_PROP_DEVICE_BUS);
+        // A description that isn't UTF-8 is left empty: the app names the device itself then.
+        const char* name = info.description && g_utf8_validate(info.description, -1, nullptr) ? info.description : "";
+        devices.push_back({{"id", info.name}, {"name", name}, {"bluetooth", bus && std::string(bus) == "bluetooth"}});
+    }
+    // Replies once, then ends the connection and itself. A connect that fails at once both reports
+    // its failed state and returns an error: the second finish does nothing.
+    void finish(bool listed) {
+        if (finished) return;
+        finished = true;
+        if (timeout) { if (auto source = g_main_context_find_source_by_id(nullptr, timeout)) g_source_destroy(source); timeout = 0; }
+        if (context) {
+            pa_context_set_state_callback(context, nullptr, nullptr);
+            pa_context_disconnect(context);
+            pa_context_unref(context);
+            context = nullptr;
+        }
+        auto done = std::move(reply);
+        reply = {};
+        if (done) {
+            if (listed) done({{"devices", devices}}, true);
+            else done(nullptr, false);
+        }
+        // Freed from the main loop, once the callback that ended it has returned.
+        g_idle_add([](gpointer data) -> gboolean { delete static_cast<InputDevices*>(data); return G_SOURCE_REMOVE; }, this);
+    }
+};
+
 // PipeWire's PulseAudio protocol supplies float mono at the shared recording rate. It runs in
 // voice-microphone, a process of its own that captures once (ADR-DESK-032), on the process's GLib
 // main loop with its requests: no AT-SPI call can hold it up. Capture exists only during a session.
@@ -35,16 +112,24 @@ public:
         if (completion) { done(false); return; }
         begin(0, 0, std::move(done));
     }
-    // `done` is told whether the microphone runs for `session`.
-    void start(int64_t next, unsigned rate, Completion done) {
+    // `done` is told whether the microphone runs for `session`, from the input `named` (a listed
+    // source's name) while it is there, else the system's default input (an empty name).
+    void start(int64_t next, unsigned rate, const std::string& named, Completion done) {
         stop();
+        device = named;
         begin(next, rate, std::move(done));
     }
+    pa_glib_mainloop* mainLoop() const { return loop; }
     // Stops the capture, if it runs, and closes the microphone.
     void stop() {
         if (timeout) { if (auto source = g_main_context_find_source_by_id(nullptr, timeout)) g_source_destroy(source); timeout = 0; }
         running = false;
         session = 0;
+        if (lookup) {
+            pa_operation_cancel(lookup);
+            pa_operation_unref(lookup);
+            lookup = nullptr;
+        }
         if (stream) {
             pa_stream_set_state_callback(stream, nullptr, nullptr);
             pa_stream_set_read_callback(stream, nullptr, nullptr);
@@ -68,6 +153,8 @@ private:
     pa_glib_mainloop* loop = nullptr;
     pa_context* context = nullptr;
     pa_stream* stream = nullptr;
+    pa_operation* lookup = nullptr;
+    std::string device;
     Completion completion;
     guint timeout = 0;
     int64_t session = 0;
@@ -111,6 +198,25 @@ private:
     }
     void connected() {
         if (!session) { ready(); return; }
+        if (device.empty()) {
+            std::cerr << "debug microphone: the system setting\n";
+            record(nullptr);
+            return;
+        }
+        // The picked input while the sound server has it (an output's monitor is no input), else the
+        // system's default input.
+        lookup = pa_context_get_source_info_by_name(context, device.c_str(), [](pa_context*, const pa_source_info* info, int eol, void* data) {
+            auto self = static_cast<Microphone*>(data);
+            if (!self->lookup) return; // Answered already: this is the list's end.
+            pa_operation_unref(self->lookup);
+            self->lookup = nullptr;
+            const bool there = eol == 0 && info && info->monitor_of_sink == PA_INVALID_INDEX;
+            std::cerr << (there ? "debug microphone: the picked input\n" : "debug microphone: the picked input is not connected; the system setting\n");
+            self->record(there ? self->device.c_str() : nullptr);
+        }, this);
+        if (!lookup) fail();
+    }
+    void record(const char* source) {
         const pa_sample_spec format{PA_SAMPLE_FLOAT32LE, sampleRate, 1};
         stream = pa_stream_new(context, "Dictation microphone", &format, nullptr);
         if (!stream) { fail(); return; }
@@ -127,7 +233,7 @@ private:
         timing.maxlength = std::numeric_limits<uint32_t>::max();
         timing.tlength = timing.prebuf = timing.minreq = std::numeric_limits<uint32_t>::max();
         timing.fragsize = sampleRate * sizeof(float) / 50;
-        if (pa_stream_connect_record(stream, nullptr, &timing, PA_STREAM_ADJUST_LATENCY) < 0) fail();
+        if (pa_stream_connect_record(stream, source, &timing, PA_STREAM_ADJUST_LATENCY) < 0) fail();
     }
     void read() {
         const void* data = nullptr;
