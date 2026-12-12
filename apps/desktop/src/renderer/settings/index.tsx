@@ -176,6 +176,7 @@ function DictationPane({ state }: { state: SettingsState }) {
           </select>
         </div>
       </Group>
+      <MicrophonePicker state={state} />
       <Group>
         <Toggle label="Smart dictation" checked={state.smartDictation} onChange={(value) => send({ type: "setSmartDictation", value })}>
           Lets AI clean up your dictation: names and terms spelled as on screen, filler words removed, grammar fixed. Adds a delay of a second or more to each dictation; turn it off for faster, word-for-word dictation.
@@ -187,6 +188,35 @@ function DictationPane({ state }: { state: SettingsState }) {
         </Toggle>
       </Group>
     </>
+  );
+}
+
+/** The value of "System setting" in the microphone picker: no device's ID is empty. */
+const systemMicrophone = "";
+
+/** Settings › Dictation's microphone: "System setting" (the OS's default input), then each input
+ * device the helper lists, a Bluetooth one marked slower to start. A picked device that is not
+ * connected stays picked, shown as such: dictation uses the system setting until it is back. Hidden
+ * where the helper lists no devices. */
+function MicrophonePicker({ state }: { state: SettingsState }) {
+  const { microphones, microphone } = state;
+  if (microphones === null) return null;
+  const connected = microphone !== null && microphones.some(({ id }) => id === microphone.id);
+  return (
+    <Group captions={[microphone !== null && !connected && `${microphone.name} isn’t connected, so dictation uses the System setting until it is.`]}>
+      <div className="row">
+        <span>Microphone</span>
+        <select value={microphone?.id ?? systemMicrophone} onChange={(event) => void send({ type: "setMicrophone", id: event.target.value === systemMicrophone ? null : event.target.value })}>
+          <option value={systemMicrophone}>System setting</option>
+          {microphone !== null && !connected && <option value={microphone.id}>{`${microphone.name} (not connected)`}</option>}
+          {microphones.map(({ id, name, bluetooth }) => (
+            <option key={id} value={id}>
+              {bluetooth ? `${name} (Bluetooth, slower to start)` : name}
+            </option>
+          ))}
+        </select>
+      </div>
+    </Group>
   );
 }
 

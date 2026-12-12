@@ -36,6 +36,8 @@ const Key = {
   closesChatElsewhere: "closesChatElsewhere",
   optsOutOfAI: "optsOutOfAI",
   deviceSync: "deviceSync",
+  microphone: "microphone",
+  microphoneName: "microphoneName",
 } as const;
 
 /** Why a dictation is refused while the user opted out of AI (`AppSettings.optsOutOfAI`). */
@@ -226,6 +228,24 @@ export class AppSettings extends Observable {
   set emailClient(value: string | null) {
     if (value === null) this.store.remove(Key.emailClient);
     else this.store.set(Key.emailClient, value);
+    this.changed();
+  }
+
+  /** The input device picked in Settings › Dictation, by the microphone helper's ID for it, with the
+   * name it had, shown while it is not connected; null for "System setting", the OS's default input. */
+  get microphone(): { id: string; name: string } | null {
+    const id = storedString(this.store, Key.microphone);
+    return id === null ? null : { id, name: storedString(this.store, Key.microphoneName) ?? id };
+  }
+
+  set microphone(value: { id: string; name: string } | null) {
+    if (value === null) {
+      this.store.remove(Key.microphone);
+      this.store.remove(Key.microphoneName);
+    } else {
+      this.store.set(Key.microphone, value.id);
+      this.store.set(Key.microphoneName, value.name);
+    }
     this.changed();
   }
 

@@ -137,6 +137,11 @@ export const microphoneStartTimeout = 5_000;
  * start builds its engine when none is ready), so this only decides when one that never answers is
  * an error. */
 export const microphonePrepareTimeout = 8_000;
+/** The longest input device ID Settings › Dictation may pick, in characters: the microphone helper's
+ * ID for it (a Core Audio UID on macOS), which the shared core takes up to 1,024 UTF-8 bytes of. */
+export const microphoneDeviceIDMaxLength = 1_024;
+/** The longest input device name the picker shows, in characters; a longer one is cut. */
+export const microphoneDeviceNameMaxLength = 255;
 /** Nothing but digital silence (`silenceDecibels`) this long after the microphone's first audio: it
  * is muted or its volume is at zero, and the dictation ends saying so rather than waiting for a voice
  * that can't come (owner, 2026-10-04). Longer than a device's own silence as it starts. */

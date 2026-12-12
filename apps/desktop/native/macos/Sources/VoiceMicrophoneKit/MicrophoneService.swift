@@ -54,7 +54,7 @@ public enum MicrophoneService {
     }
 
     /// The shared core's reply to `method`'s request with `params`, nil when it refuses it.
-    private static func accepted(_ method: String, _ params: [String: JSON?]) -> JSON? {
+    static func accepted(_ method: String, _ params: [String: JSON?]) -> JSON? {
         let fields = params.mapValues { $0 ?? .null }
         guard voice_core_abi_version() == 1, let input = try? JSONEncoder().encode(JSON.object([method: .object(fields)])) else { return nil }
         var output = VoiceCoreBuffer(data: nil, length: 0)

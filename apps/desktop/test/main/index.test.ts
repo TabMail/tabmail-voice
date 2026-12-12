@@ -904,6 +904,77 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.prewarms).toBe(before + 1);
   });
 
+  /** Settings › Dictation's microphone (owner, 2026-12-11): the devices `voice-microphone` lists are
+   * read as Settings opens, and again when the helper restarts while Settings is open (a headset
+   * connecting or going restarts it). A pick of a listed device is stored under the name the helper
+   * gave it and named in every prepare and start, and restarts the helper so it prepares for it; an
+   * ID the list did not hold changes nothing; "System setting" names none again. */
+  test("a picked microphone is named in each prepare and start, and restarts voice-microphone", async () => {
+    await launch("darwin");
+    const microphone = app.helpers.get("voice-microphone");
+    if (!microphone || !app.capture) throw new Error("not launched");
+    app.helpers.get("voice-macos")?.replies.set("emailApps", { systemDefault: null, installed: [] });
+    microphone.replies.set("microphoneList", { devices: [
+      { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
+      { id: "", name: "Malformed", bluetooth: false },
+    ] });
+    const state = () => app.handlers.get(channels.getState)?.({}, "settings") as { microphones: unknown; microphone: unknown };
+    const lists = () => microphone.requests.filter((request) => request.method === "microphoneList").length;
+    const restarts = () => microphone.lifecycle.filter((step) => step === "restart").length;
+    const last = (method: string) => microphone.requests.filter((request) => request.method === method).at(-1)?.params;
+    expect(state().microphones).toBeNull();
+    expect(state().microphone).toBeNull();
+
+    app.trayActions?.showSettings();
+    await vi.waitFor(() => expect(state().microphones).toEqual([
+      { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
+    ]));
+    // Not open: a restart lists nothing. Open: it lists again.
+    microphone.onStart?.();
+    expect(lists()).toBe(1);
+    app.openWindows.push("settings");
+    microphone.onStart?.();
+    expect(lists()).toBe(2);
+
+    expect(await send({ type: "setMicrophone", id: "AppleUSBAudioEngine:Other:2" })).toEqual({ error: null });
+    expect(state().microphone).toBeNull();
+    expect(restarts()).toBe(0);
+
+    expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
+    expect(state().microphone).toEqual({ id: "00-11-22-33-44-55:input", name: "Headphones" });
+    expect(app.stored.get("microphone")).toBe("00-11-22-33-44-55:input");
+    expect(restarts()).toBe(1);
+    app.capture.prepare();
+    expect(last("microphonePrepare")).toEqual({ device: "00-11-22-33-44-55:input" });
+    app.capture.start(() => {}, () => {}, () => {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(last("microphoneStart")).toMatchObject({ device: "00-11-22-33-44-55:input" });
+    app.capture.stop();
+
+    expect(await send({ type: "setMicrophone", id: null })).toEqual({ error: null });
+    expect(state().microphone).toBeNull();
+    expect(app.stored.has("microphone")).toBe(false);
+    expect(restarts()).toBe(2);
+    app.capture.prepare();
+    expect(last("microphonePrepare")).toEqual({});
+  });
+
+  /** Where `voice-microphone` lists no devices (Windows and Linux, until their helpers do), Settings
+   * shows no picker, and dictation takes the system's default input as before. */
+  test.each(["win32", "linux"] as const)("on %s, where voice-microphone lists no devices, Settings shows no picker", async (platform) => {
+    await launch(platform);
+    const microphone = app.helpers.get("voice-microphone");
+    microphone?.replies.set("microphoneList", Promise.reject(new Error("unknown method")));
+    app.trayActions?.showSettings();
+    await vi.waitFor(() => expect(microphone?.requests.some((request) => request.method === "microphoneList")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((app.handlers.get(channels.getState)?.({}, "settings") as { microphones: unknown }).microphones).toBeNull();
+    app.capture?.prepare();
+    expect(microphone?.requests.filter((request) => request.method === "microphonePrepare").at(-1)?.params).toEqual({});
+  });
+
   /** A dictation's microphone runs in `voice-microphone` on every platform: the capture's start is
    * its `microphoneStart`, for the dictation's session at the recording rate, and its stop the
    * matching `microphoneStop`; the helper's answer and its chunk events reach the dictation, and the
