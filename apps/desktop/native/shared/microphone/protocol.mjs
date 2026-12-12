@@ -189,6 +189,15 @@ async function withHelper(executable, env, name, check) {
   }
 }
 
+/** The input devices a helper lists, through `microphoneList`. */
+export async function microphoneList(executable, { env } = {}) {
+  return withHelper(executable, env, "list", async (helper) => {
+    const devices = (await helper.request("microphoneList")).result?.devices;
+    assert.ok(Array.isArray(devices), "the list is an array of devices");
+    return devices;
+  });
+}
+
 /** A start that fails (`env` gives the helper no working input) is answered with an error, and
  * the helper then ends itself with the restart code, having sent nothing. */
 export async function microphoneFailedStart(executable, { env } = {}) {
