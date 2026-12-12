@@ -1,0 +1,58 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import CoreAudio
+import Foundation
+import Testing
+import VoiceHelperSupport
+@testable import VoiceMicrophoneKit
+
+/// The input a dictation uses: the device the app names when it is connected, else the system
+/// default input; and the list Settings › Dictation offers.
+struct InputDevicesTests {
+    private let builtIn = InputDevice(id: 40, uid: "BuiltInMicrophoneDevice", name: "Built-in Microphone", transport: kAudioDeviceTransportTypeBuiltIn)
+    private let headset = InputDevice(id: 77, uid: "00-11-22-33-44-55:input", name: "Headset", transport: kAudioDeviceTransportTypeBluetooth)
+    private let usb = InputDevice(id: 91, uid: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", transport: kAudioDeviceTransportTypeUSB)
+
+    @Test func aConnectedPickIsUsedAndBound() {
+        let resolved = InputDevices.resolve("00-11-22-33-44-55:input", among: [builtIn, headset, usb], systemDefault: 40)
+        #expect(resolved.device == 77 && resolved.picked)
+    }
+
+    /// A picked device that is not connected falls back to the system setting for that dictation;
+    /// the pick itself is the app's to keep.
+    @Test func aPickNotConnectedUsesTheSystemSetting() {
+        let resolved = InputDevices.resolve("AppleUSBAudioEngine:Other:2", among: [builtIn, headset], systemDefault: 40)
+        #expect(resolved.device == 40 && !resolved.picked)
+    }
+
+    /// "System setting" names no device: the system default, left as the engine finds it.
+    @Test func noPickUsesTheSystemSettingUnbound() {
+        let resolved = InputDevices.resolve(nil, among: [builtIn, headset], systemDefault: 77)
+        #expect(resolved.device == 77 && !resolved.picked)
+    }
+
+    @Test func bluetoothIsClassicOrLowEnergyOnly() {
+        #expect(headset.isBluetooth)
+        #expect(InputDevice(id: 1, uid: "le", name: "LE", transport: kAudioDeviceTransportTypeBluetoothLE).isBluetooth)
+        #expect(!builtIn.isBluetooth && !usb.isBluetooth)
+    }
+
+    @Test func theListingNamesEachDeviceByItsUID() {
+        let listing = InputDevices.listing([builtIn, headset])
+        let devices = listing["devices"]?.array ?? []
+        #expect(devices.count == 2)
+        guard devices.count == 2 else { return }
+        #expect(devices[0] == .object(["id": .string("BuiltInMicrophoneDevice"), "name": .string("Built-in Microphone"), "bluetooth": .bool(false)]))
+        #expect(devices[1] == .object(["id": .string("00-11-22-33-44-55:input"), "name": .string("Headset"), "bluetooth": .bool(true)]))
+    }
+
+    /// The listing Core Audio gives on this machine: every device has a UID and a name; listing
+    /// needs no microphone permission and opens no device.
+    @Test func thisMachinesDevicesEachHaveAUIDAndAName() {
+        for device in InputDevices.all() {
+            #expect(!device.uid.isEmpty && !device.name.isEmpty)
+        }
+    }
+}

@@ -182,11 +182,14 @@ struct MicrophoneCaptureSourceTests {
         let endsProcessCase = String(endsProcess[..<(endsProcess.range(of: "case .runs:")?.lowerBound ?? endsProcess.endIndex)])
         #expect(endsProcessCase.contains("onStopped()") && !endsProcessCase.contains("onEnd()"))
 
-        // Only those two end at once; a failed start, an input change and a configuration change
-        // (the observer's copy of `onEnd`) end after the chunks already queued.
+        // Only those two end at once; a failed start, an input change, a configuration change (the
+        // observer's copy of `onEnd`) and a picked device going away (the alive listener's copy) end
+        // after the chunks already queued.
         #expect(count("onStopped()", in: capture) == 2)
-        #expect(count("onEnd()", in: capture) == 3)
-        #expect(capture.contains("let onEnd = self.onEnd"))
+        #expect(count("onEnd()", in: capture) == 4)
+        #expect(count("let onEnd = self.onEnd", in: capture) == 2)
+        let alive = try body(of: "private func watchAlive(_ device: AudioDeviceID) {", in: capture)
+        #expect(alive.contains("onEnd()") && !alive.contains("onStopped"))
         let afterObserver = try body(of: "configurationObserver = NotificationCenter.default.addObserver(", in: capture)
         let observer = try #require(afterObserver.components(separatedBy: "try engine.start()").first)
         #expect(observer.contains("onEnd()") && !observer.contains("onStopped"))

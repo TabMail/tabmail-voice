@@ -4,7 +4,7 @@
 
 //! Request rules every helper shares (ADR-DESK-054): the bound of a focused field's read for
 //! correction learning and its reply, a paste's text and deadline, the clipboard a paste saves and
-//! puts back, and a microphone start's or stop's session and rate. The helper reads the field and checks it is no password field itself;
+//! puts back, a microphone start's or stop's session and rate, and the input device a prepare or start names. The helper reads the field and checks it is no password field itself;
 //! the core decides what of it is sent.
 
 use serde_json::{Value, json};
@@ -32,6 +32,10 @@ const CLIPBOARD_SAVE_BYTES: u64 = 64 * 1024 * 1024;
 const CLIPBOARD_SAVE_FORMATS: u64 = 256;
 /// The recording rates a microphone start may ask for, in whole hertz.
 const MICROPHONE_SAMPLE_RATES: std::ops::RangeInclusive<u64> = 8_000..=96_000;
+/// The longest input device a microphone prepare or start may name, in UTF-8 bytes: the OS's own
+/// identifier for it (a Core Audio UID, a Windows endpoint ID, a PulseAudio source name), well under
+/// this.
+const MICROPHONE_DEVICE_BYTES: usize = 1024;
 
 /// `{"field": {"maxLength": n}}` → `{"maxLength": n}` when n is 1 to 20,000; with `"text"` (the
 /// field's text as read, or null for none) → `{"value": …}`: null for none or one longer than n
@@ -136,9 +140,30 @@ fn clipboard(request: &Value) -> Result<Value, u32> {
     }))
 }
 
+/// The input device a microphone prepare or start names, as `{"device": d}`: none when `device` is
+/// absent or null (the system's default input), else d, a string of 1 to 1,024 UTF-8 bytes. The
+/// helper opens the device d names when it is connected, else the system's default input.
+fn microphone_device(request: &Value) -> Result<Value, u32> {
+    match request.get("device") {
+        None | Some(Value::Null) => Ok(json!({})),
+        Some(Value::String(device)) if !device.is_empty() && device.len() <= MICROPHONE_DEVICE_BYTES => {
+            Ok(json!({"device": device}))
+        }
+        Some(_) => Err(1),
+    }
+}
+
+/// `{"microphonePrepare": {"device": d}}` → `{"device": d}`, or `{}` for the system's default input
+/// (`microphone_device`).
+fn microphone_prepare(request: &Value) -> Result<Value, u32> {
+    request.as_object().ok_or(1u32)?;
+    microphone_device(request)
+}
+
 /// `{"microphoneStop": {"session": s}}` → `{"session": s}` when s is a whole number from 1;
-/// `{"microphoneStart": {"session": s, "sampleRate": r}}` → `{"session": s, "sampleRate": r}` when r
-/// is also a whole number of hertz from 8,000 to 96,000. The session's order is `microphone`'s.
+/// `{"microphoneStart": {"session": s, "sampleRate": r, "device": d}}` → `{"session": s, "sampleRate": r}`
+/// with `"device": d` when it names one (`microphone_device`), when r is also a whole number of hertz
+/// from 8,000 to 96,000. The session's order is `microphone`'s.
 fn microphone(request: &Value, start: bool) -> Result<Value, u32> {
     let session = request
         .get("session")
@@ -153,7 +178,10 @@ fn microphone(request: &Value, start: bool) -> Result<Value, u32> {
         .and_then(Value::as_u64)
         .filter(|rate| MICROPHONE_SAMPLE_RATES.contains(rate))
         .ok_or(1u32)?;
-    Ok(json!({"session": session, "sampleRate": rate}))
+    let mut reply = microphone_device(request)?;
+    reply["session"] = json!(session);
+    reply["sampleRate"] = json!(rate);
+    Ok(reply)
 }
 
 /// Native target identity. Numeric handles name Windows/GNOME windows; UUIDs name a retained
@@ -309,6 +337,7 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Vec<u8>, u32> {
         Some((key, request)) if key == "field" => field(request)?,
         Some((key, request)) if key == "insert" => insert(request)?,
         Some((key, request)) if key == "clipboard" => clipboard(request)?,
+        Some((key, request)) if key == "microphonePrepare" => microphone_prepare(request)?,
         Some((key, request)) if key == "microphoneStart" => microphone(request, true)?,
         Some((key, request)) if key == "microphoneStop" => microphone(request, false)?,
         Some((key, request)) if key == "readScreen" => screen_read(request, false)?,

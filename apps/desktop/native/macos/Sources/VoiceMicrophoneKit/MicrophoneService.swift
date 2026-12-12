@@ -14,8 +14,14 @@ import VoiceHelperSupport
 /// its helper ends it: what was said is sent. The reply to a stop that ends the process does not
 /// get out, and that to a failed start may not; the app takes that exit as their answer.
 ///
-/// - `microphonePrepare` → `{}`: the microphone-off setup, ahead of the first dictation.
-/// - `microphoneStart {session, sampleRate}` → `{}` once the microphone runs; then events
+/// - `microphoneList` → `{devices: [{id, name, bluetooth}]}`: the input devices the user can pick in
+///   Settings › Dictation, `id` being the device's Core Audio UID.
+/// - `microphonePrepare {device?}` → `{}`: the microphone-off setup, ahead of the first dictation,
+///   for the input `device` names (an `id` from `microphoneList`) when it is connected, else the
+///   system default input.
+/// - `microphoneStart {session, sampleRate, device?}` → `{}` once the microphone runs, on the input
+///   chosen as for a prepare (a start for another device than the one prepared ends the process,
+///   for the app's retry to prepare it afresh); then events
 ///   `{"event": "microphoneChunk", session, samples}`, `samples` being base64 of little-endian
 ///   32-bit float mono samples at `sampleRate`. `microphoneStop {session}` → `{}` when nothing it
 ///   names runs; one that stops a session ends the process at once, the microphone off as it ends,
@@ -33,9 +39,22 @@ public enum MicrophoneService {
     }
 
     /// A `microphoneStart` or `microphoneStop` request's session and, for a start, its recording
-    /// rate, as the shared core accepts them (`voice_core_request_json`, its cases in
-    /// `shared/context/request-cases.json`); nil when the core refuses them.
-    static func checked(_ method: String, _ params: [String: JSON?]) -> (session: Int, sampleRate: Double)? {
+    /// rate and the device it names, as the shared core accepts them (`voice_core_request_json`, its
+    /// cases in `shared/context/request-cases.json`); nil when the core refuses them.
+    static func checked(_ method: String, _ params: [String: JSON?]) -> (session: Int, sampleRate: Double, device: String?)? {
+        guard let reply = accepted(method, params), let session = reply["session"]?.integer else { return nil }
+        return (session, reply["sampleRate"]?.number ?? 0, reply["device"]?.string)
+    }
+
+    /// A `microphonePrepare` request's device, as the shared core accepts it: `.some(nil)` for the
+    /// system default input; nil when the core refuses it.
+    static func checkedPrepare(_ params: [String: JSON?]) -> String?? {
+        guard let reply = accepted("microphonePrepare", params) else { return nil }
+        return .some(reply["device"]?.string)
+    }
+
+    /// The shared core's reply to `method`'s request with `params`, nil when it refuses it.
+    private static func accepted(_ method: String, _ params: [String: JSON?]) -> JSON? {
         let fields = params.mapValues { $0 ?? .null }
         guard voice_core_abi_version() == 1, let input = try? JSONEncoder().encode(JSON.object([method: .object(fields)])) else { return nil }
         var output = VoiceCoreBuffer(data: nil, length: 0)
@@ -43,10 +62,8 @@ public enum MicrophoneService {
             voice_core_request_json(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &output)
         }
         defer { voice_core_buffer_free(output) }
-        guard status == 0, let data = output.data,
-              let reply = try? JSONDecoder().decode(JSON.self, from: Data(bytes: data, count: output.length)),
-              let session = reply["session"]?.integer else { return nil }
-        return (session, reply["sampleRate"]?.number ?? 0)
+        guard status == 0, let data = output.data else { return nil }
+        return try? JSONDecoder().decode(JSON.self, from: Data(bytes: data, count: output.length))
     }
 
     /// Ends the process after the chunks already queued on `chunkQueue`, so the app has all that
@@ -90,23 +107,29 @@ public enum MicrophoneService {
             onStopped: endingNow(end: end)
         )
 
-        channel.on("microphonePrepare") { _ in
-            await microphone.prepare()
+        channel.on("microphoneList") { _ in
+            InputDevices.listing(InputDevices.all())
+        }
+        channel.on("microphonePrepare") { params in
+            guard let device = checkedPrepare(["device": params["device"]]) else {
+                throw HelperError("microphonePrepare needs a device the shared core accepts")
+            }
+            await microphone.prepare(device: device)
             return [:]
         }
         channel.on("microphoneStart") { params in
-            guard let (session, sampleRate) = checked("microphoneStart", ["session": params["session"], "sampleRate": params["sampleRate"]]) else {
+            guard let (session, sampleRate, device) = checked("microphoneStart", ["session": params["session"], "sampleRate": params["sampleRate"], "device": params["device"]]) else {
                 throw HelperError("microphoneStart needs a session and sampleRate the shared core accepts")
             }
             do {
-                try await microphone.start(session: session, sampleRate: sampleRate)
+                try await microphone.start(session: session, sampleRate: sampleRate, device: device)
             } catch {
                 throw HelperError("microphone: \(type(of: error))")
             }
             return [:]
         }
         channel.on("microphoneStop") { params in
-            guard let (session, _) = checked("microphoneStop", ["session": params["session"]]) else {
+            guard let (session, _, _) = checked("microphoneStop", ["session": params["session"]]) else {
                 throw HelperError("microphoneStop needs a session the shared core accepts")
             }
             await microphone.stop(session: session)
