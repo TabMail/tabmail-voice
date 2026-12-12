@@ -48,6 +48,7 @@ const app = vi.hoisted(() => ({
   saveClipboard: null as (() => void) | null,
   corrections: undefined as { watch(target: number, pasted: string): void; stop(): void } | undefined,
   frontmostApp: undefined as (() => Promise<number | null>) | undefined,
+  inputIsBluetooth: undefined as (() => boolean) | undefined,
   useWords: undefined as ((texts: readonly string[]) => void) | undefined,
   /** The dictation settings snapshot and the last-recording callback, as the app gave the controller. */
   dictationSettings: null as (() => { keepsRecording: boolean }) | null,
@@ -509,7 +510,7 @@ vi.mock("../../src/main/native/memoryHelper.js", async (importOriginal) => {
 vi.mock("../../src/core/dictation/controller.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/core/dictation/controller.js")>()),
   DictationController: class {
-    constructor(dependencies: { warmUp: (baseURL: string, accessToken: string) => Promise<void>; makeTranscriptionClient: (baseURL: string) => import("../../src/core/backend/transcription.js").TranscriptionClient; makeCompletionsClient: (baseURL: string) => import("../../src/core/backend/completions.js").CompletionsClient; wordFrequencies: (words: readonly string[]) => Promise<import("../../src/core/dictionary/contextTerms.js").WordFrequencies>; capture: AudioCapture; copy: (text: string) => Promise<boolean>; saveClipboard: () => void; paste: (text: string, signal: AbortSignal, target: number) => Promise<void>; history: NonNullable<typeof app.history>; connectorTools: typeof app.connectorTools; corrections?: typeof app.corrections; frontmostApp: NonNullable<typeof app.frontmostApp>; useWords: NonNullable<typeof app.useWords>; settings: NonNullable<typeof app.dictationSettings>; prompts: NonNullable<typeof app.prompts>; keepRecording?: typeof app.keepRecording }) {
+    constructor(dependencies: { warmUp: (baseURL: string, accessToken: string) => Promise<void>; makeTranscriptionClient: (baseURL: string) => import("../../src/core/backend/transcription.js").TranscriptionClient; makeCompletionsClient: (baseURL: string) => import("../../src/core/backend/completions.js").CompletionsClient; wordFrequencies: (words: readonly string[]) => Promise<import("../../src/core/dictionary/contextTerms.js").WordFrequencies>; capture: AudioCapture; copy: (text: string) => Promise<boolean>; saveClipboard: () => void; paste: (text: string, signal: AbortSignal, target: number) => Promise<void>; history: NonNullable<typeof app.history>; connectorTools: typeof app.connectorTools; corrections?: typeof app.corrections; frontmostApp: NonNullable<typeof app.frontmostApp>; inputIsBluetooth: NonNullable<typeof app.inputIsBluetooth>; useWords: NonNullable<typeof app.useWords>; settings: NonNullable<typeof app.dictationSettings>; prompts: NonNullable<typeof app.prompts>; keepRecording?: typeof app.keepRecording }) {
       app.dictationSettings = dependencies.settings;
       app.backend = dependencies;
       app.keepRecording = dependencies.keepRecording;
@@ -518,6 +519,7 @@ vi.mock("../../src/core/dictation/controller.js", async (importOriginal) => ({
       app.history = dependencies.history;
       app.corrections = dependencies.corrections;
       app.frontmostApp = dependencies.frontmostApp;
+      app.inputIsBluetooth = dependencies.inputIsBluetooth;
       app.useWords = dependencies.useWords;
       app.connectorTools = dependencies.connectorTools;
       app.paste = dependencies.paste;
@@ -954,6 +956,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(await send({ type: "setMicrophone", id: "AppleUSBAudioEngine:Other:2" })).toEqual({ error: null });
     expect(state().microphone).toBeNull();
     expect(restarts()).toBe(0);
+    // No pick taken, no Bluetooth tip learned; a pick of a listed device ends that tip (ADR-DESK-032).
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
 
     // The pick is stored before the helper restarts: the fresh helper's prepare (its `onStart`) reads it.
     const storedAtRestart: unknown[] = [];
@@ -963,6 +967,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       restart();
     };
     expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBe(true);
     expect(storedAtRestart).toEqual(["00-11-22-33-44-55:input"]);
     expect(state().microphone).toEqual({ id: "00-11-22-33-44-55:input", name: "Headphones" });
     expect(app.stored.get("microphone")).toBe("00-11-22-33-44-55:input");
@@ -1013,6 +1018,36 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
     expect(losses).toBe(1);
     expect(microphone.lifecycle.filter((step) => step === "restart")).toHaveLength(2);
+  });
+
+  /** Each prepare's answer says whether the input the next dictation opens is a Bluetooth one, the
+   * Bluetooth tip's cue (ADR-DESK-032); an answer without the flag changes nothing. Picking a mic in Settings, the System setting too, ends the Bluetooth tip for good. */
+  test.each(["darwin", "win32", "linux"] as const)("on %s each prepare says whether the input is Bluetooth, and a pick ends the Bluetooth tip", async (platform) => {
+    await launch(platform);
+    const microphone = app.helpers.get("voice-microphone");
+    const inputIsBluetooth = app.inputIsBluetooth;
+    if (!microphone || !app.capture || !inputIsBluetooth) throw new Error("not launched");
+    const prepares = () => microphone.requests.filter((request) => request.method === "microphonePrepare").length;
+    const prepared = async (reply: unknown) => {
+      const before = prepares();
+      microphone.replies.set("microphonePrepare", reply);
+      app.capture?.prepare();
+      await vi.waitFor(() => expect(prepares()).toBe(before + 1));
+      for (let i = 0; i < 5; i += 1) await new Promise<void>(queueMicrotask);
+    };
+    expect(inputIsBluetooth()).toBe(false);
+    await prepared({ bluetooth: true });
+    expect(inputIsBluetooth()).toBe(true);
+    for (const reply of [{}, { bluetooth: "yes" }, null]) {
+      await prepared(reply);
+      expect(inputIsBluetooth()).toBe(true);
+    }
+    await prepared({ bluetooth: false });
+    expect(inputIsBluetooth()).toBe(false);
+
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
+    expect(await send({ type: "setMicrophone", id: null })).toEqual({ error: null });
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBe(true);
   });
 
   /** Where `voice-microphone` cannot list its devices (its list fails), Settings shows no picker,

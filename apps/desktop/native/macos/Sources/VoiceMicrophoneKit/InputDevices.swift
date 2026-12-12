@@ -17,9 +17,7 @@ struct InputDevice: Equatable {
 
     /// Connected over Bluetooth, classic or Low Energy: such a microphone takes seconds to start, as
     /// the headset changes mode.
-    var isBluetooth: Bool {
-        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
-    }
+    var isBluetooth: Bool { InputDevices.isBluetooth(transport: transport) }
 }
 
 /// The input devices the user can pick in Settings › Dictation, and the one a dictation uses: the
@@ -49,6 +47,17 @@ enum InputDevices {
     static func resolve(_ uid: String?, among devices: [InputDevice], systemDefault: AudioDeviceID) -> (device: AudioDeviceID, picked: Bool) {
         if let uid, let device = devices.first(where: { $0.uid == uid }) { return (device.id, true) }
         return (systemDefault, false)
+    }
+
+    /// `microphonePrepare`'s reply: whether the input the next start opens (`uid`'s device when it is
+    /// there, else the system default) is a Bluetooth one, the app's cue for the Bluetooth tip.
+    static func preparing(_ uid: String?, among devices: [InputDevice], systemDefault: AudioDeviceID, transport: (AudioDeviceID) -> UInt32 = transport(of:)) -> JSON {
+        .object(["bluetooth": .bool(isBluetooth(transport: transport(resolve(uid, among: devices, systemDefault: systemDefault).device)))])
+    }
+
+    /// Bluetooth, classic or Low Energy.
+    static func isBluetooth(transport: UInt32) -> Bool {
+        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
     /// `microphoneList`'s reply: each device's UID, name and whether it is a Bluetooth one, which

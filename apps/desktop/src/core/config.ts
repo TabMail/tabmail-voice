@@ -907,6 +907,13 @@ export const agentKnowledgeBaseTip: TipSettings = {
   displayDuration: 6_000,
   maxDisplays: 1,
 };
+/** A Bluetooth input is slower to start, and the built-in mic can be picked instead (`bluetoothMic`):
+ * shown at most three times in all (owner, 2026-12-12). */
+export const bluetoothMicTip: TipSettings = {
+  lines: ["Bluetooth mic: slower to start.", "Built-in mic in Settings > Dictation"],
+  displayDuration: 5_000,
+  maxDisplays: 3,
+};
 /** The longest name the welcome wizard and Settings take for the user. */
 export const userNameMaxLength = 100;
 /** A hold this long shows the double-tap tip: this user dictates at length, and need not hold. */

@@ -11,6 +11,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <optional>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
@@ -105,13 +106,18 @@ public:
     Microphone(const Microphone&) = delete;
     Microphone& operator=(const Microphone&) = delete;
 
-    // Connects to the sound server and back, opening no recording stream.
-    void prepare(Completion done) {
+    // Connects to the sound server and back, opening no recording stream, and finds the input the
+    // next start opens for `named` (`bluetooth()` says then whether it is on the Bluetooth bus).
+    void prepare(const std::string& named, Completion done) {
+        onBluetooth.reset();
         // A running session already proves endpoint availability. Do not interrupt it.
         if (running) { done(true); return; }
         if (completion) { done(false); return; }
+        device = named;
         begin(0, 0, std::move(done));
     }
+    // After a prepare that found its input: whether it is on the Bluetooth bus (none when it did not).
+    std::optional<bool> bluetooth() const { return onBluetooth; }
     // `done` is told whether the microphone runs for `session`, from the input `named` (a listed
     // source's name) while it is there, else the system's default input (an empty name).
     void start(int64_t next, unsigned rate, const std::string& named, Completion done) {
@@ -155,6 +161,9 @@ private:
     pa_stream* stream = nullptr;
     pa_operation* lookup = nullptr;
     std::string device;
+    std::optional<bool> onBluetooth;
+    // A prepare's lookup of the picked input (else of the default one).
+    bool describingPick = false;
     Completion completion;
     guint timeout = 0;
     int64_t session = 0;
@@ -197,7 +206,7 @@ private:
         if (pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0) fail();
     }
     void connected() {
-        if (!session) { ready(); return; }
+        if (!session) { describe(!device.empty()); return; }
         if (device.empty()) {
             std::cerr << "debug microphone: the system setting\n";
             record(nullptr);
@@ -213,6 +222,23 @@ private:
             const bool there = eol == 0 && info && info->monitor_of_sink == PA_INVALID_INDEX;
             std::cerr << (there ? "debug microphone: the picked input\n" : "debug microphone: the picked input is not connected; the system setting\n");
             self->record(there ? self->device.c_str() : nullptr);
+        }, this);
+        if (!lookup) fail();
+    }
+    // A prepare: the input the next start opens, the picked one while the sound server has it (as a
+    // start finds it) else the server's default, and whether it is on the Bluetooth bus.
+    void describe(bool pick) {
+        describingPick = pick;
+        lookup = pa_context_get_source_info_by_name(context, pick ? device.c_str() : "@DEFAULT_SOURCE@", [](pa_context*, const pa_source_info* info, int eol, void* data) {
+            auto self = static_cast<Microphone*>(data);
+            if (!self->lookup) return; // Answered already: this is the list's end.
+            pa_operation_unref(self->lookup);
+            self->lookup = nullptr;
+            const bool there = eol == 0 && info && info->monitor_of_sink == PA_INVALID_INDEX;
+            if (self->describingPick && !there) { self->describe(false); return; }
+            const char* bus = there ? pa_proplist_gets(info->proplist, PA_PROP_DEVICE_BUS) : nullptr;
+            self->onBluetooth = bus && std::string(bus) == "bluetooth";
+            self->ready();
         }, this);
         if (!lookup) fail();
     }

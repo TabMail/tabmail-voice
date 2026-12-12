@@ -116,7 +116,7 @@ export async function microphoneProtocol(executable, { env, capture = false, dev
     const prepared = await once1.request("microphonePrepare");
     const started = await once1.request("microphoneStart", { session: 1, sampleRate: 16000 });
     if (capture) {
-      assert.deepEqual(prepared.result, {}, "a working input is prepared");
+      preparedAs(prepared.result, bluetooth, "a working input is prepared");
       assert.deepEqual(started.result, {}, "a working input starts");
       for (const by = Date.now() + 3000; once1.chunks.length < 10 && Date.now() < by;) await new Promise((resolve) => setTimeout(resolve, 50));
       assert.ok(once1.chunks.length >= 10, "a running capture sends chunks");
@@ -153,7 +153,7 @@ export async function microphoneProtocol(executable, { env, capture = false, dev
       for (const [device, opened] of cases) {
         const named = start(executable, env);
         helpers.push(named);
-        assert.deepEqual((await named.request("microphonePrepare", { device })).result, {}, `a prepare opens ${opened}`);
+        preparedAs((await named.request("microphonePrepare", { device })).result, bluetooth, `a prepare opens ${opened}`);
         assert.deepEqual((await named.request("microphoneStart", { session: 1, sampleRate: 16000, device })).result, {}, `a start opens ${opened}`);
         for (const by = Date.now() + 3000; named.chunks.length < 5 && Date.now() < by;) await new Promise((resolve) => setTimeout(resolve, 50));
         assert.ok(named.chunks.length >= 5, `${opened} is heard`);
@@ -170,6 +170,14 @@ export async function microphoneProtocol(executable, { env, capture = false, dev
     clearTimeout(timeout);
     for (const helper of helpers) { helper.child.kill(); helper.lines.close(); }
   }
+}
+
+/** A prepare's answer: whether the input the next start opens is a Bluetooth one, which is
+ * `bluetooth` when given. */
+function preparedAs(result, bluetooth, what) {
+  assert.deepEqual(Object.keys(result ?? {}), ["bluetooth"], `${what}: its answer says whether the input is Bluetooth`);
+  assert.equal(typeof result.bluetooth, "boolean", what);
+  if (bluetooth !== undefined) assert.equal(result.bluetooth, bluetooth, `${what}: ${bluetooth ? "a" : "no"} Bluetooth input`);
 }
 
 /** Runs `check` on a helper started with `env`, bounded, and kills the helper after. */
@@ -215,6 +223,16 @@ export async function microphoneOpens(executable, { env, device }) {
       for (let i = 0; i < bytes.length; i += 4) samples.push(bytes.readFloatLE(i));
     }
     return { opened: opened[0].replace("debug microphone: ", ""), samples };
+  });
+}
+
+/** A prepare naming `device`: whether the helper says the input the next start opens is a
+ * Bluetooth one. */
+export async function microphonePrepares(executable, { env, device }) {
+  return withHelper(executable, env, "prepare", async (helper) => {
+    const { result } = await helper.request("microphonePrepare", { device });
+    preparedAs(result, undefined, `a prepare naming ${device}`);
+    return result.bluetooth;
   });
 }
 

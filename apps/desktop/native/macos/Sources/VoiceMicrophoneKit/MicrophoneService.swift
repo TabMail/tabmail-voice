@@ -16,9 +16,9 @@ import VoiceHelperSupport
 ///
 /// - `microphoneList` → `{devices: [{id, name, bluetooth}]}`: the input devices the user can pick in
 ///   Settings › Dictation, `id` being the device's Core Audio UID.
-/// - `microphonePrepare {device?}` → `{}`: the microphone-off setup, ahead of the first dictation,
-///   for the input `device` names (an `id` from `microphoneList`) when it is connected, else the
-///   system default input.
+/// - `microphonePrepare {device?}` → `{bluetooth}`: the microphone-off setup, ahead of the first
+///   dictation, for the input `device` names (an `id` from `microphoneList`) when it is connected,
+///   else the system default input; `bluetooth` says whether that input is a Bluetooth one.
 /// - `microphoneStart {session, sampleRate, device?}` → `{}` once the microphone runs, on the input
 ///   chosen as for a prepare (a start for another device than the one prepared ends the process,
 ///   for the app's retry to prepare it afresh); then events
@@ -115,7 +115,7 @@ public enum MicrophoneService {
                 throw HelperError("microphonePrepare needs a device the shared core accepts")
             }
             await microphone.prepare(device: device)
-            return [:]
+            return InputDevices.preparing(device, among: InputDevices.all(), systemDefault: InputDevices.systemDefault())
         }
         channel.on("microphoneStart") { params in
             guard let (session, sampleRate, device) = checked("microphoneStart", ["session": params["session"], "sampleRate": params["sampleRate"], "device": params["device"]]) else {

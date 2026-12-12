@@ -160,6 +160,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
   /** The keyboard's language, and what the controller showed as its language when each hold was
    * revealed. */
   let keyboard: { language: string | null; atReveal: (string | null)[] };
+  /** Whether the microphone said, when it last prepared, that the next input is a Bluetooth one. */
+  let input: { bluetooth: boolean };
   let prefs: { value: DictationSettings };
   /** Which tips were shown and learned, as `TipBook` keeps them. */
   let tipStore: MemoryStore;
@@ -177,6 +179,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     auth = new StubTransport();
     front = { pid: 101 };
     keyboard = { language: null, atReveal: [] };
+    input = { bluetooth: false };
     prefs = { value: defaultSettings() };
     tipStore = new MemoryStore();
     // Told what's new already, unless a test starts afresh: it would take the first tip's turn.
@@ -232,6 +235,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       capture: options.capture ?? new CountingCapture(),
       frontmostApp: options.frontmostApp ?? (async () => front.pid),
       keyboardLanguage: async () => keyboard.language,
+      inputIsBluetooth: () => input.bluetooth,
       systemEmailApp: async () => null,
       makeTranscriptionClient: (url) => new TranscriptionClient(url, "test", ai(options.transcriptionTransport ?? transcription.transport)),
       warmUp: (url, token) => new TranscriptionClient(url, "test", ai(warmUps.transport)).warmUp(token),
@@ -7796,6 +7800,140 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(await throughout(doubleTapTipDuration * 2, () => controller.tip === "setName")).toBe(true);
       expect(tipStore.get("tip.doubleTap.displays")).toBe(1);
       controller.handle("cancel");
+    });
+
+    /** On a Bluetooth input (as the microphone said when it prepared), the Bluetooth tip shows as a
+     * hold listens, only when no other hold tip may show; at most once a launch, three times in all
+     * (ADR-DESK-032, owner 2026-12-12). Never on another input. */
+    test("the Bluetooth tip shows on a Bluetooth input when no other tip may, once a launch, three times in all", async () => {
+      input.bluetooth = true;
+      const first = makeController({ capture: new CountingCapture(true) }).controller;
+      first.tipDisplayDuration = () => 60_000;
+      first.handle("start");
+      expect(await eventually(() => first.tip !== null)).toBe(true);
+      expect(first.tip).toBe("agentAndHistory");
+      first.handle("cancel");
+
+      new TipBook(tipStore).markLearned("agentAndHistory");
+      first.handle("start");
+      expect(await eventually(() => first.tip !== null)).toBe(true);
+      expect(first.tip).toBe("bluetoothMic");
+      expect(tipDetails.bluetoothMic.lines).toEqual(["Bluetooth mic: slower to start.", "Built-in mic in Settings > Dictation"]);
+      first.handle("cancel");
+      first.handle("start");
+      expect(await eventually(() => first.phase.kind === "listening" && first.isHearing)).toBe(true);
+      expect(await throughout(300, () => first.tip === null)).toBe(true);
+      first.handle("cancel");
+
+      // Each launch shows it once more, up to three in all.
+      for (let launch = 2; launch <= (config.bluetoothMicTip.maxDisplays ?? 0) + 1; launch += 1) {
+        const controller = makeController({ capture: new CountingCapture(true) }).controller;
+        controller.tipDisplayDuration = () => 60_000;
+        controller.handle("start");
+        expect(await eventually(() => controller.phase.kind === "listening" && controller.isHearing)).toBe(true);
+        if (launch <= (config.bluetoothMicTip.maxDisplays ?? 0)) {
+          expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
+        } else {
+          expect(await throughout(300, () => controller.tip === null)).toBe(true);
+        }
+        controller.handle("cancel");
+      }
+
+      tipStore = new MemoryStore();
+      new TipBook(tipStore).markLearned("agentKnowledgeBase");
+      new TipBook(tipStore).markLearned("agentAndHistory");
+      input.bluetooth = false;
+      const other = makeController({ capture: new CountingCapture(true) }).controller;
+      other.tipDisplayDuration = () => 60_000;
+      other.handle("start");
+      expect(await eventually(() => other.phase.kind === "listening" && other.isHearing)).toBe(true);
+      expect(await throughout(300, () => other.tip === null)).toBe(true);
+      other.handle("cancel");
+    });
+
+    /** On a Bluetooth input, a hold tip that may still show keeps the hold to itself: once it is
+     * over, the Bluetooth tip does not follow it in that hold, and has not shown. */
+    test.each(["agentAndHistory", "agentKnowledgeBase"] as const)("the Bluetooth tip does not follow the %s tip", async (other) => {
+      tipStore = new MemoryStore();
+      new TipBook(tipStore).markLearned(other === "agentAndHistory" ? "agentKnowledgeBase" : "agentAndHistory");
+      input.bluetooth = true;
+      const { controller } = makeController({ capture: new CountingCapture(true) });
+      controller.tipDisplayDuration = () => 150;
+
+      controller.handle("start");
+      expect(await eventually(() => controller.tip === other)).toBe(true);
+      expect(await eventually(() => controller.tip === null)).toBe(true);
+      expect(await throughout(300, () => controller.tip === null)).toBe(true);
+      controller.handle("cancel");
+      expect(tipStore.get("tip.bluetoothMic.displays")).toBeUndefined();
+    });
+
+    /** A double tap whose second press is still down once a tap is over is a hold, with the hold's
+     * tips, the Bluetooth one among them; released as a tap it is hands-free, with the hands-free tip
+     * only. The input is the one at the dictation's key-down: the first press's, after a tap. */
+    test.each([true, false])("a held second press shows the Bluetooth tip, a tap the hands-free tip (after a tap: %s)", async (afterATap) => {
+      new TipBook(tipStore).markLearned("agentAndHistory");
+      const capture = new CountingCapture();
+      const { controller } = makeController({ capture });
+      controller.tipDisplayDuration = () => 60_000;
+      const secondPress = () => {
+        input.bluetooth = true;
+        if (afterATap) {
+          controller.handle("start");
+          controller.handle("finish");
+          input.bluetooth = false;
+        }
+        controller.handle("startHandsFree");
+        capture.hear();
+      };
+
+      secondPress();
+      controller.handle("listenHandsFree");
+      expect(await eventually(() => controller.tip === "handsFree")).toBe(true);
+      expect(await throughout(config.minimumHoldDuration * 3, () => controller.tip === "handsFree")).toBe(true);
+      controller.handle("cancel");
+      expect(tipStore.get("tip.bluetoothMic.displays")).toBeUndefined();
+
+      secondPress();
+      expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
+      controller.handle("cancel");
+    });
+
+    /** The input is the one at key-down: a prepare answering during the hold changes the tip from the
+     * next hold. */
+    test("the Bluetooth tip goes by the input at key-down", async () => {
+      new TipBook(tipStore).markLearned("agentAndHistory");
+      const { controller } = makeController({ capture: new CountingCapture(true) });
+      controller.tipDisplayDuration = () => 60_000;
+
+      controller.handle("start");
+      input.bluetooth = true;
+      expect(await eventually(() => controller.phase.kind === "listening" && controller.isHearing)).toBe(true);
+      expect(await throughout(300, () => controller.tip === null)).toBe(true);
+      controller.handle("cancel");
+
+      controller.handle("start");
+      input.bluetooth = false;
+      expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
+      controller.handle("cancel");
+    });
+
+    /** Switched to agent mode with no name set, the name tip takes the Bluetooth tip's turn: once the
+     * name tip is over, the Bluetooth tip does not follow it. */
+    test("the name tip takes the Bluetooth tip's turn", async () => {
+      new TipBook(tipStore).markLearned("agentAndHistory");
+      input.bluetooth = true;
+      prefs.value = { ...prefs.value, userName: "" };
+      const { controller } = makeController({ capture: new CountingCapture(true) });
+      controller.tipDisplayDuration = (tip) => (tip === "setName" ? 150 : 60_000);
+
+      controller.handle("start");
+      controller.handle("toggleMode");
+      expect(await eventually(() => controller.tip === "setName")).toBe(true);
+      expect(await eventually(() => controller.tip === null)).toBe(true);
+      expect(await throughout(300, () => controller.tip === null)).toBe(true);
+      controller.handle("cancel");
+      expect(new TipBook(tipStore).isEligible("bluetoothMic")).toBe(true);
     });
 
     /** A tip shows for its display duration, and goes away with the hold. */

@@ -205,7 +205,9 @@ struct MicrophoneCaptureSourceTests {
     /// microphone, so this reads the source.
     @Test func theNamedDeviceReachesTheEngine() throws {
         let service = try code("MicrophoneService.swift")
-        #expect(service.contains("await microphone.prepare(device: device)"))
+        // The prepare answers for the input the next start opens: the pick while it is there, else the
+        // system default (`InputDevices.preparing`, tested on its own in `InputDevicesTests`).
+        #expect(service.contains("await microphone.prepare(device: device)\n            return InputDevices.preparing(device, among: InputDevices.all(), systemDefault: InputDevices.systemDefault())"))
         #expect(service.contains("try await microphone.start(session: session, sampleRate: sampleRate, device: device)"))
         let capture = try code("MicrophoneCapture.swift")
         let resolve = "InputDevices.resolve(device, among: device == nil ? [] : InputDevices.all(), systemDefault: InputDevices.systemDefault())"

@@ -8,11 +8,13 @@ import { createConnection, createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { microphoneFailedStart, microphoneList, microphoneLost, microphoneOpens, microphoneProtocol } from "../../shared/microphone/protocol.mjs";
+import { microphoneFailedStart, microphoneList, microphoneLost, microphoneOpens, microphonePrepares, microphoneProtocol } from "../../shared/microphone/protocol.mjs";
 
 // voice-microphone through the shared protocol checks, its input a dedicated silent sink's monitor
-// playing a known tone, for this child only. Neither the desktop's default microphone nor its
-// default output device is changed. A picked input is an input made over that monitor (a monitor is
+// playing a known tone, for this child only. The desktop's default output device is not changed; its
+// default microphone is changed only for two prepares, to the test's own Bluetooth-bus input (a
+// prepare for the System setting asks the sound server's default, which no variable of this child
+// changes), and set back at once and in the cleanup. A picked input is an input made over that monitor (a monitor is
 // not listed, nor opened when picked), told apart from the default input, a second, silent sink's
 // monitor, by the tone it plays. A failed start is a sound server that isn't there; a lost
 // capture is the helper's connection to the sound server cut mid-capture, through a relay this test
@@ -32,6 +34,7 @@ const silent = `tabmail_test_silent_${process.pid}`;
 const input = `tabmail_test_input_${process.pid}`;
 const headset = `tabmail_test_headset_${process.pid}`;
 const dir = mkdtempSync(join(tmpdir(), "tabmail-audio-"));
+let previousDefault;
 let moduleID, silentModuleID, inputModuleID, headsetModuleID, tcpModuleID, player, relay;
 
 /** A list asked of a helper with no sound server fails, and the helper goes on: it answers its next
@@ -100,6 +103,22 @@ try {
   const withHeadset = await microphoneList(process.argv[2]);
   assert.deepEqual(withHeadset.find((device) => device.id === headset), { id: headset, name: "TabMail-test-headset", bluetooth: true }, "an input on the Bluetooth bus is Bluetooth");
   assert.equal(withHeadset.find((device) => device.id === input)?.bluetooth, false, "an input on no Bluetooth bus is not");
+  // A prepare says whether the input the next start opens is on the Bluetooth bus: the pick while
+  // it is there, else the sound server's default input (whichever it is now; a monitor is none).
+  assert.equal(await microphonePrepares(process.argv[2], { device: headset }), true, "a prepare for the Bluetooth input says so");
+  assert.equal(await microphonePrepares(process.argv[2], { device: input }), false, "a prepare for another input says not");
+  const defaultSource = execFileSync("pactl", ["get-default-source"], { encoding: "utf8" }).trim();
+  const defaultBluetooth = withHeadset.find((device) => device.id === defaultSource)?.bluetooth ?? false;
+  assert.equal(await microphonePrepares(process.argv[2], { device: "not-connected-device" }), defaultBluetooth, "a pick gone prepares the default input");
+  assert.equal(await microphonePrepares(process.argv[2], { device: null }), defaultBluetooth, "the system setting prepares the default input");
+  // The default on the Bluetooth bus: a pick gone and the System setting both say so.
+  previousDefault = defaultSource;
+  execFileSync("pactl", ["set-default-source", headset]);
+  assert.equal(await microphonePrepares(process.argv[2], { device: "not-connected-device" }), true, "a pick gone prepares the default input, a Bluetooth one");
+  assert.equal(await microphonePrepares(process.argv[2], { device: null }), true, "the system setting prepares the default input, a Bluetooth one");
+  assert.equal(await microphonePrepares(process.argv[2], { device: input }), false, "a pick there prepares the pick, whatever the default");
+  execFileSync("pactl", ["set-default-source", previousDefault]);
+  previousDefault = undefined;
   execFileSync("pactl", ["unload-module", headsetModuleID]);
   headsetModuleID = undefined;
   // The default input silent: the picked input is heard, and a monitor picked by its ID or an input
@@ -132,6 +151,7 @@ try {
   });
   process.stdout.write("native waveform, one capture per process, session ownership, the input list and picked input, failed list, failed start and lost capture passed\n");
 } finally {
+  if (previousDefault) execFileSync("pactl", ["set-default-source", previousDefault]);
   player?.kill();
   relay?.close();
   for (const socket of relayed) socket.destroy();
