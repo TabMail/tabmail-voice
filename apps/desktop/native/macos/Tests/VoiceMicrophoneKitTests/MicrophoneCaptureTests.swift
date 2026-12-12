@@ -215,5 +215,8 @@ struct MicrophoneCaptureSourceTests {
         let bind = try #require(engine.range(of: "if target.picked {\n            try InputDevices.bind(input, to: target.device)"))
         let format = try #require(engine.range(of: "input.inputFormat(forBus: 0)"))
         #expect(bind.lowerBound < format.lowerBound)
+        // A picked device is watched for going away, inside the same block, as the engine is bound.
+        let watch = try #require(engine.range(of: "            watchAlive(target.device)\n            mark(\"device\")\n        }"))
+        #expect(bind.upperBound < watch.lowerBound && watch.upperBound < format.lowerBound)
     }
 }

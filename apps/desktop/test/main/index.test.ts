@@ -41,7 +41,7 @@ const app = vi.hoisted(() => ({
   appEvents: new Map<string, (...args: unknown[]) => void>(),
   credential: null as string | null,
   refusesDelete: false,
-  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
+  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
   capture: null as AudioCapture | null,
   paste: null as ((text: string, signal: AbortSignal, target: number) => Promise<void>) | null,
   copy: null as ((text: string) => Promise<boolean>) | null,
@@ -954,7 +954,15 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(state().microphone).toBeNull();
     expect(restarts()).toBe(0);
 
+    // The pick is stored before the helper restarts: the fresh helper's prepare (its `onStart`) reads it.
+    const storedAtRestart: unknown[] = [];
+    const restart = microphone.restart.bind(microphone);
+    microphone.restart = () => {
+      storedAtRestart.push(app.stored.get("microphone"));
+      restart();
+    };
     expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
+    expect(storedAtRestart).toEqual(["00-11-22-33-44-55:input"]);
     expect(state().microphone).toEqual({ id: "00-11-22-33-44-55:input", name: "Headphones" });
     expect(app.stored.get("microphone")).toBe("00-11-22-33-44-55:input");
     expect(restarts()).toBe(1);
