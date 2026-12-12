@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
+import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { microphoneFailedStart, microphoneList, microphoneLost, microphoneOpens, microphoneProtocol } from "../../shared/microphone/protocol.mjs";
@@ -29,8 +30,39 @@ async function freePort() {
 const sink = `tabmail_test_${process.pid}`;
 const silent = `tabmail_test_silent_${process.pid}`;
 const input = `tabmail_test_input_${process.pid}`;
+const headset = `tabmail_test_headset_${process.pid}`;
 const dir = mkdtempSync(join(tmpdir(), "tabmail-audio-"));
-let moduleID, silentModuleID, inputModuleID, tcpModuleID, player, relay;
+let moduleID, silentModuleID, inputModuleID, headsetModuleID, tcpModuleID, player, relay;
+
+/** A list asked of a helper with no sound server fails, and the helper goes on: it answers its next
+ * request, and EOF ends it with 0 (a connect that fails at once both reports its failed state and
+ * returns an error: the list must answer once, and live on). */
+async function listFailsAndHelperGoesOn(executable, env) {
+  const child = spawn(executable, [], { env, stdio: ["pipe", "pipe", "ignore"] });
+  const closed = new Promise((resolve) => child.once("exit", (code, signal) => resolve([code, signal])));
+  const replies = new Map();
+  const lines = createInterface({ input: child.stdout });
+  const answered = new Promise((resolve) => lines.on("line", (line) => {
+    const message = JSON.parse(line);
+    if (message.id !== undefined) replies.set(message.id, message);
+    if (replies.has(1) && replies.has(2)) resolve();
+  }));
+  const timer = setTimeout(() => child.kill(), 10_000);
+  try {
+    child.stdin.write(`${JSON.stringify({ id: 1, method: "microphoneList" })}\n`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    child.stdin.write(`${JSON.stringify({ id: 2, method: "microphoneStop", params: { session: 0 } })}\n`);
+    await Promise.race([answered, closed]);
+    assert.ok(replies.get(1)?.error && !replies.get(1)?.result, "a list with no sound server fails");
+    assert.ok(replies.get(2)?.error, "the helper still answers after a failed list");
+    child.stdin.end();
+    assert.deepEqual(await closed, [0, null], "EOF ends it");
+  } finally {
+    clearTimeout(timer);
+    child.kill();
+    lines.close();
+  }
+}
 
 /** Whether `samples` carry the test tone; silence cannot pass. */
 function heardTone(samples) {
@@ -50,7 +82,7 @@ try {
   assert.match(silentModuleID, /^\d+$/);
   inputModuleID = execFileSync("pactl", ["load-module", "module-remap-source", `master=${sink}.monitor`, `source_name=${input}`, "source_properties=device.description=TabMail-test-input"], { encoding: "utf8" }).trim();
   assert.match(inputModuleID, /^\d+$/);
-  const tone = Buffer.alloc(16000 * 30 * 4);
+  const tone = Buffer.alloc(16000 * 60 * 4);
   for (let i = 0; i < tone.length / 4; i++) tone.writeFloatLE(0.5 * Math.sin(2 * Math.PI * 440 * i / 16000), i * 4);
   const path = join(dir, "tone.raw");
   writeFileSync(path, tone);
@@ -62,6 +94,14 @@ try {
   const devices = await microphoneList(process.argv[2]);
   assert.deepEqual(devices.filter((device) => device.id === input), [{ id: input, name: "TabMail-test-input", bluetooth: false }], "an input is listed by its name and description");
   assert.ok(devices.every((device) => !device.id.endsWith(".monitor")), "no output's monitor is listed");
+  // An input on the Bluetooth bus is listed as Bluetooth; the others are not.
+  headsetModuleID = execFileSync("pactl", ["load-module", "module-remap-source", `master=${sink}.monitor`, `source_name=${headset}`, "source_properties=\"device.description=TabMail-test-headset device.bus=bluetooth\""], { encoding: "utf8" }).trim();
+  assert.match(headsetModuleID, /^\d+$/);
+  const withHeadset = await microphoneList(process.argv[2]);
+  assert.deepEqual(withHeadset.find((device) => device.id === headset), { id: headset, name: "TabMail-test-headset", bluetooth: true }, "an input on the Bluetooth bus is Bluetooth");
+  assert.equal(withHeadset.find((device) => device.id === input)?.bluetooth, false, "an input on no Bluetooth bus is not");
+  execFileSync("pactl", ["unload-module", headsetModuleID]);
+  headsetModuleID = undefined;
   // The default input silent: the picked input is heard, and a monitor picked by its ID or an input
   // that has gone opens the default.
   const silentDefault = { ...process.env, PULSE_SOURCE: `${silent}.monitor` };
@@ -75,6 +115,7 @@ try {
   }
 
   await microphoneFailedStart(process.argv[2], { env: { ...process.env, PULSE_SERVER: `unix:${join(dir, "no-server")}` } });
+  await listFailsAndHelperGoesOn(process.argv[2], { ...process.env, PULSE_SERVER: `unix:${join(dir, "no-server")}` });
 
   const serverPort = await freePort();
   tcpModuleID = execFileSync("pactl", ["load-module", "module-native-protocol-tcp", `port=${serverPort}`, "listen=127.0.0.1", "auth-anonymous=1"], { encoding: "utf8" }).trim();
@@ -89,12 +130,13 @@ try {
     env: { ...process.env, PULSE_SERVER: `tcp:127.0.0.1:${relay.address().port}`, PULSE_SOURCE: `${sink}.monitor` },
     cut: async () => { relay.close(); for (const socket of relayed) socket.destroy(); },
   });
-  process.stdout.write("native waveform, one capture per process, session ownership, the input list and picked input, failed start and lost capture passed\n");
+  process.stdout.write("native waveform, one capture per process, session ownership, the input list and picked input, failed list, failed start and lost capture passed\n");
 } finally {
   player?.kill();
   relay?.close();
   for (const socket of relayed) socket.destroy();
   if (tcpModuleID) execFileSync("pactl", ["unload-module", tcpModuleID]);
+  if (headsetModuleID) execFileSync("pactl", ["unload-module", headsetModuleID]);
   if (inputModuleID) execFileSync("pactl", ["unload-module", inputModuleID]);
   if (silentModuleID) execFileSync("pactl", ["unload-module", silentModuleID]);
   if (moduleID) execFileSync("pactl", ["unload-module", moduleID]);
