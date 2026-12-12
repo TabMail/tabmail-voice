@@ -415,7 +415,7 @@ export function isCommand(value: unknown): value is Command {
     case "setEmailClient":
       return command.bundleIdentifier === null || typeof command.bundleIdentifier === "string";
     case "setMicrophone":
-      return command.id === null || (typeof command.id === "string" && command.id.length > 0 && command.id.length <= config.microphoneDeviceIDMaxLength);
+      return command.id === null || (typeof command.id === "string" && command.id.length > 0 && new TextEncoder().encode(command.id).length <= config.microphoneDeviceIDMaxBytes);
     case "welcomeGoTo":
       return Number.isInteger(command.index);
     case "openURL":

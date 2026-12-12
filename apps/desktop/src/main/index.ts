@@ -1216,8 +1216,10 @@ function launch(): void {
         if (device === undefined) return;
         settings.microphone = device && { id: device.id, name: device.name };
         // The helper prepared its engine for the input before; started afresh, it prepares for this
-        // one. A dictation running ends as an input change ends it: what was said is sent.
+        // one. A dictation running ends as an input change ends it, what was said sent: an asked-for
+        // restart tells no `onExit`, so the loss is told here.
         microphoneHelper.restart();
+        capture.lost();
         return;
       }
       case "setEmailClient":

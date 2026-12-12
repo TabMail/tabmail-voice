@@ -198,4 +198,22 @@ struct MicrophoneCaptureSourceTests {
         #expect(service.contains("onStopped: endingNow(end: end)"))
         #expect(service.contains("onEnd: ending(after: chunkQueue, end: end)"))
     }
+
+    /// The device the app names reaches the engine: each request's checked device is passed on,
+    /// both a prepare and a start resolve it among the connected devices, and an engine for a
+    /// picked device is bound to it before its format is read. The engine cannot run without a
+    /// microphone, so this reads the source.
+    @Test func theNamedDeviceReachesTheEngine() throws {
+        let service = try code("MicrophoneService.swift")
+        #expect(service.contains("await microphone.prepare(device: device)"))
+        #expect(service.contains("try await microphone.start(session: session, sampleRate: sampleRate, device: device)"))
+        let capture = try code("MicrophoneCapture.swift")
+        let resolve = "InputDevices.resolve(device, among: device == nil ? [] : InputDevices.all(), systemDefault: InputDevices.systemDefault())"
+        #expect(try body(of: "private func prepareOnQueue(device: String?) {", in: capture).contains(resolve))
+        #expect(try body(of: "private func startOnQueue(session: Int, sampleRate: Double, device: String?) throws {", in: capture).contains(resolve))
+        let engine = try body(of: "private func makeEngine(for target: (device: AudioDeviceID, picked: Bool)) throws -> AVAudioEngine {", in: capture)
+        let bind = try #require(engine.range(of: "if target.picked {\n            try InputDevices.bind(input, to: target.device)"))
+        let format = try #require(engine.range(of: "input.inputFormat(forBus: 0)"))
+        #expect(bind.lowerBound < format.lowerBound)
+    }
 }

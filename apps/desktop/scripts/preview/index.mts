@@ -323,10 +323,10 @@ const shots: { name: string; page: string; size: { width: number; height: number
   { name: "settings-acknowledgements-dark", page: "settings/index.html", size: settingsWindowSize, dark: true, section: "Acknowledgements", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },
   // No name for agent mode: the field is empty with the account's name as placeholder, and the section is marked.
   { name: "settings-agent-mode-no-name", page: "settings/index.html", size: settingsWindowSize, section: "Agent mode", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, userName: null } },
-  // VS Code's settings hide the caret: Permissions offers to fix them.
-  // The dictionary: typed words and a learned one.
   // A picked headset that is not connected: dictation uses the system setting until it is back.
   { name: "settings-dictation", page: "settings/index.html", size: settingsWindowSize, section: "Dictation", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, microphone: { id: "AA-BB-CC-DD-EE-FF:input", name: "Office Headset" } } },
+  // VS Code's settings hide the caret: Permissions offers to fix them.
+  // The dictionary: typed words and a learned one.
   { name: "settings-dictionary", page: "settings/index.html", size: settingsWindowSize, section: "Dictionary", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, dictionary: [{ word: "Xyvora", learned: false }, { word: "Kaelthorne Drake", learned: false }, { word: "TabMail", learned: true }] } },
   { name: "settings-privacy", page: "settings/index.html", size: settingsWindowSize, section: "Privacy", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, excludedApps: [{ bundleIdentifier: "org.example.bank", name: "Example Bank" }, { bundleIdentifier: "org.example.notes", name: "Example Notes" }], excludedSites: ["example.com", "bank.example.org"] } },
   { name: "settings-permissions-vscode", page: "settings/index.html", size: settingsWindowSize, section: "Permissions", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, vscodeFix: "needed" } },

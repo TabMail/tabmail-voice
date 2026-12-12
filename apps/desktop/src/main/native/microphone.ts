@@ -68,7 +68,7 @@ export function microphoneDevices(reply: unknown): MicrophoneDevice[] | null {
   if (!Array.isArray(devices)) return null;
   return devices.flatMap((device: unknown) => {
     const { id, name, bluetooth } = (device ?? {}) as Record<string, unknown>;
-    if (typeof id !== "string" || id.length === 0 || id.length > config.microphoneDeviceIDMaxLength || typeof name !== "string" || typeof bluetooth !== "boolean") return [];
+    if (typeof id !== "string" || id.length === 0 || new TextEncoder().encode(id).length > config.microphoneDeviceIDMaxBytes || typeof name !== "string" || typeof bluetooth !== "boolean") return [];
     return [{ id, name: name.slice(0, config.microphoneDeviceNameMaxLength) || id, bluetooth }];
   });
 }
