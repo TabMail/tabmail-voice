@@ -173,6 +173,19 @@ describe("AppSettings", () => {
     expect(settings(store).emailClient).toBeNull();
   });
 
+  /** The microphone picked in Settings is kept with the name it had, shown while it is not
+   * connected; "System setting" keeps neither. */
+  test("the picked microphone is persisted with its name, and the system setting keeps none", () => {
+    const store = new MemoryStore();
+    const app = settings(store);
+    expect(app.microphone).toBeNull();
+    app.microphone = { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone" };
+    expect(settings(store).microphone).toEqual({ id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone" });
+    app.microphone = null;
+    expect(settings(store).microphone).toBeNull();
+    expect([store.get("microphone"), store.get("microphoneName")]).toEqual([undefined, undefined]);
+  });
+
   /** A stored value of the wrong type, or an unknown hotkey, reads as the default. */
   test("an unreadable stored value reads as its default", () => {
     const app = settings(new MemoryStore({ dictationHotkey: "capsLock", readsScreen: "yes", hasConsentedToDictationData: 1, emailClient: 7 }));

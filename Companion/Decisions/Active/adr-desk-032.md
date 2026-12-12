@@ -385,3 +385,38 @@ could fail.
   replies and chunks already sent first. `microphoneStop` answers `{}` only when nothing was
   running; otherwise the helper's exit is its answer.
 
+
+### Amendment 2026-12-11 (owner): the user picks the microphone; "System setting" is the default
+
+With AirPods as the system's input, each dictation waited about 3.2 s for the headset to change
+mode before the microphone started, and the music playing in the headphones dropped in quality
+while it did. The owner chose to let the user pick the input in Settings, with the OS's default as
+the default (what users expect), over picking the built-in microphone automatically.
+
+- Settings › Dictation has a Microphone menu: "System setting" (the OS's default input, the default)
+  and each input device `voice-microphone` lists (`microphoneList` → `{devices: [{id, name,
+  bluetooth}]}`), a Bluetooth one marked "Bluetooth, slower to start". The list is read as Settings
+  opens and again when the helper restarts while Settings is open (it restarts when the default
+  input changes, as a headset connects or goes). Where the helper lists none, the menu is hidden.
+- The pick is stored as the helper's ID for the device (on macOS its Core Audio UID, stable across
+  launches and reconnections) and the name it had (`AppSettings.microphone`). Only a device the
+  list held is taken, under the helper's name for it.
+- `microphonePrepare` and `microphoneStart` name the picked device (`device`, which the shared core
+  checks: absent or null for the system's default input, else 1 to 1,024 UTF-8 bytes). A picked
+  device that is connected is opened: on macOS the engine's input node is bound to it before its
+  format is read, and the device is watched for going away (`kAudioDevicePropertyDeviceIsAlive`),
+  which ends the process as an input change does. One that is not connected falls back to the
+  system's default input for that dictation (owner-approved fallback); the pick is kept, and
+  Settings shows "<name> (not connected)" with a line saying dictation uses the System setting
+  until it is back. "System setting" names no device and is unchanged: the engine takes the
+  system default as it finds it.
+- A new pick restarts `voice-microphone`, so the engine prepared for the old input is not used;
+  a dictation running then ends as an input change ends it (what was said is sent). A start for
+  another device than the one prepared (the pick changed or its device came back) ends the process
+  as before, and the app's retry starts it in a fresh one.
+- The per-dictation restart of the helper stays; nothing here keeps a device or engine between
+  dictations.
+- Not closed: with "System setting" and AirPods as the system's input, the slow start remains
+  (issue #421); picking the built-in microphone avoids it. Windows and Linux list and open devices
+  in their own helpers next (`EnumAudioEndpoints` and `GetDevice`; PulseAudio's source list and a
+  named source); until then their helpers answer no `microphoneList` and the menu is hidden there.

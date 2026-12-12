@@ -48,6 +48,32 @@ struct MicrophoneServiceRequestTests {
         #expect(stop.session == 7)
     }
 
+    /// The device a start or prepare names reaches the microphone as the app sent it, and none for
+    /// the system setting; one the shared core refuses (empty, not a string) is refused.
+    @Test func theNamedDeviceIsCheckedByTheCore() throws {
+        let named = try #require(MicrophoneService.checked("microphoneStart", ["session": .number(1), "sampleRate": .number(16000), "device": .string("BuiltInMicrophoneDevice")]))
+        #expect(named.device == "BuiltInMicrophoneDevice")
+        let system = try #require(MicrophoneService.checked("microphoneStart", ["session": .number(1), "sampleRate": .number(16000), "device": nil]))
+        #expect(system.device == nil)
+        #expect(MicrophoneService.checked("microphoneStart", ["session": .number(1), "sampleRate": .number(16000), "device": .string("")]) == nil)
+        #expect(MicrophoneService.checkedPrepare(["device": .string("BuiltInMicrophoneDevice")]) == .some("BuiltInMicrophoneDevice"))
+        #expect(MicrophoneService.checkedPrepare(["device": nil]) == .some(nil))
+        #expect(MicrophoneService.checkedPrepare(["device": .number(4)]) == nil)
+    }
+
+    /// `microphoneList` answers with the devices, which needs no microphone and starts nothing.
+    @Test func theListIsAnswered() async throws {
+        let lines = OSAllocatedUnfairLock<[Data]>(initialState: [])
+        let channel = HelperChannel(output: { line in lines.withLock { $0.append(line) } })
+        let service = MicrophoneService.register(on: channel, end: {})
+        await channel.handle(line: Data(#"{"id":1,"method":"microphoneList","params":{}}"#.utf8))
+        let replies = try lines.withLock { $0 }.map { try #require(JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+        #expect(replies.count == 1)
+        let result = try #require(replies.first?["result"] as? [String: Any])
+        #expect(result["devices"] is [Any])
+        withExtendedLifetime(service) {}
+    }
+
     /// A stop for a session that is not running (the app's stop reaching the helper started afresh
     /// after an input change) is answered, and the process goes on with its prepared engine.
     @Test func aStopWithNothingRunningKeepsTheProcess() async throws {

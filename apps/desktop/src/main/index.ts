@@ -54,6 +54,7 @@ import {
   isCommand,
   isWindowName,
   type OverlayState,
+  type MicrophoneDevice,
   type SettingsState,
   type VSCodeFix,
   type WelcomeState,
@@ -146,6 +147,7 @@ const commandWrites: Record<Command["type"], StoredFile | null> = {
   removeDictionaryWord: "settings",
   setLearnsWords: "settings",
   setSmartDictation: "settings",
+  setMicrophone: "settings",
   setOptsOutOfAI: "settings",
   setSyncsDevices: "settings",
   setClosesChatElsewhere: "settings",
@@ -333,9 +335,22 @@ function launch(): void {
   }
   // Native capture preserve session ownership without opening a renderer device.
   const receiveAudio = (report: AudioReport): void => capture.receive(report);
-  const capture: SessionAudioCapture = new SessionAudioCapture(
-    nativeAudio ? new NativeMicrophone(microphoneHelper, "voice-microphone").microphone(receiveAudio) : sendAudio,
-  );
+  // The input device picked in Settings › Dictation, read as each prepare and start goes out.
+  const nativeMicrophone = nativeAudio ? new NativeMicrophone(microphoneHelper, "voice-microphone", () => settings.microphone?.id ?? null) : null;
+  const capture: SessionAudioCapture = new SessionAudioCapture(nativeMicrophone ? nativeMicrophone.microphone(receiveAudio) : sendAudio);
+  /** The input devices `voice-microphone` lists for Settings › Dictation's picker: null until it has
+   * listed them, and where its helper lists none, which hides the picker. */
+  let microphones: MicrophoneDevice[] | null = null;
+  /** Lists the input devices afresh for Settings' picker. */
+  function listMicrophones(): void {
+    nativeMicrophone?.devices().then(
+      (devices) => {
+        microphones = devices;
+        windows.push("settings");
+      },
+      (error: unknown) => log.debug(`main: couldn't list the microphones: ${errorName(error)}`),
+    );
+  }
   // A helper that exits takes a running microphone with it.
   if (nativeAudio) microphoneHelper.onExit = () => capture.lost();
   // `voice-linux` holds the insertion permission's portal session.
@@ -544,6 +559,8 @@ function launch(): void {
       learnsWords: settings.learnsWords,
       canLearnWords: nativeAudio,
       smartDictation: settings.smartDictation,
+      microphones,
+      microphone: settings.microphone,
       optsOutOfAI: settings.optsOutOfAI,
       syncsDevices: settings.syncsDevices,
       deviceSyncTooLarge: deviceSync.tooLarge,
@@ -769,11 +786,12 @@ function launch(): void {
     windows.showWelcome();
   }
 
-  /** Opens Settings, with the email apps read afresh as it opens. */
+  /** Opens Settings, with the input devices and the email apps read afresh as it opens. */
   function showSettings(): void {
     permissions.refresh();
     windows.showSettings();
     void gnomeIntegration?.refresh();
+    listMicrophones();
     if (process.platform !== "darwin") return;
     mac.emailApps(config.thunderbirdBundleIdentifiers).then(
       (apps) => {
@@ -931,8 +949,12 @@ function launch(): void {
     linuxPermissions?.restore();
     if (process.platform === "darwin") startActivator();
   };
-  // Prepare capture on launch and after each restart of the helper it runs in.
-  microphoneHelper.onStart = () => controller.prewarm();
+  // Prepare capture on launch and after each restart of the helper it runs in. It restarts when the
+  // default input changes, a headset connecting or going: Settings, when open, lists the devices again.
+  microphoneHelper.onStart = () => {
+    controller.prewarm();
+    if (windows.isOpen("settings")) listMicrophones();
+  };
 
   // The hotkey follows Settings, and so does the Globe key's own action: off while fn is the
   // hotkey, the user's choice back at another key and when the app quits (ADR-DESK-031).
@@ -1188,6 +1210,18 @@ function launch(): void {
       case "setConnectorEnabled":
         settings.setConnectorEnabled(command.connector, command.value);
         return;
+      case "setMicrophone": {
+        // Only a device the picker listed, under the name the helper gave it.
+        const device = command.id === null ? null : microphones?.find(({ id }) => id === command.id);
+        if (device === undefined) return;
+        settings.microphone = device && { id: device.id, name: device.name };
+        // The helper prepared its engine for the input before; started afresh, it prepares for this
+        // one. A dictation running ends as an input change ends it, what was said sent: an asked-for
+        // restart tells no `onExit`, so the loss is told here.
+        microphoneHelper.restart();
+        capture.lost();
+        return;
+      }
       case "setEmailClient":
         if (command.bundleIdentifier === null || config.thunderbirdBundleIdentifiers.includes(command.bundleIdentifier)) settings.emailClient = command.bundleIdentifier;
         return;

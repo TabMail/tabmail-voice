@@ -8,11 +8,13 @@ import CoreAudio
 import os
 import VoiceHelperSupport
 
-/// The system default microphone, as the Swift app's `MicrophoneCapture` runs it: an `AVAudioEngine`
+/// The microphone, as the Swift app's `MicrophoneCapture` runs it: an `AVAudioEngine`
 /// whose slow, microphone-off setup (the engine, the input node, the tap, `prepare()`) is done ahead
 /// of time, so `start` only starts the device (≈ 0.6 s from key-down to the first audio, against
 /// ≈ 1.5 s for Chromium's `getUserMedia`, which opens the device afresh each time). Each buffer is
-/// converted to mono float samples at the app's rate and handed to `onSamples`.
+/// converted to mono float samples at the app's rate and handed to `onSamples`. The input is the
+/// device the app names (the user's pick in Settings › Dictation) when it is connected, else the
+/// system default input (`InputDevices.resolve`).
 ///
 /// Sessions are numbered by the app; which one runs is `MicrophoneSessions`' decision. The
 /// microphone runs only from a start until the process ends at its stop, and a prepared engine
@@ -20,7 +22,8 @@ import VoiceHelperSupport
 ///
 /// One engine per process: when a session stops (or a start comes after the engine started),
 /// `onStopped` is told and the process is expected to end at once; when its engine failed to start,
-/// the default input changes (System Settings › Sound, AirPods connecting or switched off), or the
+/// the default input changes (System Settings › Sound, AirPods connecting or switched off), a picked
+/// device in use goes away, or the
 /// running engine stops by itself (AVAudioEngine stops when its input's format changes), `onEnd`
 /// is told and the process is expected to end after the chunks already queued; the app starts the helper afresh, which
 /// prepares the next engine, and a dictation that was running ends as the helper's exit ends it.
@@ -83,6 +86,8 @@ final class MicrophoneCapture: @unchecked Sendable {
     private var started: AVAudioEngine?
     private var sessions = MicrophoneSessions()
     private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
+    /// Watches the picked device the engine is bound to for going away. Queue-confined.
+    private var aliveListener: (device: AudioDeviceID, block: AudioObjectPropertyListenerBlock)?
     /// Watches the running engine for a configuration change (it stopped by itself).
     private var configurationObserver: NSObjectProtocol?
 
@@ -94,36 +99,41 @@ final class MicrophoneCapture: @unchecked Sendable {
             HelperLog.debug("MicrophoneCapture: the default input changed")
             onEnd()
         }
-        var address = Self.defaultInputAddress
+        var address = InputDevices.defaultInputAddress
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, changeQueue, listener)
         defaultDeviceListener = listener
     }
 
     deinit {
         if let defaultDeviceListener {
-            var address = Self.defaultInputAddress
+            var address = InputDevices.defaultInputAddress
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, changeQueue, defaultDeviceListener)
+        }
+        if let aliveListener {
+            var address = InputDevices.aliveAddress
+            AudioObjectRemovePropertyListenerBlock(aliveListener.device, &address, changeQueue, aliveListener.block)
         }
     }
 
-    /// Does the slow, microphone-off setup ahead of the next `start`.
-    func prepare() async {
+    /// Does the slow, microphone-off setup ahead of the next `start`, for the input `device` names
+    /// (a Core Audio UID; nil for the system default).
+    func prepare(device: String?) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async {
-                self.prepareOnQueue()
+                self.prepareOnQueue(device: device)
                 continuation.resume()
             }
         }
     }
 
-    /// Starts the microphone for `session`, its chunks at `sampleRate`; returns once it runs. Stops an
-    /// older session still running. A session already stopped, or older than the one running, is not
-    /// started.
-    func start(session: Int, sampleRate: Double) async throws {
+    /// Starts the microphone for `session`, its chunks at `sampleRate`, on the input `device` names
+    /// (nil for the system default); returns once it runs. Stops an older session still running. A
+    /// session already stopped, or older than the one running, is not started.
+    func start(session: Int, sampleRate: Double, device: String?) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             queue.async {
                 do {
-                    try self.startOnQueue(session: session, sampleRate: sampleRate)
+                    try self.startOnQueue(session: session, sampleRate: sampleRate, device: device)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -146,7 +156,7 @@ final class MicrophoneCapture: @unchecked Sendable {
         }
     }
 
-    private func startOnQueue(session: Int, sampleRate: Double) throws {
+    private func startOnQueue(session: Int, sampleRate: Double, device: String?) throws {
         switch sessions.start(session) {
         case .skipped:
             HelperLog.debug("MicrophoneCapture: session \(session) was stopped or superseded before it started")
@@ -159,16 +169,16 @@ final class MicrophoneCapture: @unchecked Sendable {
         case .runs:
             break
         }
-        let current = Self.defaultInputDevice()
+        let current = InputDevices.resolve(device, among: device == nil ? [] : InputDevices.all(), systemDefault: InputDevices.systemDefault())
         do {
             let engine: AVAudioEngine
             if let prepared {
-                // Prepared for another device: the input changed, and the process is ending.
-                guard prepared.device == current else { throw CaptureError.engineUsed }
+                // Prepared for another device: the input changed (or the pick did), and the process is ending.
+                guard prepared.device == current.device else { throw CaptureError.engineUsed }
                 engine = prepared.engine
             } else {
-                HelperLog.debug("MicrophoneCapture: no engine prepared for device \(current); building one")
-                engine = try makeEngine()
+                HelperLog.debug("MicrophoneCapture: no engine prepared for device \(current.device); building one")
+                engine = try makeEngine(for: current)
             }
             prepared = nil
             tap.withLockUnchecked { $0 = TapState(session: session, sampleRate: sampleRate) }
@@ -214,20 +224,22 @@ final class MicrophoneCapture: @unchecked Sendable {
     }
 
     /// Prepares the process's engine, unless one is prepared or has started.
-    private func prepareOnQueue() {
+    private func prepareOnQueue(device: String?) {
         guard prepared == nil, sessions.mayPrepare else { return }
         HelperLog.debug("MicrophoneCapture: preparing")
         do {
-            let device = Self.defaultInputDevice()
+            let current = InputDevices.resolve(device, among: device == nil ? [] : InputDevices.all(), systemDefault: InputDevices.systemDefault())
             let began = ContinuousClock.now
-            prepared = Prepared(engine: try makeEngine(), device: device)
-            HelperLog.debug("MicrophoneCapture: prepared for device \(device) (\(Self.transportName(Self.transport(of: device)))) in \(Self.milliseconds(since: began))")
+            prepared = Prepared(engine: try makeEngine(for: current), device: current.device)
+            HelperLog.debug("MicrophoneCapture: prepared for device \(current.device) (\(Self.transportName(InputDevices.transport(of: current.device))), \(current.picked ? "picked" : device == nil ? "system setting" : "picked one not connected; system setting")) in \(Self.milliseconds(since: began))")
         } catch {
             HelperLog.error("MicrophoneCapture: prepare failed: \(type(of: error))")
         }
     }
 
-    private func makeEngine() throws -> AVAudioEngine {
+    /// An engine for `target`, bound to its device when it is the picked one, which is then watched
+    /// for going away.
+    private func makeEngine(for target: (device: AudioDeviceID, picked: Bool)) throws -> AVAudioEngine {
         // Each step's time goes to the debug log: on a Bluetooth headset building the engine took
         // over 3 s, and the total alone does not say which call waits.
         var step = ContinuousClock.now
@@ -240,6 +252,11 @@ final class MicrophoneCapture: @unchecked Sendable {
         mark("engine")
         let input = engine.inputNode
         mark("input node")
+        if target.picked {
+            try InputDevices.bind(input, to: target.device)
+            watchAlive(target.device)
+            mark("device")
+        }
         // The device's own format: `installTap` raises an exception Swift cannot catch when it has
         // no sample rate or channels (no input).
         let hardware = input.inputFormat(forBus: 0)
@@ -259,6 +276,20 @@ final class MicrophoneCapture: @unchecked Sendable {
         mark("prepare")
         HelperLog.debug("MicrophoneCapture: engine built: \(steps.joined(separator: ", "))")
         return engine
+    }
+
+    /// Ends the process (`onEnd`) when the picked `device` goes away: the default input's listener
+    /// does not tell it when the device is not the default. Once per process, as one engine is.
+    private func watchAlive(_ device: AudioDeviceID) {
+        guard aliveListener == nil else { return }
+        let onEnd = self.onEnd
+        let listener: AudioObjectPropertyListenerBlock = { _, _ in
+            HelperLog.debug("MicrophoneCapture: the picked input went away")
+            onEnd()
+        }
+        var address = InputDevices.aliveAddress
+        guard AudioObjectAddPropertyListenerBlock(device, &address, changeQueue, listener) == noErr else { return }
+        aliveListener = (device, listener)
     }
 
     /// The time since `start` in whole milliseconds, as the debug log writes it.
@@ -319,36 +350,6 @@ final class MicrophoneCapture: @unchecked Sendable {
         if status == .error { throw conversionError ?? CaptureError.cannotConvert }
         guard let channel = output.floatChannelData?[0] else { throw CaptureError.cannotConvert }
         return (converter, Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength))))
-    }
-
-    private static var defaultInputAddress: AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-    }
-
-    /// The system default input device (System Settings › Sound › Input).
-    private static func defaultInputDevice() -> AudioDeviceID {
-        var device = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var address = defaultInputAddress
-        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
-        return device
-    }
-
-    /// How `device` is connected (`kAudioDevicePropertyTransportType`), 0 when it does not say.
-    private static func transport(of device: AudioDeviceID) -> UInt32 {
-        var transport = UInt32(0)
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyTransportType,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport)
-        return transport
     }
 
     /// A transport type for the log: its four characters ("blue", "usb", "bltn"), which name no

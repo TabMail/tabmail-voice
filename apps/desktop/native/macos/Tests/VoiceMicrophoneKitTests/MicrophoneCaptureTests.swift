@@ -182,11 +182,14 @@ struct MicrophoneCaptureSourceTests {
         let endsProcessCase = String(endsProcess[..<(endsProcess.range(of: "case .runs:")?.lowerBound ?? endsProcess.endIndex)])
         #expect(endsProcessCase.contains("onStopped()") && !endsProcessCase.contains("onEnd()"))
 
-        // Only those two end at once; a failed start, an input change and a configuration change
-        // (the observer's copy of `onEnd`) end after the chunks already queued.
+        // Only those two end at once; a failed start, an input change, a configuration change (the
+        // observer's copy of `onEnd`) and a picked device going away (the alive listener's copy) end
+        // after the chunks already queued.
         #expect(count("onStopped()", in: capture) == 2)
-        #expect(count("onEnd()", in: capture) == 3)
-        #expect(capture.contains("let onEnd = self.onEnd"))
+        #expect(count("onEnd()", in: capture) == 4)
+        #expect(count("let onEnd = self.onEnd", in: capture) == 2)
+        let alive = try body(of: "private func watchAlive(_ device: AudioDeviceID) {", in: capture)
+        #expect(alive.contains("onEnd()") && !alive.contains("onStopped"))
         let afterObserver = try body(of: "configurationObserver = NotificationCenter.default.addObserver(", in: capture)
         let observer = try #require(afterObserver.components(separatedBy: "try engine.start()").first)
         #expect(observer.contains("onEnd()") && !observer.contains("onStopped"))
@@ -194,5 +197,26 @@ struct MicrophoneCaptureSourceTests {
         let service = try code("MicrophoneService.swift")
         #expect(service.contains("onStopped: endingNow(end: end)"))
         #expect(service.contains("onEnd: ending(after: chunkQueue, end: end)"))
+    }
+
+    /// The device the app names reaches the engine: each request's checked device is passed on,
+    /// both a prepare and a start resolve it among the connected devices, and an engine for a
+    /// picked device is bound to it before its format is read. The engine cannot run without a
+    /// microphone, so this reads the source.
+    @Test func theNamedDeviceReachesTheEngine() throws {
+        let service = try code("MicrophoneService.swift")
+        #expect(service.contains("await microphone.prepare(device: device)"))
+        #expect(service.contains("try await microphone.start(session: session, sampleRate: sampleRate, device: device)"))
+        let capture = try code("MicrophoneCapture.swift")
+        let resolve = "InputDevices.resolve(device, among: device == nil ? [] : InputDevices.all(), systemDefault: InputDevices.systemDefault())"
+        #expect(try body(of: "private func prepareOnQueue(device: String?) {", in: capture).contains(resolve))
+        #expect(try body(of: "private func startOnQueue(session: Int, sampleRate: Double, device: String?) throws {", in: capture).contains(resolve))
+        let engine = try body(of: "private func makeEngine(for target: (device: AudioDeviceID, picked: Bool)) throws -> AVAudioEngine {", in: capture)
+        let bind = try #require(engine.range(of: "if target.picked {\n            try InputDevices.bind(input, to: target.device)"))
+        let format = try #require(engine.range(of: "input.inputFormat(forBus: 0)"))
+        #expect(bind.lowerBound < format.lowerBound)
+        // A picked device is watched for going away, inside the same block, as the engine is bound.
+        let watch = try #require(engine.range(of: "            watchAlive(target.device)\n            mark(\"device\")\n        }"))
+        #expect(bind.upperBound < watch.lowerBound && watch.upperBound < format.lowerBound)
     }
 }

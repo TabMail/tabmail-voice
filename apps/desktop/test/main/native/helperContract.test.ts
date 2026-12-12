@@ -15,7 +15,7 @@ import { type HelperClient, HelperError } from "../../../src/main/native/helperC
 import { NativeTextRedactor } from "../../../src/main/native/textRedactor.js";
 import { NativeWordFrequencies } from "../../../src/main/native/wordFrequencies.js";
 import { MacSystem } from "../../../src/main/native/macos/system.js";
-import { decodeSamples, NativeMicrophone } from "../../../src/main/native/microphone.js";
+import { decodeSamples, microphoneDevices, NativeMicrophone } from "../../../src/main/native/microphone.js";
 import { FieldReader } from "../../../src/main/native/fieldReader.js";
 import { TargetWindows } from "../../../src/main/native/targetWindow.js";
 import { ScreenReader } from "../../../src/main/native/screenReader.js";
@@ -468,10 +468,13 @@ describe("helper wire contract", () => {
    * and the exit code the app restarts it at once for is the one it ends itself with. */
   test("every microphone request is one voice-microphone handles, and its restart exit code is the helper's", async () => {
     const { helper, requests } = recordingHelper();
-    const microphone = new NativeMicrophone(helper, "voice-microphone").microphone(() => {});
+    // With a device picked, each request carries every field the helper reads.
+    const native = new NativeMicrophone(helper, "voice-microphone", () => "BuiltInMicrophoneDevice");
+    const microphone = native.microphone(() => {});
     microphone({ type: "prepare" });
     microphone({ type: "start", session: 1 });
     microphone({ type: "stop", session: 1 });
+    await native.devices().catch(() => []);
 
     const handlers = registered(microphoneService);
     expect(new Set(requests.map((request) => request.method))).toEqual(new Set(handlers.keys()));
@@ -531,6 +534,67 @@ describe("helper wire contract", () => {
       { type: "chunk", session: 3, samples },
       { type: "failed", session: 4, error: "Error" },
     ]);
+  });
+
+  /** The input device picked in Settings is named in every prepare and start, read as each goes
+   * out; none is named for the system setting. `microphoneList`'s devices reach Settings, a
+   * malformed one left out and a long name cut. */
+  test("a picked device is named in each prepare and start, and the list is checked", async () => {
+    const calls: { method: string; params: unknown }[] = [];
+    let reply: unknown = {};
+    const helper = {
+      request: async (method: string, params?: unknown) => {
+        calls.push({ method, params });
+        return reply;
+      },
+      on: () => {},
+    } as unknown as HelperClient;
+    let picked: string | null = null;
+    const native = new NativeMicrophone(helper, "voice-microphone", () => picked);
+    const microphone = native.microphone(() => {});
+    microphone({ type: "prepare" });
+    picked = "BuiltInMicrophoneDevice";
+    microphone({ type: "prepare" });
+    microphone({ type: "start", session: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual([
+      { method: "microphonePrepare", params: {} },
+      { method: "microphonePrepare", params: { device: "BuiltInMicrophoneDevice" } },
+      { method: "microphoneStart", params: { session: 2, sampleRate: config.recordingSampleRate, device: "BuiltInMicrophoneDevice" } },
+    ]);
+
+    reply = { devices: [
+      { id: "BuiltInMicrophoneDevice", name: "Built-in Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "x".repeat(config.microphoneDeviceNameMaxLength + 5), bluetooth: true },
+      { id: "", name: "no ID", bluetooth: false },
+      { id: "x".repeat(config.microphoneDeviceIDMaxBytes + 1), name: "ID too long", bluetooth: false },
+      { id: "é".repeat(config.microphoneDeviceIDMaxBytes / 2 + 1), name: "ID too long in bytes", bluetooth: false },
+      { id: "AppleUSBAudioEngine:Example:1", name: 4, bluetooth: false },
+      { id: "AppleUSBAudioEngine:Example:2", name: "No flag" },
+      null,
+    ] };
+    expect(await native.devices()).toEqual([
+      { id: "BuiltInMicrophoneDevice", name: "Built-in Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "x".repeat(config.microphoneDeviceNameMaxLength), bluetooth: true },
+    ]);
+    expect(microphoneDevices({ devices: [{ id: "AppleUSBAudioEngine:Example:1", name: "", bluetooth: false }] })).toEqual([{ id: "AppleUSBAudioEngine:Example:1", name: "AppleUSBAudioEngine:Example:1", bluetooth: false }]);
+    reply = { value: null };
+    await expect(native.devices()).rejects.toThrow();
+    expect(microphoneDevices(null)).toBeNull();
+  });
+
+  /** The app's bound on a device ID is the shared core's: the longest device the core's cases
+   * accept is exactly `microphoneDeviceIDMaxBytes` UTF-8 bytes, and one byte more is refused. A
+   * longer app bound would store an ID the core refuses on every prepare and start. */
+  test("the device ID bound is the shared core's", () => {
+    const cases = (JSON.parse(readFileSync(join(root, "native/shared/context/request-cases.json"), "utf8")) as { cases: { name: string; request: { microphoneStart?: { device?: string } }; refused?: boolean }[] }).cases;
+    const device = (name: string) => {
+      const found = cases.find((entry) => entry.name === name);
+      return { bytes: Buffer.byteLength(found?.request.microphoneStart?.device ?? ""), refused: found?.refused === true };
+    };
+    expect(device("a microphone start naming the longest device")).toEqual({ bytes: config.microphoneDeviceIDMaxBytes, refused: false });
+    expect(device("a microphone start naming the longest device in two-byte characters")).toEqual({ bytes: config.microphoneDeviceIDMaxBytes, refused: false });
+    expect(device("a microphone start naming a device one byte too long")).toEqual({ bytes: config.microphoneDeviceIDMaxBytes + 1, refused: true });
   });
 
   /** A prepare or stop cut short by its helper exiting is no error: `voice-microphone` ends itself

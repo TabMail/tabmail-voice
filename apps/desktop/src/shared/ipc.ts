@@ -90,6 +90,14 @@ export interface EmailAppChoice {
 
 export type GnomeIntegrationState = "checking" | "ready" | "available" | "restart" | "unsupported" | "unavailable";
 
+/** An input device the microphone helper lists, for Settings › Dictation's picker: its ID, its name,
+ * and whether it is a Bluetooth one, which is slower to start. */
+export interface MicrophoneDevice {
+  id: string;
+  name: string;
+  bluetooth: boolean;
+}
+
 export interface SettingsState {
   availableHotkeys: readonly DictationHotkey[];
   email: string | null;
@@ -118,6 +126,10 @@ export interface SettingsState {
   canLearnWords: boolean;
   /** Smart dictation: the AI cleanup of each dictation. */
   smartDictation: boolean;
+  /** The input devices Settings › Dictation offers, null where the microphone helper lists none
+   * (the picker is hidden), and the one picked, null for "System setting". */
+  microphones: MicrophoneDevice[] | null;
+  microphone: { id: string; name: string } | null;
   /** Opt Out of AI (`AppSettings.optsOutOfAI`). */
   optsOutOfAI: boolean;
   /** Device Sync's switch (`AppSettings.syncsDevices`), and whether the texts were too large to send
@@ -224,6 +236,8 @@ export type Command =
   | { type: "removeDictionaryWord"; word: string }
   | { type: "setLearnsWords"; value: boolean }
   | { type: "setSmartDictation"; value: boolean }
+  /** Picks the input device by its ID, one the picker listed; null for "System setting". */
+  | { type: "setMicrophone"; id: string | null }
   | { type: "setOptsOutOfAI"; value: boolean }
   | { type: "setSyncsDevices"; value: boolean }
   | { type: "setClosesChatElsewhere"; value: boolean }
@@ -400,6 +414,8 @@ export function isCommand(value: unknown): value is Command {
       return typeof command.word === "string" && command.word.length <= config.dictionaryWordMaxChars;
     case "setEmailClient":
       return command.bundleIdentifier === null || typeof command.bundleIdentifier === "string";
+    case "setMicrophone":
+      return command.id === null || (typeof command.id === "string" && command.id.length > 0 && new TextEncoder().encode(command.id).length <= config.microphoneDeviceIDMaxBytes);
     case "welcomeGoTo":
       return Number.isInteger(command.index);
     case "openURL":

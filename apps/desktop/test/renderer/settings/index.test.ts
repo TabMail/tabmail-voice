@@ -54,6 +54,8 @@ const signedIn: SettingsState = {
   dictionary: [],
   learnsWords: true,
   smartDictation: true,
+  microphones: null,
+  microphone: null,
   optsOutOfAI: false,
   syncsDevices: true,
   deviceSyncTooLarge: false,
@@ -1521,6 +1523,38 @@ describe("Settings page", () => {
     await act(async () => toggle("Opt Out of AI").click());
     expect(toggle("Opt Out of AI").checked).toBe(true);
     expect(document.body.textContent).not.toContain(unsaved);
+  });
+
+  /** Settings › Dictation's microphone (owner, 2026-12-11): "System setting" first, then each device
+   * the helper lists, a Bluetooth one marked slower to start; a picked device that is not connected
+   * stays picked, shown as using the system setting. Picking sends its ID, "System setting" none. No
+   * picker where the helper lists no devices. */
+  test("the microphone menu offers the system setting and each device, and sends the pick", async () => {
+    const devices = [
+      { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
+    ];
+    const shown: SettingsState = { ...signedIn, microphones: devices, microphone: null };
+    const page = await settingsPage({ error: null }, shown, shown);
+    const options = () => [...menu("Microphone").options].map((option) => [option.value, option.textContent]);
+    expect(options()).toEqual([["", "System setting"], ["AppleUSBAudioEngine:Example:1", "USB Microphone"], ["00-11-22-33-44-55:input", "Headphones (Bluetooth, slower to start)"]]);
+    expect(menu("Microphone").value).toBe("");
+
+    await act(async () => pick(menu("Microphone"), "00-11-22-33-44-55:input"));
+    await act(async () => pick(menu("Microphone"), ""));
+    expect(page.commands).toEqual([{ type: "setMicrophone", id: "00-11-22-33-44-55:input" }, { type: "setMicrophone", id: null }]);
+
+    await page.push({ ...shown, microphone: { id: "AppleUSBAudioEngine:Other:2", name: "Desk Microphone" } });
+    expect(options()[1]).toEqual(["AppleUSBAudioEngine:Other:2", "Desk Microphone (not connected)"]);
+    expect(menu("Microphone").value).toBe("AppleUSBAudioEngine:Other:2");
+    expect(document.body.textContent).toContain("Desk Microphone isn’t connected, so dictation uses the System setting until it is.");
+    await page.push({ ...shown, microphone: { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone" } });
+    expect(options()).toHaveLength(3);
+    expect(menu("Microphone").value).toBe("AppleUSBAudioEngine:Example:1");
+    expect(document.body.textContent).not.toContain("isn’t connected");
+
+    await page.push({ ...shown, microphones: null });
+    expect(() => menu("Microphone")).toThrow();
   });
 
   test("the hotkey menu contains only the keys supported on this platform", async () => {

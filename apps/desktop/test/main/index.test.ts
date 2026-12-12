@@ -41,7 +41,7 @@ const app = vi.hoisted(() => ({
   appEvents: new Map<string, (...args: unknown[]) => void>(),
   credential: null as string | null,
   refusesDelete: false,
-  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
+  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
   capture: null as AudioCapture | null,
   paste: null as ((text: string, signal: AbortSignal, target: number) => Promise<void>) | null,
   copy: null as ((text: string) => Promise<boolean>) | null,
@@ -902,6 +902,130 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.prewarms).toBe(before + 1);
     app.helpers.get(platform === "win32" ? "voice-windows" : "voice-linux")?.onStart?.();
     expect(app.prewarms).toBe(before + 1);
+  });
+
+  /** Settings › Dictation's microphone (owner, 2026-12-11): the devices `voice-microphone` lists are
+   * read as Settings opens, and again when the helper restarts while Settings is open (a headset
+   * connecting or going restarts it). A pick of a listed device is stored under the name the helper
+   * gave it and named in every prepare and start, and restarts the helper so it prepares for it; an
+   * ID the list did not hold changes nothing; "System setting" names none again. */
+  test("a picked microphone is named in each prepare and start, and restarts voice-microphone", async () => {
+    await launch("darwin");
+    const microphone = app.helpers.get("voice-microphone");
+    if (!microphone || !app.capture) throw new Error("not launched");
+    app.helpers.get("voice-macos")?.replies.set("emailApps", { systemDefault: null, installed: [] });
+    microphone.replies.set("microphoneList", { devices: [
+      { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
+      { id: "", name: "Malformed", bluetooth: false },
+    ] });
+    const state = () => app.handlers.get(channels.getState)?.({}, "settings") as { microphones: unknown; microphone: unknown };
+    // What reaches the Settings window: each settings state pushed, its devices.
+    const pushed: unknown[] = [];
+    app.listeners.set("voice:state", [(_event, name, pushedState) => { if (name === "settings") pushed.push((pushedState as { microphones: unknown }).microphones); }]);
+    const lists = () => microphone.requests.filter((request) => request.method === "microphoneList").length;
+    const restarts = () => microphone.lifecycle.filter((step) => step === "restart").length;
+    const last = (method: string) => microphone.requests.filter((request) => request.method === method).at(-1)?.params;
+    expect(state().microphones).toBeNull();
+    expect(state().microphone).toBeNull();
+
+    app.trayActions?.showSettings();
+    await vi.waitFor(() => expect(state().microphones).toEqual([
+      { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
+    ]));
+    expect(pushed.at(-1)).toEqual(state().microphones);
+    // Not open: a restart lists nothing. Open: it lists again, and the new list reaches the window.
+    microphone.onStart?.();
+    expect(lists()).toBe(1);
+    app.openWindows.push("settings");
+    microphone.replies.set("microphoneList", { devices: [{ id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false }] });
+    microphone.onStart?.();
+    expect(lists()).toBe(2);
+    await vi.waitFor(() => expect(pushed.at(-1)).toEqual([{ id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false }]));
+    microphone.replies.set("microphoneList", { devices: [
+      { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
+    ] });
+    microphone.onStart?.();
+    await vi.waitFor(() => expect(pushed.at(-1)).toHaveLength(2));
+
+    expect(await send({ type: "setMicrophone", id: "AppleUSBAudioEngine:Other:2" })).toEqual({ error: null });
+    expect(state().microphone).toBeNull();
+    expect(restarts()).toBe(0);
+
+    // The pick is stored before the helper restarts: the fresh helper's prepare (its `onStart`) reads it.
+    const storedAtRestart: unknown[] = [];
+    const restart = microphone.restart.bind(microphone);
+    microphone.restart = () => {
+      storedAtRestart.push(app.stored.get("microphone"));
+      restart();
+    };
+    expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
+    expect(storedAtRestart).toEqual(["00-11-22-33-44-55:input"]);
+    expect(state().microphone).toEqual({ id: "00-11-22-33-44-55:input", name: "Headphones" });
+    expect(app.stored.get("microphone")).toBe("00-11-22-33-44-55:input");
+    expect(restarts()).toBe(1);
+    app.capture.prepare();
+    expect(last("microphonePrepare")).toEqual({ device: "00-11-22-33-44-55:input" });
+    app.capture.start(() => {}, () => {}, () => {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(last("microphoneStart")).toMatchObject({ device: "00-11-22-33-44-55:input" });
+    app.capture.stop();
+
+    expect(await send({ type: "setMicrophone", id: null })).toEqual({ error: null });
+    expect(state().microphone).toBeNull();
+    expect(app.stored.has("microphone")).toBe(false);
+    expect(restarts()).toBe(2);
+    app.capture.prepare();
+    expect(last("microphonePrepare")).toEqual({});
+  });
+
+  /** A pick made while a dictation listens restarts the helper under it, which tells no exit: the
+   * dictation is told its microphone was lost, as when the input changes, so what was said is sent
+   * and it does not go on listening to nothing. With no dictation running, nothing is told. */
+  test("a microphone picked during a dictation ends it as a lost microphone", async () => {
+    await launch("darwin");
+    const microphone = app.helpers.get("voice-microphone");
+    if (!microphone || !app.capture) throw new Error("not launched");
+    app.helpers.get("voice-macos")?.replies.set("emailApps", { systemDefault: null, installed: [] });
+    microphone.replies.set("microphoneList", { devices: [
+      { id: "BuiltInMicrophoneDevice", name: "Built-in Microphone", bluetooth: false },
+      { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
+    ] });
+    app.trayActions?.showSettings();
+    await vi.waitFor(() => expect(microphone.requests.some((request) => request.method === "microphoneList")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const completions: (Error | null)[] = [];
+    let losses = 0;
+    app.capture.start(() => {}, (error) => completions.push(error), () => {
+      losses += 1;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(completions).toEqual([null]);
+    expect(await send({ type: "setMicrophone", id: "BuiltInMicrophoneDevice" })).toEqual({ error: null });
+    expect(losses).toBe(1);
+    expect(microphone.lifecycle.filter((step) => step === "restart")).toHaveLength(1);
+
+    // No dictation running: the pick restarts the helper and tells nothing.
+    expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
+    expect(losses).toBe(1);
+    expect(microphone.lifecycle.filter((step) => step === "restart")).toHaveLength(2);
+  });
+
+  /** Where `voice-microphone` lists no devices (Windows and Linux, until their helpers do), Settings
+   * shows no picker, and dictation takes the system's default input as before. */
+  test.each(["win32", "linux"] as const)("on %s, where voice-microphone lists no devices, Settings shows no picker", async (platform) => {
+    await launch(platform);
+    const microphone = app.helpers.get("voice-microphone");
+    microphone?.replies.set("microphoneList", Promise.reject(new Error("unknown method")));
+    app.trayActions?.showSettings();
+    await vi.waitFor(() => expect(microphone?.requests.some((request) => request.method === "microphoneList")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((app.handlers.get(channels.getState)?.({}, "settings") as { microphones: unknown }).microphones).toBeNull();
+    app.capture?.prepare();
+    expect(microphone?.requests.filter((request) => request.method === "microphonePrepare").at(-1)?.params).toEqual({});
   });
 
   /** A dictation's microphone runs in `voice-microphone` on every platform: the capture's start is

@@ -36,7 +36,7 @@ apps/desktop/
 │   │   ├── VoiceMacOS/              `voice-macos`'s `main.swift`
 │   │   ├── VoiceFieldReader/        `voice-field-reader`'s `main.swift` (`FieldReaderService` in `VoiceMacOSKit`)
 │   │   ├── VoiceMicrophone/         `voice-microphone`'s `main.swift`
-│   │   ├── VoiceMicrophoneKit/      The microphone, in a process of its own that runs one engine, ending itself after each dictation or an input change to be started afresh: `MicrophoneService` (its requests), `MicrophoneCapture` (the engine, prepared ahead), `HelperConfig`
+│   │   ├── VoiceMicrophoneKit/      The microphone, in a process of its own that runs one engine, ending itself after each dictation or an input change to be started afresh: `MicrophoneService` (its requests), `MicrophoneCapture` (the engine, prepared ahead), `InputDevices` (the input devices listed for Settings, and the one a dictation opens), `HelperConfig`
 │   │   └── VoiceMacOSKit/           Everything else that needs AppKit or Accessibility; `MacService` (its requests) and `HelperConfig` (its tunable numbers) at the top
 │   │       ├── Dictation/               Paste (`TextInserter`; the clipboard saved ahead and put back by `ClipboardKeeper` once the target reads the paste's text, offered by `OfferedText`; never read by the paste), the caret, the focused field read after a paste and its reader (`FieldReaderService`), the keyboard's language, the screen read and its reader
 │   │       ├── Privacy/                 What must not leave the helper: secret-looking text taken out of a screen read (`Redactor` and `SharedContext`, thin adapters to the shared Rust core); the apps and websites a read excludes (`ScreenExclusions`)
