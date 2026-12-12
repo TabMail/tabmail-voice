@@ -9,9 +9,11 @@ import { type HelperClient, HelperError } from "./helperClient.js";
 
 /** The shared audio protocol, which `voice-microphone` speaks on every platform. `device` is the
  * input device picked in Settings, read as each prepare and start is sent: null for the OS's default
- * input. A picked device that is not connected is the helper's to fall back from. */
+ * input. A picked device that is not connected is the helper's to fall back from. `onPrepared` is
+ * told, at each prepare the helper answers, whether the input the next start opens is a Bluetooth
+ * one (a reply without the flag tells nothing). */
 export class NativeMicrophone {
-  constructor(private readonly helper: HelperClient, private readonly name: string, private readonly device: () => string | null = () => null) {}
+  constructor(private readonly helper: HelperClient, private readonly name: string, private readonly device: () => string | null = () => null, private readonly onPrepared: (bluetooth: boolean) => void = () => {}) {}
 
   /** The input devices the helper lists, for Settings' picker; rejects where it lists none. */
   async devices(): Promise<MicrophoneDevice[]> {
@@ -28,7 +30,13 @@ export class NativeMicrophone {
     return (command) => {
       switch (command.type) {
         case "prepare":
-          this.helper.request("microphonePrepare", this.named({}), config.microphonePrepareTimeout).catch((error: unknown) => this.failed("prepared", error));
+          this.helper.request("microphonePrepare", this.named({}), config.microphonePrepareTimeout).then(
+            (reply) => {
+              const bluetooth = (reply as { bluetooth?: unknown } | null)?.bluetooth;
+              if (typeof bluetooth === "boolean") this.onPrepared(bluetooth);
+            },
+            (error: unknown) => this.failed("prepared", error),
+          );
           return;
         case "start": {
           const { session } = command;

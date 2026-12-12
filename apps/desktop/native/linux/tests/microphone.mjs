@@ -8,7 +8,7 @@ import { createConnection, createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { microphoneFailedStart, microphoneList, microphoneLost, microphoneOpens, microphoneProtocol } from "../../shared/microphone/protocol.mjs";
+import { microphoneFailedStart, microphoneList, microphoneLost, microphoneOpens, microphonePrepares, microphoneProtocol } from "../../shared/microphone/protocol.mjs";
 
 // voice-microphone through the shared protocol checks, its input a dedicated silent sink's monitor
 // playing a known tone, for this child only. Neither the desktop's default microphone nor its
@@ -100,6 +100,14 @@ try {
   const withHeadset = await microphoneList(process.argv[2]);
   assert.deepEqual(withHeadset.find((device) => device.id === headset), { id: headset, name: "TabMail-test-headset", bluetooth: true }, "an input on the Bluetooth bus is Bluetooth");
   assert.equal(withHeadset.find((device) => device.id === input)?.bluetooth, false, "an input on no Bluetooth bus is not");
+  // A prepare says whether the input the next start opens is on the Bluetooth bus: the pick while
+  // it is there, else the sound server's default input (whichever it is now; a monitor is none).
+  assert.equal(await microphonePrepares(process.argv[2], { device: headset }), true, "a prepare for the Bluetooth input says so");
+  assert.equal(await microphonePrepares(process.argv[2], { device: input }), false, "a prepare for another input says not");
+  const defaultSource = execFileSync("pactl", ["get-default-source"], { encoding: "utf8" }).trim();
+  const defaultBluetooth = withHeadset.find((device) => device.id === defaultSource)?.bluetooth ?? false;
+  assert.equal(await microphonePrepares(process.argv[2], { device: "not-connected-device" }), defaultBluetooth, "a pick gone prepares the default input");
+  assert.equal(await microphonePrepares(process.argv[2], { device: null }), defaultBluetooth, "the system setting prepares the default input");
   execFileSync("pactl", ["unload-module", headsetModuleID]);
   headsetModuleID = undefined;
   // The default input silent: the picked input is heard, and a monitor picked by its ID or an input

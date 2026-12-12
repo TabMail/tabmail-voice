@@ -44,7 +44,9 @@ opens the paste history instead, where the chat window opens, by the pill (ADR-D
 tip as a hold starts listening, the double-tap tip once a hold passes 20 s; each shows until learned
 or shown its maximum number of times (`TipBook`, kept in the settings file). The hands-free tip ("tap the hotkey to
 finish, or Escape to cancel") shows once the second press is released as a tap and stays up while
-listening, over the pill when the overlay opened above the caret's line; it is never learned.
+listening, over the pill when the overlay opened above the caret's line; it is never learned. On a
+Bluetooth input (each `microphonePrepare` answer says so), when no hold tip may show, the Bluetooth
+tip points to Settings › Dictation's microphone, once a launch; a pick there learns it (ADR-DESK-032).
 
 **Agent mode** (Space pressed during the hold, again to switch back; ADR-DESK-011): the same
 recording and transcription, with the tool bubbles around the pill (ADR-DESK-033): Edit when text is selected,

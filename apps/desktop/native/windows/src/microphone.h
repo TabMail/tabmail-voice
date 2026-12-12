@@ -155,10 +155,13 @@ class Microphone {
 public:
     // `lost` is told when the running capture fails; the process then ends.
     Microphone(const Output& output, std::function<void()> lost) : output(output), lost(std::move(lost)) {}
-    void prepare(const std::string& named) {
+    // Resolves the input the next start opens, and says whether it is a Bluetooth one.
+    bool prepare(const std::string& named) {
         COM com;
         bool picked = false;
-        inputEndpoint(*deviceEnumerator().Get(), named, picked);
+        const auto enumerator = deviceEnumerator();
+        const auto device = inputEndpoint(*enumerator.Get(), named, picked);
+        return isBluetooth(*device.Get(), *enumerator.Get());
     }
     // Returns once the microphone runs for `session`; throws when it can't start.
     void start(int64_t session, unsigned rate, const std::string& named) {

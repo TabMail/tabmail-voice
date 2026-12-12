@@ -9,7 +9,9 @@
 // running when it ends ends as any exit of its helper ends it: what was said is sent.
 //
 // - `microphoneList` → `{devices: [{id, name, bluetooth}]}`: the inputs, for Settings' picker.
-// - `microphonePrepare {device?}` → `{}`: connects to the sound server and back, ahead of the dictation.
+// - `microphonePrepare {device?}` → `{bluetooth}`: connects to the sound server and back, ahead of the
+//   dictation, and says whether the input the next start opens is on the Bluetooth bus (`{}` once
+//   a capture has run in this process: the next process's prepare says it).
 // - `microphoneStart {session, sampleRate, device?}` → `{}` once the microphone runs, from `device`
 //   (a listed input's ID) while it is there, else the system's default input; then events
 //   `{"event": "microphoneChunk", session, samples}`, `samples` being base64 of little-endian
@@ -38,9 +40,12 @@ int main(int argc, char**) {
             voice::InputDevices::list(microphone.mainLoop(), reply);
         } else if (method == "microphonePrepare") {
             // Checked as a start's would be; the input itself is opened only by the start.
-            voice::microphonePrepareDevice(params);
+            const auto device = voice::microphonePrepareDevice(params);
             if (!sessions.mayPrepare()) reply(JSON::object(), true);
-            else microphone.prepare([reply](bool success) { reply(JSON::object(), success); });
+            else microphone.prepare(device, [reply, &microphone](bool success) {
+                const auto bluetooth = microphone.bluetooth();
+                reply(bluetooth ? JSON{{"bluetooth", *bluetooth}} : JSON::object(), success);
+            });
         } else if (method == "microphoneStart") {
             const auto request = voice::microphoneRequest(method, params);
             const auto started = request.session;

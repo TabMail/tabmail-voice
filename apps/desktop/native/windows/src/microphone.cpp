@@ -9,7 +9,9 @@
 // dictation running when it ends ends as any exit of its helper ends it: what was said is sent.
 //
 // - `microphoneList` → `{devices: [{id, name, bluetooth}]}`: the active input endpoints, for Settings.
-// - `microphonePrepare {device?}` → `{}`: checks there is an input to open, ahead of the dictation.
+// - `microphonePrepare {device?}` → `{bluetooth}`: checks there is an input to open, ahead of the
+//   dictation (`device` while it is connected, else the default), and says whether it is a Bluetooth one
+//   (`{}` once a capture has run in this process: the next process's prepare says it).
 // - `microphoneStart {session, sampleRate, device?}` → `{}` once the microphone runs; then events
 //   `{"event": "microphoneChunk", session, samples}`, `samples` being base64 of little-endian
 //   32-bit float mono samples at `sampleRate`. `microphoneStop {session}` → `{}`: the microphone off.
@@ -54,7 +56,7 @@ int main(int argc, char**) {
                 result = voice::inputDevices();
             } else if (method == "microphonePrepare") {
                 const auto device = voice::microphonePrepareDevice(params);
-                if (sessions.mayPrepare()) microphone.prepare(device);
+                if (sessions.mayPrepare()) result = {{"bluetooth", microphone.prepare(device)}};
             } else if (method == "microphoneStart") {
                 const auto request = voice::microphoneRequest(method, params);
                 const auto started = request.session;

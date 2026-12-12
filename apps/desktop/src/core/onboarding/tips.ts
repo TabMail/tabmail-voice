@@ -23,8 +23,11 @@ import { type KeyValueStore, storedBool, storedInteger } from "../util/keyValueS
  *   (ADR-DESK-061), and what the user asks it to remember there too (ADR-DESK-063). First in line at
  *   the next dictation; learned at launch by a user still in the welcome wizard, whose consent page
  *   says it. A new what's-new has a new id, so the count of the one before (`agentMemory`, which
- *   0.4.0 to 0.5.2 showed) never holds it back. */
-export type DictationTip = "agentAndHistory" | "doubleTap" | "handsFree" | "setName" | "agentKnowledgeBase";
+ *   0.4.0 to 0.5.2 showed) never holds it back.
+ * - `bluetoothMic`: the input is a Bluetooth one, slower to start, and the built-in mic can be picked
+ *   in Settings › Dictation (ADR-DESK-032); shown as a hold starts listening on a Bluetooth input
+ *   when no other hold tip may show, at most once a launch. Learned once the user picks a mic. */
+export type DictationTip = "agentAndHistory" | "doubleTap" | "handsFree" | "setName" | "agentKnowledgeBase" | "bluetoothMic";
 
 export const tipDetails: Record<DictationTip, config.TipSettings> = {
   agentAndHistory: config.agentAndHistoryTip,
@@ -32,6 +35,7 @@ export const tipDetails: Record<DictationTip, config.TipSettings> = {
   handsFree: config.handsFreeTip,
   setName: config.setNameTip,
   agentKnowledgeBase: config.agentKnowledgeBaseTip,
+  bluetoothMic: config.bluetoothMicTip,
 };
 
 /** One piece of a tip's line: words, or a key drawn as a keycap. */

@@ -41,7 +41,7 @@ describe("TipBook", () => {
   });
 
   test("the tips' words, limits and durations come from the config", () => {
-    expect(tipDetails).toEqual({ agentAndHistory: config.agentAndHistoryTip, doubleTap: config.doubleTapTip, handsFree: config.handsFreeTip, setName: config.setNameTip, agentKnowledgeBase: config.agentKnowledgeBaseTip });
+    expect(tipDetails).toEqual({ agentAndHistory: config.agentAndHistoryTip, doubleTap: config.doubleTapTip, handsFree: config.handsFreeTip, setName: config.setNameTip, agentKnowledgeBase: config.agentKnowledgeBaseTip, bluetoothMic: config.bluetoothMicTip });
   });
 });
 

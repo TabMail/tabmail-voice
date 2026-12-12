@@ -336,7 +336,9 @@ function launch(): void {
   // Native capture preserve session ownership without opening a renderer device.
   const receiveAudio = (report: AudioReport): void => capture.receive(report);
   // The input device picked in Settings › Dictation, read as each prepare and start goes out.
-  const nativeMicrophone = nativeAudio ? new NativeMicrophone(microphoneHelper, "voice-microphone", () => settings.microphone?.id ?? null) : null;
+  // Whether the input the next dictation opens is a Bluetooth one, as the helper last prepared it.
+  let inputIsBluetooth = false;
+  const nativeMicrophone = nativeAudio ? new NativeMicrophone(microphoneHelper, "voice-microphone", () => settings.microphone?.id ?? null, (bluetooth) => { inputIsBluetooth = bluetooth; }) : null;
   const capture: SessionAudioCapture = new SessionAudioCapture(nativeMicrophone ? nativeMicrophone.microphone(receiveAudio) : sendAudio);
   /** The input devices `voice-microphone` lists for Settings › Dictation's picker: null until it has
    * listed them, and where its helper lists none, which hides the picker. */
@@ -394,6 +396,7 @@ function launch(): void {
     capture,
     frontmostApp: () => targetWindows.capture(),
     keyboardLanguage: () => system.keyboardLanguage(),
+    inputIsBluetooth: () => inputIsBluetooth,
     systemEmailApp: () => process.platform === "darwin" ? mac.systemEmailApp() : Promise.resolve(null),
     makeTranscriptionClient: (baseURL) => new TranscriptionClient(baseURL, app.getVersion(), aiTransport),
     warmUp: (baseURL, accessToken) => new TranscriptionClient(baseURL, app.getVersion(), aiTransport).warmUp(accessToken),
@@ -1215,6 +1218,8 @@ function launch(): void {
         const device = command.id === null ? null : microphones?.find(({ id }) => id === command.id);
         if (device === undefined) return;
         settings.microphone = device && { id: device.id, name: device.name };
+        // A mic picked, the Bluetooth tip has done its work (Bluetooth or not, it was the user's choice).
+        tips.markLearned("bluetoothMic");
         // The helper prepared its engine for the input before; started afresh, it prepares for this
         // one. A dictation running ends as an input change ends it, what was said sent: an asked-for
         // restart tells no `onExit`, so the loss is told here.

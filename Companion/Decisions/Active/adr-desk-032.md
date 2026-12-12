@@ -438,3 +438,22 @@ the default (what users expect), over picking the built-in microphone automatica
   not opened `PA_STREAM_DONT_MOVE`), so that dictation goes on rather than ending as on Windows. A
   Bluetooth headset's source name carries its address and profile, so a profile switch (A2DP to
   headset) can change it, and the old pick then shows as not connected until the user picks again.
+
+### Amendment 2026-12-12: the Bluetooth tip
+
+A user dictating through a Bluetooth headset waits seconds for each start and may not know why, nor
+that Settings can pick another input. The owner chose a tip pointing to Settings over a one-click
+switch.
+
+- Each `microphonePrepare` answer is `{bluetooth}`: whether the input the next start opens (the
+  pick while it is connected, else the OS's default) is a Bluetooth one. macOS reads the device's
+  transport type (Bluetooth or Bluetooth LE), Windows the endpoint's instance ID as the list does,
+  Linux the source's `device.bus` (the pick, else `@DEFAULT_SOURCE@`). A helper that has already
+  run a capture answers `{}`, as the app's next prepare goes to a fresh process; the app keeps the
+  last flag it was given, false until one comes.
+- The tip ("Bluetooth mic: slower to start." / "Built-in mic in Settings > Dictation") is one of the
+  hold's tips (`TipBook`, id `bluetoothMic`): it is due at key-down when the input was Bluetooth
+  then and neither hold tip (what's new, agent mode and history) may show, at most once a launch
+  and three times in all; the name tip takes its turn. Picking any mic in Settings, the System
+  setting too, marks it learned.
+- Not done: the tip names no device, and nothing switches the input for the user.

@@ -39,6 +39,19 @@ struct InputDevicesTests {
         #expect(!builtIn.isBluetooth && !usb.isBluetooth)
     }
 
+    /// A prepare says whether the input the next start opens is a Bluetooth one: the pick while it is
+    /// connected, else the system default, whatever the pick is.
+    @Test func aPrepareSaysWhetherItsInputIsBluetooth() {
+        let transports: [AudioDeviceID: UInt32] = [40: builtIn.transport, 77: headset.transport, 91: usb.transport]
+        let transport = { (device: AudioDeviceID) in transports[device] ?? 0 }
+        let devices = [builtIn, headset, usb]
+        #expect(InputDevices.preparing("00-11-22-33-44-55:input", among: devices, systemDefault: 40, transport: transport) == .object(["bluetooth": .bool(true)]))
+        #expect(InputDevices.preparing("AppleUSBAudioEngine:Example:1", among: devices, systemDefault: 77, transport: transport) == .object(["bluetooth": .bool(false)]))
+        #expect(InputDevices.preparing(nil, among: devices, systemDefault: 77, transport: transport) == .object(["bluetooth": .bool(true)]))
+        #expect(InputDevices.preparing(nil, among: devices, systemDefault: 40, transport: transport) == .object(["bluetooth": .bool(false)]))
+        #expect(InputDevices.preparing("AppleUSBAudioEngine:Other:2", among: devices, systemDefault: 77, transport: transport) == .object(["bluetooth": .bool(true)]))
+    }
+
     @Test func theListingNamesEachDeviceByItsUID() {
         let listing = InputDevices.listing([builtIn, headset])
         let devices = listing["devices"]?.array ?? []

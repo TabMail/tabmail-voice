@@ -108,6 +108,9 @@ export interface DictationDependencies {
   frontmostApp: () => Promise<number | null>;
   /** The active keyboard input source's language. */
   keyboardLanguage: () => Promise<string | null>;
+  /** Whether the input the next dictation opens is a Bluetooth one, as the microphone last said when
+   * it prepared (false until it has): the `bluetoothMic` tip's cue. */
+  inputIsBluetooth: () => boolean;
   /** The bundle identifier of the system's default email app. */
   systemEmailApp: () => Promise<string | null>;
   makeTranscriptionClient: (baseURL: string) => TranscriptionClient;
@@ -281,6 +284,10 @@ export class DictationController extends Observable {
   private clipboardSaveTimer: Timer | null = null;
   /** Tips to show this dictation, in turn, once the pill listens and hears (`showDueTip`). */
   private dueTips: DictationTip[] = [];
+  /** The input was a Bluetooth one at this dictation's key-down. */
+  private holdOnBluetooth = false;
+  /** The `bluetoothMic` tip has shown since launch: it shows at most once a launch. */
+  private bluetoothTipShown = false;
   private tipTimer: Timer | null = null;
   private longHoldTimer: Timer | null = null;
   /** Set while a tap's recording waits `doubleTapWindow` for a second press, which makes it
@@ -479,6 +486,7 @@ export class DictationController extends Observable {
     // First, before anything else: the settings this dictation uses, whatever changes meanwhile.
     const settings = this.deps.settings();
     this.dictationSettings = settings;
+    this.holdOnBluetooth = this.deps.inputIsBluetooth();
     this.dictationPersonalization = this.deps.prompts.personalization;
     this.dictationKBCapture = this.deps.prompts.captureKnowledgeBase();
     if (settings.aiOffLine !== null) return this.fail(`${settings.aiOffLine}.`);
@@ -526,8 +534,7 @@ export class DictationController extends Observable {
       this.currentLanguage = language;
       this.changed();
     });
-    // What's new goes first, once (`agentKnowledgeBase`).
-    this.dueTips = ["agentKnowledgeBase", "agentAndHistory"];
+    this.dueTips = this.holdTips();
     if (this.currentMode === "agent") this.prepareAgent();
     void this.warmUp(settings.backendURL, current);
     // Boot the microphone now; the overlay appears only once the hold is long enough, by which
@@ -1761,7 +1768,7 @@ export class DictationController extends Observable {
     this.secondPressTimer = after(config.minimumHoldDuration, () => {
       if (this.generation !== current) return;
       this.secondPressTimer = null;
-      this.dueTips = ["agentKnowledgeBase", "agentAndHistory"];
+      this.dueTips = this.holdTips();
       this.showDueTip();
     });
   }
@@ -1782,11 +1789,21 @@ export class DictationController extends Observable {
     log.debug("DictationController: second press was a tap; listening without the key");
   }
 
+  /** A hold's tips: what's new first, once (`agentKnowledgeBase`), then agent mode and the history.
+   * On a Bluetooth input, when neither may show, the Bluetooth tip, once a launch. */
+  private holdTips(): DictationTip[] {
+    const tips: DictationTip[] = ["agentKnowledgeBase", "agentAndHistory"];
+    if (this.holdOnBluetooth && !this.bluetoothTipShown && !tips.some((tip) => this.deps.tips.isEligible(tip))) tips.push("bluetoothMic");
+    return tips;
+  }
+
   /** In agent mode with no name set, the tip inviting one is next; out of it, it goes. A tip with
    * no display duration (hands-free) would never give way, so it steps aside and returns after. */
   private updateNameTip(): void {
     this.dueTips = this.dueTips.filter((tip) => tip !== "setName");
     if (this.currentMode === "agent" && this.dictationSettings.userName === "") {
+      // The Bluetooth tip shows only when no other tip is due.
+      this.dueTips = this.dueTips.filter((tip) => tip !== "bluetoothMic");
       this.dueTips.unshift("setName");
       const shown = this.currentTip;
       if (shown !== null && this.tipDisplayDuration(shown) === null) {
@@ -1811,6 +1828,7 @@ export class DictationController extends Observable {
       if (next === undefined || !this.deps.tips.isEligible(next)) continue;
       this.currentTip = next;
       this.deps.tips.recordDisplay(next);
+      if (next === "bluetoothMic") this.bluetoothTipShown = true;
       this.changed();
       const duration = this.tipDisplayDuration(next);
       if (duration === null) return;

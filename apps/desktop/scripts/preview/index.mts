@@ -260,6 +260,7 @@ const shots: { name: string; page: string; size: { width: number; height: number
     ["overlay-tip-double-tap", { phase: { kind: "listening" }, tip: "doubleTap", language: null }],
     ["overlay-tip-hands-free", { phase: { kind: "listening" }, tip: "handsFree" }],
     ["overlay-tip-whats-new", { phase: { kind: "listening" }, tip: "agentKnowledgeBase" }],
+    ["overlay-tip-bluetooth", { phase: { kind: "listening" }, tip: "bluetoothMic" }],
     ["overlay-tip-hands-free-up", { phase: { kind: "listening" }, tip: "handsFree", opensUpward: true, mode: "agent", tools: ["compose", "thunderbird", "answer"] }],
     ["overlay-transcribing", { phase: { kind: "transcribing" } }],
     ["overlay-transcribing-retry", { phase: { kind: "transcribing" }, isRetrying: true }],
