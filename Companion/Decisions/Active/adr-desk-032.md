@@ -433,6 +433,8 @@ the default (what users expect), over picking the built-in microphone automatica
   outputs, each by its source name and description; one is Bluetooth when its `device.bus` is
   `bluetooth`. A named source is looked up by name at the start and recorded from while it is there
   and not a monitor, else the default input. As on Windows the helper watches no devices: a source
-  connected while Settings is open is listed when Settings opens again or a dictation ends. A
+  connected while Settings is open is listed when Settings opens again or a dictation ends. A pick
+  that goes away mid-dictation may be moved by the sound server to the default input (the stream is
+  not opened `PA_STREAM_DONT_MOVE`), so that dictation goes on rather than ending as on Windows. A
   Bluetooth headset's source name carries its address and profile, so a profile switch (A2DP to
   headset) can change it, and the old pick then shows as not connected until the user picks again.

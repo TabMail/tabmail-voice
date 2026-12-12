@@ -3,7 +3,7 @@
 Menu-bar dictation app: hold a key, speak, and the text is typed into whatever field has focus.
 Speech is transcribed by the TabMail backend (`POST /dictation/transcribe` → OpenRouter). One
 Electron app for macOS, Windows and Linux (ADR-DESK-032), macOS 15+ first; the dictation path
-(microphone, hotkey, paste) runs in native helpers per platform (macOS today; Windows and Linux to come). The Swift app it replaced was
+(microphone, hotkey, paste) runs in native helpers on each platform. The Swift app it replaced was
 removed at cutover; its last source is in git history.
 
 ```
