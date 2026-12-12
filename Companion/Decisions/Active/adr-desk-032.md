@@ -428,5 +428,11 @@ the default (what users expect), over picking the built-in microphone automatica
   re-pair, so the old pick then shows as not connected until the user picks again. Only classic
   Bluetooth (`BTHENUM`, `BTHHFENUM`) is labelled; an LE Audio input may show unlabelled. The list's
   reply is built by each helper (one line, checked by the app's `microphoneDevices`), not the core.
-  Linux lists and opens devices in its own helper next (PulseAudio's source list and a
-  named source); until then its helper answers no `microphoneList` and the menu is hidden there.
+- Linux (2026-12-12): `voice-microphone` lists the sound server's sources
+  (`pa_context_get_source_info_list`, on its own connection, ended once listed) but the monitors of
+  outputs, each by its source name and description; one is Bluetooth when its `device.bus` is
+  `bluetooth`. A named source is looked up by name at the start and recorded from while it is there
+  and not a monitor, else the default input. As on Windows the helper watches no devices: a source
+  connected while Settings is open is listed when Settings opens again or a dictation ends. A
+  Bluetooth headset's source name carries its address and profile, so a profile switch (A2DP to
+  headset) can change it, and the old pick then shows as not connected until the user picks again.

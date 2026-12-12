@@ -7,11 +7,13 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { microphoneFailedStart, microphoneLost, microphoneProtocol } from "../../shared/microphone/protocol.mjs";
+import { microphoneFailedStart, microphoneList, microphoneLost, microphoneOpens, microphoneProtocol } from "../../shared/microphone/protocol.mjs";
 
 // voice-microphone through the shared protocol checks, its input a dedicated silent sink's monitor
 // playing a known tone, for this child only. Neither the desktop's default microphone nor its
-// default output device is changed. A failed start is a sound server that isn't there; a lost
+// default output device is changed. A picked input is an input made over that monitor (a monitor is
+// not listed, nor opened when picked), told apart from the default input, a second, silent sink's
+// monitor, by the tone it plays. A failed start is a sound server that isn't there; a lost
 // capture is the helper's connection to the sound server cut mid-capture, through a relay this test
 // owns, to a TCP listener it loads for the test and unloads after.
 
@@ -25,25 +27,52 @@ async function freePort() {
 }
 
 const sink = `tabmail_test_${process.pid}`;
+const silent = `tabmail_test_silent_${process.pid}`;
+const input = `tabmail_test_input_${process.pid}`;
 const dir = mkdtempSync(join(tmpdir(), "tabmail-audio-"));
-let moduleID, tcpModuleID, player, relay;
-const relayed = new Set();
-try {
-  moduleID = execFileSync("pactl", ["load-module", "module-null-sink", `sink_name=${sink}`, "rate=16000", "channels=1"], { encoding: "utf8" }).trim();
-  assert.match(moduleID, /^\d+$/);
-  const tone = Buffer.alloc(16000 * 30 * 4);
-  for (let i = 0; i < tone.length / 4; i++) tone.writeFloatLE(0.5 * Math.sin(2 * Math.PI * 440 * i / 16000), i * 4);
-  const path = join(dir, "tone.raw");
-  writeFileSync(path, tone);
-  player = spawn("paplay", ["--raw", "--format=float32le", "--rate=16000", "--channels=1", `--device=${sink}`, path], { stdio: "ignore" });
-  const samples = await microphoneProtocol(process.argv[2], { env: { ...process.env, PULSE_SOURCE: `${sink}.monitor` }, capture: true });
+let moduleID, silentModuleID, inputModuleID, tcpModuleID, player, relay;
+
+/** Whether `samples` carry the test tone; silence cannot pass. */
+function heardTone(samples) {
   let energy = 0, positive = 0, negative = 0;
   for (const value of samples) {
     energy += value * value;
     if (value > 0.05) positive++;
     if (value < -0.05) negative++;
   }
-  assert.ok(energy > 10 && positive > 100 && negative > 100, "the known tone reaches the samples; silence cannot pass");
+  return energy > 10 && positive > 100 && negative > 100;
+}
+const relayed = new Set();
+try {
+  moduleID = execFileSync("pactl", ["load-module", "module-null-sink", `sink_name=${sink}`, "rate=16000", "channels=1"], { encoding: "utf8" }).trim();
+  assert.match(moduleID, /^\d+$/);
+  silentModuleID = execFileSync("pactl", ["load-module", "module-null-sink", `sink_name=${silent}`, "rate=16000", "channels=1"], { encoding: "utf8" }).trim();
+  assert.match(silentModuleID, /^\d+$/);
+  inputModuleID = execFileSync("pactl", ["load-module", "module-remap-source", `master=${sink}.monitor`, `source_name=${input}`, "source_properties=device.description=TabMail-test-input"], { encoding: "utf8" }).trim();
+  assert.match(inputModuleID, /^\d+$/);
+  const tone = Buffer.alloc(16000 * 30 * 4);
+  for (let i = 0; i < tone.length / 4; i++) tone.writeFloatLE(0.5 * Math.sin(2 * Math.PI * 440 * i / 16000), i * 4);
+  const path = join(dir, "tone.raw");
+  writeFileSync(path, tone);
+  player = spawn("paplay", ["--raw", "--format=float32le", "--rate=16000", "--channels=1", `--device=${sink}`, path], { stdio: "ignore" });
+  const samples = await microphoneProtocol(process.argv[2], { env: { ...process.env, PULSE_SOURCE: `${sink}.monitor` }, capture: true, devices: true, bluetooth: false });
+  assert.ok(heardTone(samples), "the known tone reaches the samples; silence cannot pass");
+
+  // The inputs listed: the one made here, by its description; no output's monitor.
+  const devices = await microphoneList(process.argv[2]);
+  assert.deepEqual(devices.filter((device) => device.id === input), [{ id: input, name: "TabMail-test-input", bluetooth: false }], "an input is listed by its name and description");
+  assert.ok(devices.every((device) => !device.id.endsWith(".monitor")), "no output's monitor is listed");
+  // The default input silent: the picked input is heard, and a monitor picked by its ID or an input
+  // that has gone opens the default.
+  const silentDefault = { ...process.env, PULSE_SOURCE: `${silent}.monitor` };
+  const picked = await microphoneOpens(process.argv[2], { env: silentDefault, device: input });
+  assert.equal(picked.opened, "the picked input");
+  assert.ok(heardTone(picked.samples), "the picked input is the one heard");
+  for (const device of [`${sink}.monitor`, "not-connected-device"]) {
+    const fallback = await microphoneOpens(process.argv[2], { env: silentDefault, device });
+    assert.equal(fallback.opened, "the picked input is not connected; the system setting", device);
+    assert.ok(!heardTone(fallback.samples), `${device} opens the silent default input`);
+  }
 
   await microphoneFailedStart(process.argv[2], { env: { ...process.env, PULSE_SERVER: `unix:${join(dir, "no-server")}` } });
 
@@ -60,12 +89,14 @@ try {
     env: { ...process.env, PULSE_SERVER: `tcp:127.0.0.1:${relay.address().port}`, PULSE_SOURCE: `${sink}.monitor` },
     cut: async () => { relay.close(); for (const socket of relayed) socket.destroy(); },
   });
-  process.stdout.write("native waveform, one capture per process, session ownership, failed start and lost capture passed\n");
+  process.stdout.write("native waveform, one capture per process, session ownership, the input list and picked input, failed start and lost capture passed\n");
 } finally {
   player?.kill();
   relay?.close();
   for (const socket of relayed) socket.destroy();
   if (tcpModuleID) execFileSync("pactl", ["unload-module", tcpModuleID]);
+  if (inputModuleID) execFileSync("pactl", ["unload-module", inputModuleID]);
+  if (silentModuleID) execFileSync("pactl", ["unload-module", silentModuleID]);
   if (moduleID) execFileSync("pactl", ["unload-module", moduleID]);
   rmSync(dir, { recursive: true, force: true });
 }

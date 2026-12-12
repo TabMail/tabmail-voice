@@ -198,6 +198,26 @@ export async function microphoneList(executable, { env } = {}) {
   });
 }
 
+/** One capture started naming `device`: which input the helper says it opened (`whichInput`'s
+ * words) and the samples it heard, for a test that tells the inputs apart by what they play. */
+export async function microphoneOpens(executable, { env, device }) {
+  return withHelper(executable, env, "named start", async (helper) => {
+    assert.deepEqual((await helper.request("microphoneStart", { session: 1, sampleRate: 16000, device })).result, {}, "a named start runs");
+    for (const by = Date.now() + 3000; helper.chunks.length < 25 && Date.now() < by;) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(helper.chunks.length >= 25, "a running capture sends chunks");
+    assert.deepEqual((await helper.request("microphoneStop", { session: 1 })).result, {});
+    assert.deepEqual(await helper.closed, [restartExitCode, null]);
+    const opened = helper.stderr().split("\n").filter((line) => whichInput.test(line));
+    assert.equal(opened.length, 1, "the start says once which input it opened");
+    const samples = [];
+    for (const chunk of helper.chunks) {
+      const bytes = Buffer.from(chunk.samples, "base64");
+      for (let i = 0; i < bytes.length; i += 4) samples.push(bytes.readFloatLE(i));
+    }
+    return { opened: opened[0].replace("debug microphone: ", ""), samples };
+  });
+}
+
 /** A start that fails (`env` gives the helper no working input) is answered with an error, and
  * the helper then ends itself with the restart code, having sent nothing. */
 export async function microphoneFailedStart(executable, { env } = {}) {
