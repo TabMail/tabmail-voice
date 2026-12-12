@@ -218,3 +218,32 @@ refused read ends the correction watch, so corrections in a browser editor were 
 - **Consequences:** after a dictation into a large editor, the correction watch's reads, one at a
   time half a second apart, each take as long as the look needs. A slow provider is asked for its
   elements for longer, never for more of them.
+
+**Amendment 2026-12-12: on Windows, a look's elements come from one copy call, bounded in time.**
+On Windows, each element a look asks UI Automation for is a call into the browser's process. In the Windows 11
+ARM64 test VM, on the browser pages (Edge and Firefox, 933 looks for a password inside a field), walking element
+by element took 118.6 s in all: 2.4 s for a 1,250-element editor. Asking each parent for its children in one call
+saved nothing (one call per element still, since each element must be asked for its children). One raw-view subtree
+copy per look, carrying each element's password flag and control type, took 13.5 s in all: 0.3 s for the same
+editor. The checks before a read's walk took a median 4.7 s (at most 12.7 s), far past the app's `contextWait`, so
+on a long page a dictation had no screen context.
+- **Decision:** a look (`LookTree`, `native/windows/src/look_tree.h`) gets its elements from ONE call:
+  - the first time it asks for an element's children, it copies that element's whole raw-view subtree with the
+    metadata the checks read;
+  - the shared walk then reads the copy;
+  - only a document is asked what page it is;
+  - the rules stay the Rust core's (ADR-DESK-054); no provider-side search replaces them.
+- **The bound:** that one call cannot be stopped partway, so it gets a time limit, IUIAutomation2's per-call
+  `TransactionTimeout`, set for that call only:
+  - a look with a time limit passes on what is left of it;
+  - a look with none passes `lookCopyMs`, the app's `fieldReaderTimeout`, so the copy never refuses a field the
+    app would still have waited for (the 2026-11-06 amendment stands);
+  - a copy that runs out of time ends the look not seen whole, as running out of time always has;
+  - the element budget (`nodeBudget`) cuts the walk through the copy as it cut the walk through the provider.
+- **Trade-offs:**
+  - a stop (`readScreenStop`) now waits for a copy call in flight, at most its time limit. At the measured rate,
+    about 24 s for a field at the full element budget, where a stop used to land between elements; the next read
+    waits for it;
+  - the copy holds up to the element budget's elements in the reader while the look lives;
+  - the reader now creates its client as `CUIAutomation8`, for IUIAutomation2, which also ends any call a provider
+    never answers at UI Automation's default time limits, instead of waiting forever.

@@ -9,6 +9,7 @@
 #include "accessible_text.h"
 #include "uia_caret_source.h"
 #include "page_selection.h"
+#include "look_tree.h"
 #include "edit_caret_source.h"
 #include <UIAutomation.h>
 #include <string>
@@ -37,7 +38,9 @@ class Automation {
         return window == screenTarget && IsWindow(window) && pid == screenPid;
     }
 public:
-    Automation() { require(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))); }
+    // CUIAutomation8 (Windows 8 and later) gives IUIAutomation2, whose per-call time limit bounds a look's one copy
+    // call (`lookCopy`); it also ends a call a provider never answers at its default time limits.
+    Automation() { require(CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation))); }
     ComPtr<IUIAutomationElement> ownedFocus(HWND expected, const char** refusal = nullptr) {
         if (refusal) *refusal = "foreground-changed";
         if (!expected || GetForegroundWindow() != expected) return {};
@@ -345,62 +348,77 @@ private:
         VariantClear(&value);
         return page;
     }
-    struct PageTree {
+    // The UI Automation side of a look's tree (`LookTree`, look_tree.h): its elements come from one raw-view
+    // subtree copy carrying the metadata the checks read (whether an element is a password, and its control type, so
+    // only a document is asked what page it is), fetched under a time limit for that one call.
+    struct LookElements {
         using Node = ComPtr<IUIAutomationElement>;
         Automation* owner;
-        ComPtr<IUIAutomationTreeWalker> walker;
-        ULONGLONG started;
-        // None for a screen read and for the look for a password inside a field, which have no time
-        // limit; a field read's looks for an excluded page have one, as do a terminal field read's looks
-        // (`terminalFieldReadMs`).
-        std::optional<ULONGLONG> budget;
-        bool protectedNode = false;
-        ComPtr<IUIAutomationCacheRequest> passwordCache;
-        bool withinBudget() const { return !budget || GetTickCount64() - started <= *budget; }
-        bool isPassword(const Node& node) {
+        static ULONGLONG now() { return GetTickCount64(); }
+        static const void* key(const Node& node) { return node.Get(); }
+        static uint64_t uncapped() { return HelperConfig::lookCopyMs; }
+        static bool password(const Node& node, bool cached) {
             BOOL password = TRUE;
-            require(passwordCache ? node->get_CachedIsPassword(&password) : node->get_CurrentIsPassword(&password));
-            protectedNode = protectedNode || password != FALSE;
+            require(cached ? node->get_CachedIsPassword(&password) : node->get_CurrentIsPassword(&password));
             return password != FALSE;
         }
-        std::optional<PageHost> page(const Node& node) { return owner->pageHost(node.Get()); }
-        std::vector<Node> children(const Node& node, size_t limit) {
+        std::optional<PageHost> page(const Node& node, bool cached) const {
+            if (cached) {
+                CONTROLTYPEID type = 0;
+                require(node->get_CachedControlType(&type));
+                if (type != UIA_DocumentControlTypeId) return std::nullopt;
+            }
+            return owner->pageHost(node.Get());
+        }
+        std::optional<Node> copy(const Node& root, uint64_t ms) const { return owner->lookCopy(root.Get(), ms); }
+        static std::vector<Node> children(const Node& node) {
             std::vector<Node> result;
-            if (!limit || !withinBudget()) return result;
-            Node child;
-            require(passwordCache ? walker->GetFirstChildElementBuildCache(node.Get(), passwordCache.Get(), &child)
-                                  : walker->GetFirstChildElement(node.Get(), &child));
-            while (child && result.size() < limit && withinBudget()) {
-                result.push_back(child);
-                Node next;
-                require(passwordCache ? walker->GetNextSiblingElementBuildCache(child.Get(), passwordCache.Get(), &next)
-                                      : walker->GetNextSiblingElement(child.Get(), &next));
-                child = next;
+            ComPtr<IUIAutomationElementArray> found;
+            require(node->GetCachedChildren(&found));
+            int count = 0;
+            if (found) require(found->get_Length(&count));
+            for (int index = 0; index < count; ++index) {
+                Node child;
+                require(found->GetElement(index, &child));
+                if (child) result.push_back(std::move(child));
             }
             return result;
         }
     };
-    bool safeTextSubtree(IUIAutomationElement* root, std::optional<ULONGLONG> budget = std::nullopt) {
-        PageTree tree{this, {}, GetTickCount64(), budget};
-        require(automation->get_RawViewWalker(&tree.walker));
-        // Fetch only the password metadata with each raw-tree navigation result.
-        // The cache is local to this census and covers one element, never a
-        // materialized subtree or provider text. This saves a cross-process
-        // property call per node while retaining the same node/time bounds.
-        require(automation->CreateCacheRequest(&tree.passwordCache));
-        require(tree.passwordCache->AddProperty(UIA_IsPasswordPropertyId));
-        require(tree.passwordCache->put_TreeScope(TreeScope_Element));
+    using PageTree = LookTree<LookElements>;
+    PageTree pageTree(ULONGLONG started, std::optional<ULONGLONG> budget) { return PageTree(LookElements{this}, started, budget); }
+    // `root`'s raw-view subtree with each element's password flag and control type, in one call that may take at most
+    // `ms`; none when the provider did not finish in time. UI Automation's time limit is per call, set on the client
+    // for this call only and put back after it.
+    std::optional<ComPtr<IUIAutomationElement>> lookCopy(IUIAutomationElement* root, uint64_t ms) {
+        ComPtr<IUIAutomationCacheRequest> request;
+        require(automation->CreateCacheRequest(&request));
+        require(request->AddProperty(UIA_IsPasswordPropertyId));
+        require(request->AddProperty(UIA_ControlTypePropertyId));
+        require(request->put_TreeScope(TreeScope_Subtree));
         ComPtr<IUIAutomationCondition> raw;
         require(automation->get_RawViewCondition(&raw));
-        require(tree.passwordCache->put_TreeFilter(raw.Get()));
+        require(request->put_TreeFilter(raw.Get()));
+        ComPtr<IUIAutomation2> limited;
+        require(automation.As(&limited));
+        DWORD before = 0;
+        require(limited->get_TransactionTimeout(&before));
+        require(limited->put_TransactionTimeout(static_cast<DWORD>(std::min<uint64_t>(ms, MAXDWORD))));
+        ComPtr<IUIAutomationElement> copied;
+        const HRESULT status = root->BuildUpdatedCache(request.Get(), &copied);
+        require(limited->put_TransactionTimeout(before));
+        if (status == UIA_E_TIMEOUT) return std::nullopt;
+        require(status);
+        if (!copied) throw std::runtime_error("missing look copy");
+        return copied;
+    }
+    bool safeTextSubtree(IUIAutomationElement* root, std::optional<ULONGLONG> budget = std::nullopt) {
+        auto tree = pageTree(GetTickCount64(), budget);
         if (!tree.withinBudget()) {
             std::cerr << "debug aggregate text refused: time budget\n";
             return false;
         }
-        ComPtr<IUIAutomationElement> cachedRoot;
-        require(root->BuildUpdatedCache(tree.passwordCache.Get(), &cachedRoot));
-        if (!cachedRoot) throw std::runtime_error("missing aggregate metadata");
-        const auto safe = walk::holdsNoPassword(tree, cachedRoot);
+        const auto safe = walk::holdsNoPassword(tree, ComPtr<IUIAutomationElement>(root));
         if (!safe) {
             // Categories only: never log provider text or accessibility identity.
             std::cerr << "debug aggregate text refused: "
@@ -410,8 +428,9 @@ private:
     }
     bool refusedPages(HWND window, IUIAutomationElement* focus, const ScreenExclusions& exclusions,
                       std::optional<ULONGLONG> budget, bool field, std::optional<PageHost>* focusedPage = nullptr) {
-        PageTree tree{this, {}, GetTickCount64(), budget};
-        require(automation->get_RawViewWalker(&tree.walker));
+        auto tree = pageTree(GetTickCount64(), budget);
+        ComPtr<IUIAutomationTreeWalker> walker;
+        require(automation->get_RawViewWalker(&walker));
         ComPtr<IUIAutomationElement> node = focus;
         for (size_t depth = 0; node && depth < walk::limits().focusDepth && tree.withinBudget(); ++depth) {
             if (!tree.isPassword(node)) {
@@ -423,7 +442,7 @@ private:
                 }
             }
             ComPtr<IUIAutomationElement> parent;
-            require(tree.walker->GetParentElement(node.Get(), &parent));
+            require(walker->GetParentElement(node.Get(), &parent));
             node = parent;
         }
         // A look that ran out of budget lets the read go on (ADR-DESK-047): each part the walk
@@ -560,8 +579,7 @@ private:
         if (FAILED(whole->GetEnclosingElement(&enclosing)) || !enclosing) return CaretSource{{}, true};
         try {
             if (!owns(window, enclosing.Get())) return CaretSource{{}, true};
-            PageTree tree{this, {}, GetTickCount64(), HelperConfig::contextSelectionScanMs};
-            require(automation->get_RawViewWalker(&tree.walker));
+            auto tree = pageTree(GetTickCount64(), HelperConfig::contextSelectionScanMs);
             return pageSelectionSource(tree, enclosing, exclusions, [&] { return UiaCaretSource::read(pattern.Get(), {}, whole.Get()); });
         } catch (const std::exception&) {
             return CaretSource{{}, true};
@@ -684,9 +702,8 @@ private:
         return facts;
     }
     // A look inside an element for a page of an excluded website.
-    walk::PageLook lookInside(const ComPtr<IUIAutomationElement>& element, IUIAutomationTreeWalker* walker,
-                        const ScreenExclusions& exclusions) {
-        PageTree tree{this, ComPtr<IUIAutomationTreeWalker>(walker), GetTickCount64(), std::nullopt};
+    walk::PageLook lookInside(const ComPtr<IUIAutomationElement>& element, const ScreenExclusions& exclusions) {
+        auto tree = pageTree(GetTickCount64(), std::nullopt);
         return walk::lookForExcludedPage(tree, element, exclusions, true, true);
     }
     // Text of a heading, link or row gathered from what is under it, as the walk reads it: its
@@ -728,13 +745,13 @@ private:
             if (step.action == "refuse") return false;
             if (step.action == "skip") {
                 // One that shows nothing is looked inside first: an excluded page under it refuses the window.
-                if (!step.look.empty() && walk::look(step.look, lookInside(part.element, walker, exclusions)) == "refuse") return false;
+                if (!step.look.empty() && walk::look(step.look, lookInside(part.element, exclusions)) == "refuse") return false;
                 continue;
             }
             if (step.action == "field") {
                 // Read by its value, never walked into: one holding an excluded page, or too large
                 // to look through, is not read, and the row says that something there is hidden.
-                if (walk::look("field", lookInside(part.element, walker, exclusions)) != "read") {
+                if (walk::look("field", lookInside(part.element, exclusions)) != "read") {
                     reducer.offer(SemanticText::Event::descendant, VisibleContext::hiddenMarker());
                     continue;
                 }
@@ -749,7 +766,7 @@ private:
                 }
                 // Descend safely instead of aggregating a protected child.
             } else if (step.action == "text" || step.action == "caption") {
-                const auto outcome = walk::look(step.action, lookInside(part.element, walker, exclusions));
+                const auto outcome = walk::look(step.action, lookInside(part.element, exclusions));
                 if (outcome == "refuse") return false;
                 if (outcome == "marker") {
                     reducer.offer(SemanticText::Event::descendant, VisibleContext::hiddenMarker());
@@ -777,7 +794,7 @@ private:
         // Its own label can be made of what it holds, so it is looked through first: one that
         // holds an excluded page refuses the window, one too large to look through gives the marker.
         const auto rootText = [&]() -> std::optional<std::string> {
-            const auto outcome = walk::look("semantic", lookInside(ComPtr<IUIAutomationElement>(root), walker, exclusions));
+            const auto outcome = walk::look("semantic", lookInside(ComPtr<IUIAutomationElement>(root), exclusions));
             if (outcome == "refuse") return std::nullopt;
             if (outcome == "marker") return VisibleContext::hiddenMarker();
             return safeTextSubtree(root) ? elementName(root) : std::string();
@@ -831,7 +848,7 @@ private:
             return screenCurrent(window) &&
                 ((focus && current && same(focus,current.Get())) || (!focus && !current));
         };
-        PageTree privacyTree{this,walker,started,budget};
+        auto privacyTree = pageTree(started, budget);
         // What is left of the budget, for the looks through each surface.
         const auto left=[&]() -> std::optional<ULONGLONG> {
             if (!budget) return std::nullopt;
@@ -992,7 +1009,7 @@ private:
             }
             if (step.action == "skip") {
                 // One that shows nothing is looked inside first: an excluded page under it refuses the window.
-                if (!step.look.empty() && walk::look(step.look, lookInside(entry.element, walker.Get(), exclusions)) == "refuse") return refuse();
+                if (!step.look.empty() && walk::look(step.look, lookInside(entry.element, exclusions)) == "refuse") return refuse();
                 continue;
             }
             if (type == UIA_DocumentControlTypeId) {
@@ -1002,7 +1019,7 @@ private:
             // A part read in one piece is looked through first: its label can be made of what it
             // holds. One that holds an excluded page refuses the window (a field: the marker), and
             // one too large to look through is withheld behind the marker.
-            const auto look = [&](const char* read) { return walk::look(read, lookInside(entry.element, walker.Get(), exclusions)); };
+            const auto look = [&](const char* read) { return walk::look(read, lookInside(entry.element, exclusions)); };
             if (step.action == "text") {
                 const auto outcome = look("text");
                 if (outcome == "refuse") return refuse();
