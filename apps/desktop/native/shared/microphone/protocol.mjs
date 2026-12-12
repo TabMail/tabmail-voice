@@ -60,7 +60,9 @@ function start(executable, env) {
 }
 
 /** Runs every check; returns the samples heard for the captured session (none without `capture`). */
-export async function microphoneProtocol(executable, { env, capture = false, devices = false } = {}) {
+/** `bluetooth`, when given, is what every listed device's Bluetooth flag must be (a test machine
+ * with no Bluetooth input passes false). */
+export async function microphoneProtocol(executable, { env, capture = false, devices = false, bluetooth } = {}) {
   assert.ok(Number.isInteger(restartExitCode) && restartExitCode > 0, "the core header names the restart code");
   const helpers = [];
   const timeout = setTimeout(() => {
@@ -93,6 +95,7 @@ export async function microphoneProtocol(executable, { env, capture = false, dev
         assert.ok(typeof device.id === "string" && device.id.length > 0 && typeof device.name === "string" && typeof device.bluetooth === "boolean", "each field has its type");
       }
       if (capture) assert.ok(list.devices.length > 0, "a machine with an input lists it");
+      if (bluetooth !== undefined) assert.ok(list.devices.every((device) => device.bluetooth === bluetooth), `every input here is ${bluetooth ? "" : "not "}Bluetooth`);
       listed = list.devices;
       for (const device of ["", 5, false, "x".repeat(1025)]) {
         assert.ok((await idle.request("microphonePrepare", { device })).error, `a prepare refuses the device ${JSON.stringify(device).slice(0, 12)}`);
@@ -144,8 +147,10 @@ export async function microphoneProtocol(executable, { env, capture = false, dev
       assert.ok(twice.chunks.every((chunk) => chunk.session === 2), "no chunk is sent for the refused session");
     }
     if (capture && devices) {
-      // A listed device is opened by its ID; one that is not connected opens the default input.
-      for (const [device, opened] of [[listed[0].id, "the picked input"], ["not-connected-device", "the picked input is not connected; the system setting"], [null, "the system setting"]]) {
+      // Every listed device is an input that opens by its ID; one that is not connected opens the
+      // default input.
+      const cases = [...listed.map((device) => [device.id, "the picked input"]), ["not-connected-device", "the picked input is not connected; the system setting"], [null, "the system setting"]];
+      for (const [device, opened] of cases) {
         const named = start(executable, env);
         helpers.push(named);
         assert.deepEqual((await named.request("microphonePrepare", { device })).result, {}, `a prepare opens ${opened}`);

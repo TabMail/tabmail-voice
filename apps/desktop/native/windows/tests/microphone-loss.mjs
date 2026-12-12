@@ -22,7 +22,8 @@ try {
   throw new Error("run from an elevated terminal: the test stops and starts Windows Audio");
 }
 try {
-  const samples = await microphoneProtocol(executable, { capture: true, devices: true });
+  // The test VM has no Bluetooth input, so none is labelled Bluetooth.
+  const samples = await microphoneProtocol(executable, { capture: true, devices: true, bluetooth: false });
   assert.ok(samples.length > 0, "a running capture is heard");
   audio("Stop");
   await microphoneFailedStart(executable);

@@ -905,8 +905,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   });
 
   /** Settings › Dictation's microphone (owner, 2026-12-11): the devices `voice-microphone` lists are
-   * read as Settings opens, and again when the helper restarts while Settings is open (a headset
-   * connecting or going restarts it). A pick of a listed device is stored under the name the helper
+   * read as Settings opens, and again when the helper restarts while Settings is open (on macOS a
+   * headset connecting or going restarts it; on Windows a dictation ending or a pick does). A pick of a listed device is stored under the name the helper
    * gave it and named in every prepare and start, and restarts the helper so it prepares for it; an
    * ID the list did not hold changes nothing; "System setting" names none again. The same on every
    * platform whose helper lists its inputs. */

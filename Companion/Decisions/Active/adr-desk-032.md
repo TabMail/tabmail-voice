@@ -423,5 +423,10 @@ the default (what users expect), over picking the built-in microphone automatica
   its connector meets has a Bluetooth instance ID (`BTHENUM\`, or `BTHHFENUM\` for the hands-free
   profile), which only labels it. A named endpoint is opened with `GetDevice` while it is active,
   else the default input; an endpoint that goes away fails the capture, which ends the process as
-  before. Linux lists and opens devices in its own helper next (PulseAudio's source list and a
+  before. The helper watches no devices, so a device connected while Settings is open is listed
+  when Settings opens again or a dictation ends. An endpoint ID changes on a driver update or a
+  re-pair, so the old pick then shows as not connected until the user picks again. Only classic
+  Bluetooth (`BTHENUM`, `BTHHFENUM`) is labelled; an LE Audio input may show unlabelled. The list's
+  reply is built by each helper (one line, checked by the app's `microphoneDevices`), not the core.
+  Linux lists and opens devices in its own helper next (PulseAudio's source list and a
   named source); until then its helper answers no `microphoneList` and the menu is hidden there.
