@@ -5,7 +5,8 @@
 // voice-microphone's wire on Windows and Linux, run against the built helper: it refuses malformed
 // requests and goes on, ends itself with the restart code once its one capture is over (its session
 // stopped, its start failed, a newer start came), and EOF ends it at once. Run directly:
-// `node protocol.mjs <voice-microphone> [--capture]`; `--capture` requires a working default input
+// `node protocol.mjs <voice-microphone> [--capture] [--devices]`; `--devices` checks the input
+// device list and a named device (a helper that lists its inputs); `--capture` requires a working default input
 // (Linux's test gives it a synthetic one), which a machine without one can't give. A start that
 // fails and a capture lost mid-session also end it (`microphoneFailedStart`, `microphoneLost`): the
 // platform's test takes its input away, as only it can.
@@ -15,6 +16,11 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+
+/** The line a start logs for the input it opens, which names no device. */
+const whichInput = /^debug microphone: the (picked input|system setting|picked input is not connected; the system setting)$/u;
+/** A helper's log lines, less the input each start opened. */
+const logged = (helper) => helper.stderr().split("\n").filter((line) => line && !whichInput.test(line));
 
 /** The exit code voice-microphone ends itself with, as the shared core's header defines it. */
 export const restartExitCode = Number(/VoiceMicrophoneRestartExitCode = (\d+)/.exec(readFileSync(new URL("../rust/include/voice_core.h", import.meta.url), "utf8"))?.[1]);
@@ -54,7 +60,9 @@ function start(executable, env) {
 }
 
 /** Runs every check; returns the samples heard for the captured session (none without `capture`). */
-export async function microphoneProtocol(executable, { env, capture = false } = {}) {
+/** `bluetooth`, when given, is what every listed device's Bluetooth flag must be (a test machine
+ * with no Bluetooth input passes false). */
+export async function microphoneProtocol(executable, { env, capture = false, devices = false, bluetooth } = {}) {
   assert.ok(Number.isInteger(restartExitCode) && restartExitCode > 0, "the core header names the restart code");
   const helpers = [];
   const timeout = setTimeout(() => {
@@ -77,6 +85,24 @@ export async function microphoneProtocol(executable, { env, capture = false } = 
     }
     assert.ok((await idle.request("readScreen")).error, "voice-microphone does nothing but the microphone");
     assert.ok((await idle.request("caretAnchor")).error, "voice-microphone does nothing but the microphone");
+    let listed = [];
+    if (devices) {
+      // The list's shape; a device the core refuses is refused on a prepare and a start alike.
+      const list = (await idle.request("microphoneList")).result;
+      assert.ok(Array.isArray(list?.devices), "the list is an array of devices");
+      for (const device of list.devices) {
+        assert.deepEqual(Object.keys(device).sort(), ["bluetooth", "id", "name"], "a device is its ID, name and Bluetooth flag");
+        assert.ok(typeof device.id === "string" && device.id.length > 0 && typeof device.name === "string" && typeof device.bluetooth === "boolean", "each field has its type");
+      }
+      if (capture) assert.ok(list.devices.length > 0, "a machine with an input lists it");
+      if (bluetooth !== undefined) assert.ok(list.devices.every((device) => device.bluetooth === bluetooth), `every input here is ${bluetooth ? "" : "not "}Bluetooth`);
+      listed = list.devices;
+      for (const device of ["", 5, false, "x".repeat(1025)]) {
+        assert.ok((await idle.request("microphonePrepare", { device })).error, `a prepare refuses the device ${JSON.stringify(device).slice(0, 12)}`);
+        assert.ok((await idle.request("microphoneStart", { session: 1, sampleRate: 16000, device })).error, `a start refuses the device ${JSON.stringify(device).slice(0, 12)}`);
+      }
+      assert.ok((await idle.request("microphonePrepare", [])).error, "a prepare's parameters are an object");
+    }
     assert.deepEqual((await idle.request("microphoneStop", { session: 5 })).result, {}, "a stop before its start is no error");
     // Session 5 was stopped before it started: its late start does not run, and the helper goes on.
     assert.deepEqual((await idle.request("microphoneStart", { session: 5, sampleRate: 16000 })).result, {}, "a start already stopped is skipped");
@@ -120,8 +146,24 @@ export async function microphoneProtocol(executable, { env, capture = false } = 
       assert.deepEqual(await twice.closed, [restartExitCode, null], "a newer start ends the process");
       assert.ok(twice.chunks.every((chunk) => chunk.session === 2), "no chunk is sent for the refused session");
     }
+    if (capture && devices) {
+      // Every listed device is an input that opens by its ID; one that is not connected opens the
+      // default input.
+      const cases = [...listed.map((device) => [device.id, "the picked input"]), ["not-connected-device", "the picked input is not connected; the system setting"], [null, "the system setting"]];
+      for (const [device, opened] of cases) {
+        const named = start(executable, env);
+        helpers.push(named);
+        assert.deepEqual((await named.request("microphonePrepare", { device })).result, {}, `a prepare opens ${opened}`);
+        assert.deepEqual((await named.request("microphoneStart", { session: 1, sampleRate: 16000, device })).result, {}, `a start opens ${opened}`);
+        for (const by = Date.now() + 3000; named.chunks.length < 5 && Date.now() < by;) await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.ok(named.chunks.length >= 5, `${opened} is heard`);
+        assert.deepEqual((await named.request("microphoneStop", { session: 1 })).result, {});
+        assert.deepEqual(await named.closed, [restartExitCode, null]);
+        assert.ok(named.stderr().split("\n").includes(`debug microphone: ${opened}`), `the start says it opened ${opened}`);
+      }
+    }
     for (const helper of helpers) {
-      assert.ok(helper.stderr().split("\n").filter(Boolean).every((line) => /^debug microphone: (ending, to be started afresh|capture lost; ending)$/u.test(line)), "only fixed debug lines are logged");
+      assert.ok(logged(helper).every((line) => /^debug microphone: (ending, to be started afresh|capture lost; ending)$/u.test(line)), "only fixed debug lines are logged");
     }
     return samples;
   } finally {
@@ -147,6 +189,15 @@ async function withHelper(executable, env, name, check) {
   }
 }
 
+/** The input devices a helper lists, through `microphoneList`. */
+export async function microphoneList(executable, { env } = {}) {
+  return withHelper(executable, env, "list", async (helper) => {
+    const devices = (await helper.request("microphoneList")).result?.devices;
+    assert.ok(Array.isArray(devices), "the list is an array of devices");
+    return devices;
+  });
+}
+
 /** A start that fails (`env` gives the helper no working input) is answered with an error, and
  * the helper then ends itself with the restart code, having sent nothing. */
 export async function microphoneFailedStart(executable, { env } = {}) {
@@ -154,7 +205,7 @@ export async function microphoneFailedStart(executable, { env } = {}) {
     assert.ok((await helper.request("microphoneStart", { session: 1, sampleRate: 16000 })).error, "a start with no working input fails");
     assert.deepEqual(await helper.closed, [restartExitCode, null], "a failed start ends the helper to be started afresh");
     assert.equal(helper.chunks.length, 0, "nothing is heard from a start that failed");
-    assert.deepEqual(helper.stderr().split("\n").filter(Boolean), ["debug microphone: ending, to be started afresh"], "it says it ends, and nothing else");
+    assert.deepEqual(logged(helper), ["debug microphone: ending, to be started afresh"], "it says it ends, and nothing else");
   });
 }
 
@@ -169,12 +220,12 @@ export async function microphoneLost(executable, { env, cut }) {
     await cut();
     assert.deepEqual(await helper.closed, [restartExitCode, null], "a lost capture ends the helper to be started afresh");
     assert.ok(helper.chunks.every((chunk) => chunk.session === 1), "every chunk is the running session's");
-    assert.deepEqual(helper.stderr().split("\n").filter(Boolean), ["debug microphone: capture lost; ending"], "it says the capture was lost, and nothing else");
+    assert.deepEqual(logged(helper), ["debug microphone: capture lost; ending"], "it says the capture was lost, and nothing else");
   });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   assert.ok(process.argv[2], "pass the voice-microphone executable");
-  await microphoneProtocol(process.argv[2], { capture: process.argv.includes("--capture") });
+  await microphoneProtocol(process.argv[2], { capture: process.argv.includes("--capture"), devices: process.argv.includes("--devices") });
   process.stdout.write("voice-microphone validation, one capture per process, restart exit and EOF checks passed\n");
 }

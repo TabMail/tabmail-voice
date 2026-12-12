@@ -417,6 +417,16 @@ the default (what users expect), over picking the built-in microphone automatica
 - The per-dictation restart of the helper stays; nothing here keeps a device or engine between
   dictations.
 - Not closed: with "System setting" and AirPods as the system's input, the slow start remains
-  (issue #421); picking the built-in microphone avoids it. Windows and Linux list and open devices
-  in their own helpers next (`EnumAudioEndpoints` and `GetDevice`; PulseAudio's source list and a
-  named source); until then their helpers answer no `microphoneList` and the menu is hidden there.
+  (issue #421); picking the built-in microphone avoids it.
+- Windows (2026-12-12): `voice-microphone.exe` lists the active capture endpoints
+  (`EnumAudioEndpoints`), each by its endpoint ID and friendly name; one is Bluetooth when the device
+  its connector meets has a Bluetooth instance ID (`BTHENUM\`, or `BTHHFENUM\` for the hands-free
+  profile), which only labels it. A named endpoint is opened with `GetDevice` while it is active,
+  else the default input; an endpoint that goes away fails the capture, which ends the process as
+  before. The helper watches no devices, so a device connected while Settings is open is listed
+  when Settings opens again or a dictation ends. An endpoint ID changes on a driver update or a
+  re-pair, so the old pick then shows as not connected until the user picks again. Only classic
+  Bluetooth (`BTHENUM`, `BTHHFENUM`) is labelled; an LE Audio input may show unlabelled. The list's
+  reply is built by each helper (one line, checked by the app's `microphoneDevices`), not the core.
+  Linux lists and opens devices in its own helper next (PulseAudio's source list and a
+  named source); until then its helper answers no `microphoneList` and the menu is hidden there.

@@ -905,15 +905,16 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   });
 
   /** Settings › Dictation's microphone (owner, 2026-12-11): the devices `voice-microphone` lists are
-   * read as Settings opens, and again when the helper restarts while Settings is open (a headset
-   * connecting or going restarts it). A pick of a listed device is stored under the name the helper
+   * read as Settings opens, and again when the helper restarts while Settings is open (on macOS a
+   * headset connecting or going restarts it; on Windows a dictation ending or a pick does). A pick of a listed device is stored under the name the helper
    * gave it and named in every prepare and start, and restarts the helper so it prepares for it; an
-   * ID the list did not hold changes nothing; "System setting" names none again. */
-  test("a picked microphone is named in each prepare and start, and restarts voice-microphone", async () => {
-    await launch("darwin");
+   * ID the list did not hold changes nothing; "System setting" names none again. The same on every
+   * platform whose helper lists its inputs. */
+  test.each(["darwin", "win32"] as const)("on %s a picked microphone is named in each prepare and start, and restarts voice-microphone", async (platform) => {
+    await launch(platform);
     const microphone = app.helpers.get("voice-microphone");
     if (!microphone || !app.capture) throw new Error("not launched");
-    app.helpers.get("voice-macos")?.replies.set("emailApps", { systemDefault: null, installed: [] });
+    app.helpers.get(platform === "win32" ? "voice-windows" : "voice-macos")?.replies.set("emailApps", { systemDefault: null, installed: [] });
     microphone.replies.set("microphoneList", { devices: [
       { id: "AppleUSBAudioEngine:Example:1", name: "USB Microphone", bluetooth: false },
       { id: "00-11-22-33-44-55:input", name: "Headphones", bluetooth: true },
@@ -1014,9 +1015,9 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(microphone.lifecycle.filter((step) => step === "restart")).toHaveLength(2);
   });
 
-  /** Where `voice-microphone` lists no devices (Windows and Linux, until their helpers do), Settings
-   * shows no picker, and dictation takes the system's default input as before. */
-  test.each(["win32", "linux"] as const)("on %s, where voice-microphone lists no devices, Settings shows no picker", async (platform) => {
+  /** Where `voice-microphone` lists no devices (Linux, until its helper does), Settings shows no
+   * picker, and dictation takes the system's default input as before. */
+  test.each(["linux"] as const)("on %s, where voice-microphone lists no devices, Settings shows no picker", async (platform) => {
     await launch(platform);
     const microphone = app.helpers.get("voice-microphone");
     microphone?.replies.set("microphoneList", Promise.reject(new Error("unknown method")));
