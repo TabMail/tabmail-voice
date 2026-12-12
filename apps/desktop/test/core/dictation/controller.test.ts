@@ -7851,6 +7851,54 @@ describe("DictationController", { timeout: 20_000 }, () => {
       other.handle("cancel");
     });
 
+    /** On a Bluetooth input, a hold tip that may still show keeps the hold to itself: once it is
+     * over, the Bluetooth tip does not follow it in that hold, and has not shown. */
+    test.each(["agentAndHistory", "agentKnowledgeBase"] as const)("the Bluetooth tip does not follow the %s tip", async (other) => {
+      tipStore = new MemoryStore();
+      new TipBook(tipStore).markLearned(other === "agentAndHistory" ? "agentKnowledgeBase" : "agentAndHistory");
+      input.bluetooth = true;
+      const { controller } = makeController({ capture: new CountingCapture(true) });
+      controller.tipDisplayDuration = () => 150;
+
+      controller.handle("start");
+      expect(await eventually(() => controller.tip === other)).toBe(true);
+      expect(await eventually(() => controller.tip === null)).toBe(true);
+      expect(await throughout(300, () => controller.tip === null)).toBe(true);
+      controller.handle("cancel");
+      expect(tipStore.get("tip.bluetoothMic.displays")).toBeUndefined();
+    });
+
+    /** A double tap whose second press is still down once a tap is over is a hold, with the hold's
+     * tips, the Bluetooth one among them; released as a tap it is hands-free, with the hands-free tip
+     * only. The input is the one at the dictation's key-down: the first press's, after a tap. */
+    test.each([true, false])("a held second press shows the Bluetooth tip, a tap the hands-free tip (after a tap: %s)", async (afterATap) => {
+      new TipBook(tipStore).markLearned("agentAndHistory");
+      const capture = new CountingCapture();
+      const { controller } = makeController({ capture });
+      controller.tipDisplayDuration = () => 60_000;
+      const secondPress = () => {
+        input.bluetooth = true;
+        if (afterATap) {
+          controller.handle("start");
+          controller.handle("finish");
+          input.bluetooth = false;
+        }
+        controller.handle("startHandsFree");
+        capture.hear();
+      };
+
+      secondPress();
+      controller.handle("listenHandsFree");
+      expect(await eventually(() => controller.tip === "handsFree")).toBe(true);
+      expect(await throughout(config.minimumHoldDuration * 3, () => controller.tip === "handsFree")).toBe(true);
+      controller.handle("cancel");
+      expect(tipStore.get("tip.bluetoothMic.displays")).toBeUndefined();
+
+      secondPress();
+      expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
+      controller.handle("cancel");
+    });
+
     /** The input is the one at key-down: a prepare answering during the hold changes the tip from the
      * next hold. */
     test("the Bluetooth tip goes by the input at key-down", async () => {

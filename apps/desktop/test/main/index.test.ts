@@ -956,6 +956,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(await send({ type: "setMicrophone", id: "AppleUSBAudioEngine:Other:2" })).toEqual({ error: null });
     expect(state().microphone).toBeNull();
     expect(restarts()).toBe(0);
+    // No pick taken, no Bluetooth tip learned; a pick of a listed device ends that tip (ADR-DESK-032).
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
 
     // The pick is stored before the helper restarts: the fresh helper's prepare (its `onStart`) reads it.
     const storedAtRestart: unknown[] = [];
@@ -965,6 +967,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       restart();
     };
     expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBe(true);
     expect(storedAtRestart).toEqual(["00-11-22-33-44-55:input"]);
     expect(state().microphone).toEqual({ id: "00-11-22-33-44-55:input", name: "Headphones" });
     expect(app.stored.get("microphone")).toBe("00-11-22-33-44-55:input");
