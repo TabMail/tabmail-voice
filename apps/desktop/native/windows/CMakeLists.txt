@@ -219,7 +219,7 @@ if(WIN32)
     add_test(NAME voice-paste-focus COMMAND ${NODE_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/paste-focus.mjs $<TARGET_FILE:voice-windows> $<TARGET_FILE:voice-privacy-fixture>)
     add_test(NAME voice-microphone-protocol COMMAND ${NODE_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/microphone/protocol.mjs $<TARGET_FILE:voice-microphone>)
+      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/microphone/protocol.mjs $<TARGET_FILE:voice-microphone> --devices)
     set_tests_properties(voice-microphone-protocol PROPERTIES TIMEOUT 30)
     add_test(NAME voice-system-protocol COMMAND ${NODE_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/system-protocol.mjs $<TARGET_FILE:voice-windows>)

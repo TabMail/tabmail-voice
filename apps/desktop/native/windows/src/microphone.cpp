@@ -8,10 +8,13 @@
 // comes, or the running capture fails; the app starts it afresh at once and prepares it again. A
 // dictation running when it ends ends as any exit of its helper ends it: what was said is sent.
 //
-// - `microphonePrepare` → `{}`: checks there is a default capture endpoint, ahead of the dictation.
-// - `microphoneStart {session, sampleRate}` → `{}` once the microphone runs; then events
+// - `microphoneList` → `{devices: [{id, name, bluetooth}]}`: the active input endpoints, for Settings.
+// - `microphonePrepare {device?}` → `{}`: checks there is an input to open, ahead of the dictation.
+// - `microphoneStart {session, sampleRate, device?}` → `{}` once the microphone runs; then events
 //   `{"event": "microphoneChunk", session, samples}`, `samples` being base64 of little-endian
 //   32-bit float mono samples at `sampleRate`. `microphoneStop {session}` → `{}`: the microphone off.
+//   `device` is an ID from the list, opened while it is connected; absent or null, or not connected,
+//   the system's default input is opened.
 #include <windows.h>
 #include <nlohmann/json.hpp>
 #include <iostream>
@@ -46,8 +49,12 @@ int main(int argc, char**) {
         const auto params = input.value("params", JSON::object());
         bool ends = false;
         try {
-            if (method == "microphonePrepare") {
-                if (sessions.mayPrepare()) microphone.prepare();
+            auto result = JSON::object();
+            if (method == "microphoneList") {
+                result = voice::inputDevices();
+            } else if (method == "microphonePrepare") {
+                const auto device = voice::microphonePrepareDevice(params);
+                if (sessions.mayPrepare()) microphone.prepare(device);
             } else if (method == "microphoneStart") {
                 const auto request = voice::microphoneRequest(method, params);
                 const auto started = request.session;
@@ -60,7 +67,7 @@ int main(int argc, char**) {
                     microphone.stop();
                     throw std::runtime_error("microphone already used");
                 case voice::MicrophoneSessions::Start::runs:
-                    try { microphone.start(started, request.sampleRate); }
+                    try { microphone.start(started, request.sampleRate, request.device); }
                     catch (...) {
                         sessions.failed(started);
                         ends = true;
@@ -75,7 +82,7 @@ int main(int argc, char**) {
             } else {
                 throw std::runtime_error("unsupported native operation");
             }
-            output.send({{"id", id}, {"result", JSON::object()}});
+            output.send({{"id", id}, {"result", result}});
         } catch (...) {
             // Never echo parameters or native exception details into logs.
             output.send({{"id", id}, {"error", {{"message", "Windows microphone request failed"}}}});

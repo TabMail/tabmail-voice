@@ -31,14 +31,22 @@ public:
 };
 
 // A `microphoneStart` or `microphoneStop` request's session and, for a start, its recording rate
-// (Hz), as the shared core accepts them (`../rust/src/request.rs`, its cases in
-// `../context/request-cases.json`); throws when the core refuses them.
+// (Hz) and the input it names, as the shared core accepts them (`../rust/src/request.rs`, its cases
+// in `../context/request-cases.json`); throws when the core refuses them.
 struct MicrophoneRequest {
     int64_t session;
     unsigned sampleRate;
+    // An input device ID the helper listed, or empty for the system's default input (the core
+    // refuses an empty one, so empty means none was named).
+    std::string device;
 };
 inline MicrophoneRequest microphoneRequest(const std::string& method, const nlohmann::json& params) {
     const auto checked = core::request(nlohmann::json{{method, params}}, voice_core_request_json);
-    return {checked.at("session").get<int64_t>(), checked.value("sampleRate", 0u)};
+    return {checked.at("session").get<int64_t>(), checked.value("sampleRate", 0u), checked.value("device", std::string())};
+}
+// The input a `microphonePrepare` names, as the shared core accepts it: empty for the system's
+// default input. Throws when the core refuses it.
+inline std::string microphonePrepareDevice(const nlohmann::json& params) {
+    return core::request(nlohmann::json{{"microphonePrepare", params}}, voice_core_request_json).value("device", std::string());
 }
 }

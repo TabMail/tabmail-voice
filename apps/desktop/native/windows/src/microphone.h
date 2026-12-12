@@ -6,6 +6,9 @@
 #include <windows.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
+#include <devicetopology.h>
+#include <initguid.h>
+#include <functiondiscoverykeys_devpkey.h>
 #include <wincrypt.h>
 #include <cstring>
 #include <stdexcept>
@@ -16,6 +19,7 @@
 #include <vector>
 #include "com.h"
 #include "output.h"
+#include "text.h"
 
 namespace voice {
 class Handle {
@@ -59,33 +63,117 @@ HRESULT initializeCapture(AudioClient& client, unsigned rate) {
         0, 0, &format, nullptr);
 }
 
+// A string Core Audio allocated for the caller, freed with it.
+struct TaskString {
+    LPWSTR value = nullptr;
+    TaskString() = default;
+    ~TaskString() { CoTaskMemFree(value); }
+    TaskString(const TaskString&) = delete;
+    TaskString& operator=(const TaskString&) = delete;
+};
+// A property value read from a device's store, cleared with it.
+struct Property {
+    PROPVARIANT value;
+    Property() { PropVariantInit(&value); }
+    ~Property() { PropVariantClear(&value); }
+    Property(const Property&) = delete;
+    Property& operator=(const Property&) = delete;
+};
+inline ComPtr<IMMDeviceEnumerator> deviceEnumerator() {
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    require(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)));
+    return enumerator;
+}
+// A device's string property, empty when it has none.
+inline std::wstring stringProperty(IMMDevice& device, const PROPERTYKEY& key) {
+    ComPtr<IPropertyStore> properties;
+    if (FAILED(device.OpenPropertyStore(STGM_READ, &properties))) return {};
+    Property property;
+    if (FAILED(properties->GetValue(key, &property.value)) || property.value.vt != VT_LPWSTR) return {};
+    return property.value.pwszVal;
+}
+// Whether an input endpoint is a Bluetooth headset: the device its connector meets was enumerated
+// by the Bluetooth stack (an instance ID under BTHENUM, or BTHHFENUM for the hands-free profile).
+// The flag only labels the device in Settings, so one whose topology can't be read is shown unlabelled.
+inline bool isBluetooth(IMMDevice& endpoint, IMMDeviceEnumerator& enumerator) {
+    ComPtr<IDeviceTopology> topology;
+    if (FAILED(endpoint.Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(topology.GetAddressOf())))) return false;
+    ComPtr<IConnector> connector;
+    if (FAILED(topology->GetConnector(0, &connector))) return false;
+    TaskString connected;
+    if (FAILED(connector->GetDeviceIdConnectedTo(&connected.value))) return false;
+    ComPtr<IMMDevice> node;
+    if (FAILED(enumerator.GetDevice(connected.value, &node))) return false;
+    const auto instance = stringProperty(*node.Get(), PKEY_Device_InstanceId);
+    return instance.rfind(L"BTHENUM\\", 0) == 0 || instance.rfind(L"BTHHFENUM\\", 0) == 0;
+}
+// `microphoneList`'s reply: each active input endpoint's ID (what a prepare or start names), its
+// friendly name (empty when it has none: the app shows the ID) and whether it is Bluetooth.
+inline nlohmann::json inputDevices() {
+    COM com;
+    const auto enumerator = deviceEnumerator();
+    ComPtr<IMMDeviceCollection> collection;
+    require(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &collection));
+    UINT count = 0;
+    require(collection->GetCount(&count));
+    auto devices = nlohmann::json::array();
+    for (UINT index = 0; index < count; ++index) {
+        // An endpoint gone since the count is left out: the list is read again when Settings opens.
+        ComPtr<IMMDevice> device;
+        if (FAILED(collection->Item(index, &device))) continue;
+        TaskString id;
+        if (FAILED(device->GetId(&id.value))) continue;
+        // A name that isn't valid UTF-16 is left empty, so the device can still be picked by its ID.
+        std::string name;
+        try { name = utf8(stringProperty(*device.Get(), PKEY_Device_FriendlyName)); } catch (const std::exception&) {}
+        devices.push_back({{"id", utf8(id.value)}, {"name", name}, {"bluetooth", isBluetooth(*device.Get(), *enumerator.Get())}});
+    }
+    return {{"devices", devices}};
+}
+// The input a prepare or start opens: the named endpoint while it is active, else the default
+// input. A pick that is not connected uses the system setting for that dictation; the app keeps it.
+inline ComPtr<IMMDevice> inputEndpoint(IMMDeviceEnumerator& enumerator, const std::string& named, bool& picked) {
+    picked = false;
+    ComPtr<IMMDevice> device;
+    if (!named.empty() && SUCCEEDED(enumerator.GetDevice(utf16(named).c_str(), &device))) {
+        DWORD state = 0;
+        if (SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE) {
+            picked = true;
+            return device;
+        }
+        device.Reset();
+    }
+    require(enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications, &device));
+    return device;
+}
+
 // WASAPI's shared engine converts to the app's float mono recording rate. It runs in
 // voice-microphone.exe, a process of its own that captures once (ADR-DESK-032), so no UI Automation
-// call can hold it up or end it. Each start opens the default endpoint afresh; prepare only checks
-// that there is one and opens nothing.
+// call can hold it up or end it. Each start opens its input afresh (`inputEndpoint`); prepare only
+// checks that there is one and opens nothing.
 class Microphone {
 public:
     // `lost` is told when the running capture fails; the process then ends.
     Microphone(const Output& output, std::function<void()> lost) : output(output), lost(std::move(lost)) {}
-    void prepare() {
+    void prepare(const std::string& named) {
         COM com;
-        ComPtr<IMMDeviceEnumerator> enumerator;
-        require(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)));
-        ComPtr<IMMDevice> device;
-        require(enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device));
+        bool picked = false;
+        inputEndpoint(*deviceEnumerator().Get(), named, picked);
     }
     // Returns once the microphone runs for `session`; throws when it can't start.
-    void start(int64_t session, unsigned rate) {
+    void start(int64_t session, unsigned rate, const std::string& named) {
         auto started = std::make_shared<std::promise<void>>();
         auto ready = started->get_future();
-        worker = std::thread([this, session, rate, started] {
+        worker = std::thread([this, session, rate, named, started] {
             bool running = false;
             try {
                 COM com;
-                ComPtr<IMMDeviceEnumerator> enumerator;
-                require(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)));
-                ComPtr<IMMDevice> device;
-                require(enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device));
+                bool picked = false;
+                const auto device = inputEndpoint(*deviceEnumerator().Get(), named, picked);
+                // Which input, never its name or ID.
+                std::cerr << (picked ? "debug microphone: the picked input\n"
+                              : named.empty() ? "debug microphone: the system setting\n"
+                              : "debug microphone: the picked input is not connected; the system setting\n");
                 ComPtr<IAudioClient> client;
                 require(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.GetAddressOf())));
                 require(initializeCapture(*client.Get(), rate));

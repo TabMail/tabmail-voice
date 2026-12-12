@@ -22,7 +22,7 @@ try {
   throw new Error("run from an elevated terminal: the test stops and starts Windows Audio");
 }
 try {
-  const samples = await microphoneProtocol(executable, { capture: true });
+  const samples = await microphoneProtocol(executable, { capture: true, devices: true });
   assert.ok(samples.length > 0, "a running capture is heard");
   audio("Stop");
   await microphoneFailedStart(executable);
