@@ -4629,6 +4629,10 @@ test("outside GNOME, Linux offers F8 and F9, with Shift for agent mode", async (
     expect(settings.keyboardPermission.instructions).toBe("Approve the dictation shortcut, then allow keyboard interaction in the next system prompt.");
     expect(settings.keyboardPermission).toMatchObject({ description: "Allows the dictation shortcut and pasting." });
     expect(app.helpers.get("voice-hotkey")!.requests).toContainEqual(expect.objectContaining({ method: "configure", params: expect.objectContaining({ hotkey: "F8" }) }));
+    // No GNOME Shell to hold it here: `configure` names no holder, so the helper's portal holds F8 (ADR-DESK-069).
+    const configures = app.helpers.get("voice-hotkey")!.requests.filter(({ method }) => method === "configure");
+    expect(configures.length).toBeGreaterThan(0);
+    for (const { params } of configures) expect(params).not.toHaveProperty("shell");
   } finally {
     vi.unstubAllEnvs();
   }
@@ -4681,11 +4685,13 @@ test("on a GNOME the integration doesn't support, the dictation key is F8 and Ri
 test("F8 is configured again when GNOME integration's support decides who holds it", async () => {
   vi.stubEnv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
   let shell = "GNOME Shell 49.2";
+  // Each GNOME integration check asks for the Shell's version once.
+  let asked = 0;
   vi.doMock("../../src/main/native/linux/gnomeIntegration.js", async (original) => {
     const { GnomeIntegration } = await original<typeof import("../../src/main/native/linux/gnomeIntegration.js")>();
     return { GnomeIntegration: class extends GnomeIntegration {
       constructor(helper: ConstructorParameters<typeof GnomeIntegration>[0]) {
-        super(helper, async () => shell);
+        super(helper, async () => { asked += 1; return shell; });
       }
     } };
   });
@@ -4705,6 +4711,11 @@ test("F8 is configured again when GNOME integration's support decides who holds 
     // Configured once more, for the new holder; the key stays F8.
     expect(holders().slice(count)).toEqual([["F8", true]]);
     expect(state("settings")).toMatchObject({ hotkey: "F8" });
+    // Checked again with the holder unchanged (as each Settings opening does): not configured again.
+    const askedBefore = asked;
+    app.appEvents.get("second-instance")?.();
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(askedBefore));
+    expect(holders().slice(count)).toEqual([["F8", true]]);
   } finally {
     vi.unstubAllEnvs();
     vi.doUnmock("../../src/main/native/linux/gnomeIntegration.js");
