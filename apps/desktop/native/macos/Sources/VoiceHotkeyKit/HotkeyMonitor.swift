@@ -197,8 +197,8 @@ public final class HotkeyMonitor {
     }
 }
 
-/// The event tap's callback: runs on the main run loop, where the tap's source was added.
-private func hotkeyTapCallback(
+/// The event tap's callback: runs on the main run loop, where the tap's source was added. Internal for tests.
+func hotkeyTapCallback(
     proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, userInfo: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
     guard let userInfo else { return Unmanaged.passUnretained(event) }

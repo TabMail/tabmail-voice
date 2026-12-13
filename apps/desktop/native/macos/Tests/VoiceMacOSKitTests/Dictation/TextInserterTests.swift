@@ -101,3 +101,35 @@ private final class LateProvider: NSObject, NSPasteboardItemDataProvider {
         item.setString("user text", forType: type)
     }
 }
+
+/// Every key event a macOS helper posts is made in one place, `TextInserter.keystroke`, which marks it as the
+/// helpers' own (`PostedKeys`): a key event made anywhere else would reach voice-hotkey's tap unmarked and be taken
+/// for typing. Reads the helpers' sources, each line's comment cut off.
+struct PostedKeySourceTests {
+    @Test func keyEventsAreMadeOnlyByTheOneMarkingFunction() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(files.count > 20, "the helpers' sources not found at \(sources.path)")
+        var makers: [String: Int] = [:]
+        for file in files {
+            let code = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
+                .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
+                .joined(separator: "\n")
+            for maker in ["CGEvent(keyboardEventSource:", "keyboardSetUnicodeString", "postToPid", "AXUIElementPostKeyboardEvent"] {
+                let count = code.components(separatedBy: maker).count - 1
+                if count > 0 { makers["\(file.lastPathComponent) \(maker)", default: 0] += count }
+            }
+            if file.lastPathComponent == "TextInserter.swift" {
+                let begin = try #require(code.range(of: "static func keystroke("))
+                let rest = code[begin.upperBound...]
+                let end = rest.range(of: #"\n    [^ \n}]"#, options: .regularExpression)
+                let body = rest[..<(end?.lowerBound ?? rest.endIndex)]
+                #expect(body.components(separatedBy: "CGEvent(keyboardEventSource:").count - 1 == 2, "keystroke makes the key-down and key-up")
+                #expect(body.contains("PostedKeys.mark("), "keystroke marks what it makes")
+            }
+        }
+        #expect(makers == ["TextInserter.swift CGEvent(keyboardEventSource:": 2], "key events made outside TextInserter.keystroke: \(makers)")
+    }
+}
