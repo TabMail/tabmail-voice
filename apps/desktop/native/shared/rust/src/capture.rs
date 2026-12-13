@@ -380,16 +380,25 @@ mod tests {
         assert_eq!((state.held, state.pressed, state.done), (0, 0, 0));
         assert_eq!(voice_core_capture_loses(16, 0), 0);
         assert_eq!(voice_core_capture_loses(0, 2), 0);
+        // From a held press, so an invalid event read as a release (which leaves the key up) is seen.
         let mut press = Press {
             modifiers: SHIFT,
-            down: 0,
+            down: UP,
         };
+        assert_eq!(
+            unsafe { voice_core_press_feed(&mut press, 1, 0, SHIFT) },
+            PRESS
+        );
         for (down, repeat) in [(2, 0), (1, 2), (0, 1)] {
             assert_eq!(
                 unsafe { voice_core_press_feed(&mut press, down, repeat, SHIFT) },
                 PRESS_TYPING
             );
-            assert_eq!(press.down, 0);
+            assert_eq!(press.down, DOWN_HOTKEY);
         }
+        assert_eq!(
+            unsafe { voice_core_press_feed(&mut press, 0, 0, SHIFT) },
+            PRESS_RELEASE
+        );
     }
 }

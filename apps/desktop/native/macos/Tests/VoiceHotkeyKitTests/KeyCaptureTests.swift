@@ -302,8 +302,8 @@ struct HotkeyMonitorCaptureTests {
         #expect(shiftRecorder.actions == [.start, .finish])
     }
 
-    /// A key held as a capture ends on it, still held as it becomes the dictation key: its auto-repeat is no press
-    /// (the shared core's press latch: a repeat with no press seen) and stays kept from the app, as its key-down was.
+    /// A key held as a capture ends on it, still held as it becomes the dictation key: its auto-repeat is no press and
+    /// stays kept from the app, as its key-down was (a repeat goes where its key-down went).
     @Test func aKeyHeldAsItIsRecordedStartsNothingOnItsRepeats() async {
         let (monitor, recorder) = makeMonitor(.recorded(RecordedKey(keyCode: letterD, modifiers: 0)))
         start(monitor, recorder)
