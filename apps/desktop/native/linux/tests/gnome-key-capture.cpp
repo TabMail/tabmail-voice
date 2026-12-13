@@ -212,11 +212,19 @@ void gnomeRefusals() {
         check(named(feed(remapped, Physical{105, keysym::controlL}, false)) == "notHoldable", "Control_L on another key");
     }
     {
-        // A key code a binding can't name (beyond one byte) is refused at its press; the last one records.
+        // A key code a binding can't name (beyond one byte) is refused as the key; the last one records. As a chord's
+        // modifier it is only the modifier's mask: the chord records and holds; alone, as a modifier key, it is refused.
         KeyCapture beyond;
         check(named(feed(beyond, Physical{RecordedKey::maxCode + 1, 0x1008ffb2}, true)) == "notHoldable", "a key code above 255");
         KeyCapture last;
         check(named(feed(last, Physical{RecordedKey::maxCode, 0x1008ff12}, true)) == "key", "key code 255");
+        KeyCapture farControl;
+        check(!feed(farControl, Physical{RecordedKey::maxCode + 45, keysym::controlR}, true), "Control on a key code above 255");
+        const auto chord = feed(farControl, letterD, true);
+        check(named(chord) == "key" && chord->key.wire() == "gnome:40:1:0" && RecordedKey::parse(chord->key.wire()), "its chord records");
+        KeyCapture farAlone;
+        feed(farAlone, Physical{RecordedKey::maxCode + 45, keysym::controlR}, true);
+        check(named(feed(farAlone, Physical{RecordedKey::maxCode + 45, keysym::controlR}, false)) == "notHoldable", "alone, refused");
         check(!RecordedKey::parse("gnome:256:0:0") && RecordedKey::parse("gnome:255:0:0"), "the wire's range is the capture's");
     }
     {

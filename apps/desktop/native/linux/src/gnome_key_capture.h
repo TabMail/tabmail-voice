@@ -165,10 +165,9 @@ public:
         if (done) return std::nullopt;
         if (event.down && !event.repeat) {
             // Decided at the press: the overlay key's release never comes, and AltGr and the lock keys can't be held
-            // (AltGr types characters; Mutter toggles a lock even for a key it grabs), nor a key beyond the X key codes
-            // a binding names (`RecordedKey::maxCode`).
+            // (AltGr types characters; Mutter toggles a lock even for a key it grabs). A key beyond the X key codes a
+            // binding names is refused as it ends (`end`); as a modifier of a chord it is only a mask, and holds.
             if (event.system) return end(refused(CaptureRefusal::systemKey));
-            if (event.code > RecordedKey::maxCode) return end(refused(CaptureRefusal::notHoldable));
             switch (event.symbol) {
             case keysym::level3Shift: case keysym::level5Shift: case keysym::modeSwitch:
                 return end(refused(CaptureRefusal::altGr));
