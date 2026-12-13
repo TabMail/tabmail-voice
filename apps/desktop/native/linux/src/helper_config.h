@@ -17,4 +17,7 @@ inline constexpr unsigned caretObjectDepth = 16;
 // How long the GNOME Shell gets to name a window's app (`GnomeCaret::app`): longer than it gets to say which
 // window is in front, since a read it misses gives nothing (the app may be one the user excluded).
 inline constexpr int shellAppTimeoutMs = 1000;
+// How long the GNOME Shell gets to answer a keyboard request (`GnomeControls`: the hold, a recording's start, its
+// trial hold); a trial it misses answers the key as not held.
+inline constexpr int shellControlTimeoutMs = 250;
 }

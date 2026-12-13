@@ -350,6 +350,28 @@ int main() {
         require(replies.size() == before + 6 && calls.log == std::vector<std::string>({start, "EndCapture", start}));
         controls.cancelCapture(); drain();
         require(replies.size() == before + 7);
+        // An ended capture's late answers never end a newer one: its start refused, or its trial's answer.
+        calls.log.clear();
+        calls.holdStart = true;
+        controls.capture(10, reply); drain();
+        require(calls.heldStart);
+        calls.holdStart = false;
+        controls.capture(10, reply); drain();
+        require(replies.size() == before + 8 && replies.back() == JSON({{"ended", "cancel"}}));
+        g_dbus_method_invocation_return_value(calls.heldStart, g_variant_new("(b)", false)); calls.heldStart = nullptr; drain();
+        require(replies.size() == before + 8);
+        calls.holdTrial = true;
+        controls.capture(10, reply); drain(); key(40, 'd', true, 'd');
+        require(calls.held && replies.size() == before + 9);
+        calls.holdTrial = false;
+        GDBusMethodInvocation* late = calls.held; calls.held = nullptr;
+        controls.capture(10, reply); drain();
+        require(replies.size() == before + 10 && replies.back() == JSON({{"ended", "cancel"}}));
+        g_dbus_method_invocation_return_value(late, g_variant_new("(b)", true)); drain();
+        require(replies.size() == before + 10);
+        controls.cancelCapture(); drain();
+        require(replies.size() == before + 11 && replies.back() == JSON({{"ended", "cancel"}}));
+        require(calls.log == std::vector<std::string>({start, "EndCapture", start, "EndCapture", start, "EndCapture", "TryKey 40 [0,4]", "EndCapture", start, "EndCapture"}));
         // The deadline ends it, and the Shell gives the keyboard back. A dictation under way is canceled first, and the
         // gesture starts afresh, with the chat still open and the same timing.
         calls.log.clear();
@@ -358,7 +380,7 @@ int main() {
         require(gesture.active());
         controls.capture(0.05, reply); drain();
         require(!gesture.active() && gesture.tapMaxDuration == 0.3 && gesture.doubleTapWindow == 0.45 && gesture.chatOpen && !states.back());
-        while (replies.size() < before + 8) g_main_context_iteration(nullptr, true);
+        while (replies.size() < before + 12) g_main_context_iteration(nullptr, true);
         drain();
         require(replies.back() == JSON({{"ended", "deadline"}}) && calls.log == std::vector<std::string>({start, "EndCapture"}));
         // Its key's release, after, starts nothing.

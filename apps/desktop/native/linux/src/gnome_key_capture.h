@@ -123,6 +123,16 @@ struct CaptureEnd {
     CaptureRefusal refusal{};
 };
 
+// The built-in key a recorded key is, else nothing: F8 or F9 alone, or Right Alt (`Alt_R`) alone. One physical key has
+// one name, and a built-in is held as built-ins are.
+inline const char* builtInName(const CaptureEnd& end) {
+    // Right Alt alone, also as the Meta_R it types with Shift held before the recording (the US layout).
+    if (end.kind == CaptureEnd::Kind::modifierKey)
+        return end.symbol == keysym::altR || (end.symbol == keysym::metaR && end.key.code == rightAltCode) ? "rightAlt" : nullptr;
+    if (end.kind != CaptureEnd::Kind::key || end.key.modifiers != 0) return nullptr;
+    return end.symbol == keysym::f8 ? "F8" : end.symbol == keysym::f9 ? "F9" : nullptr;
+}
+
 // One recording: feed it every event; it ends once.
 class KeyCapture {
     VoiceCaptureState state{};
@@ -133,7 +143,14 @@ class KeyCapture {
     static CaptureEnd refused(CaptureRefusal refusal) {
         CaptureEnd end; end.kind = CaptureEnd::Kind::refused; end.refusal = refusal; return end;
     }
-    std::optional<CaptureEnd> end(CaptureEnd value) { done = true; return value; }
+    // A key ends as a built-in or as a binding `configure` takes back unchanged; any other (a remapped Escape or Space
+    // key typing something else, Right Alt's key typing Left Alt) can't be held.
+    std::optional<CaptureEnd> end(CaptureEnd value) {
+        done = true;
+        const bool recorded = value.kind == CaptureEnd::Kind::key || value.kind == CaptureEnd::Kind::modifierKey;
+        if (recorded && !builtInName(value) && !RecordedKey::parse(value.key.wire())) return refused(CaptureRefusal::notHoldable);
+        return value;
+    }
     int slotOf(const KeyEvent& event) const {
         // A release names the slot its key went down as (Alt_L released with Shift down is Meta_L, the same slot; a
         // layout switch while it is down changes nothing).
@@ -214,16 +231,6 @@ inline std::optional<std::string> printable(uint32_t point) {
     return text;
 }
 
-// The built-in key a recorded key is, else nothing: F8 or F9 alone, or Right Alt (`Alt_R`) alone. One physical key has
-// one name, and a built-in is held as built-ins are.
-inline const char* builtInName(const CaptureEnd& end) {
-    // Right Alt alone, also as the Meta_R it types with Shift held before the recording (the US layout).
-    if (end.kind == CaptureEnd::Kind::modifierKey)
-        return end.symbol == keysym::altR || (end.symbol == keysym::metaR && end.key.code == rightAltCode) ? "rightAlt" : nullptr;
-    if (end.kind != CaptureEnd::Kind::key || end.key.modifiers != 0) return nullptr;
-    return end.symbol == keysym::f8 ? "F8" : end.symbol == keysym::f9 ? "F9" : nullptr;
-}
-
 // Whether this desktop records the dictation key: GNOME, where the Shell extension holds it.
 inline bool canRecord(const char* desktop) {
     if (!desktop) return false;
@@ -238,7 +245,7 @@ inline bool canRecord(const char* desktop) {
 //   its modifiers and `label` what it types alone, given only for a key recorded alone (the Shell reports what a press
 //   types, not what the key types without its modifiers), each only when printable and never for a modifier key.
 // - `{ended: "refused", refusal}`: `gestureKey`, `modifiersOnly`, `systemKey` (the overlay key), `altGr` or
-//   `notHoldable` (a lock key, or Voice's own paste).
+//   `notHoldable` (a lock key, Voice's own paste, Left Control alone, or a key no binding names).
 // - `{ended: "cancel" | "deadline" | "focusLost"}`.
 inline nlohmann::json captureReply(const CaptureEnd& end, bool held) {
     using Kind = CaptureEnd::Kind;

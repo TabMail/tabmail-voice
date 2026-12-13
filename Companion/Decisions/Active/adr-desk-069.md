@@ -38,7 +38,8 @@ about it. The app asks and shows; it predicts nothing.
   the on-screen keyboard and a remote-desktop session press the dictation key too. A virtual keyboard has no device
   node, which is how it would have been told apart. The limit: the refusal reads the layout of the recording, so on a
   second layout a recorded Control chord whose key types `v` there is the paste (Control+period recorded on US,
-  pasting on Dvorak); Record again on that layout. Refusing every key that types `v` in any layout would need the
+  pasting on Dvorak), and so is one recorded on a non-Latin layout whose key types a letter of its own there but `v`
+  on the Latin layout the paste uses (the Russian layout's V key); Record again on that layout. Refusing every key that types `v` in any layout would need the
   whole keymap, which the Shell does not give.
 - Whether the helper holds the key is its answer too: `{hotkey, held, reason}` for every `configure` (and Ubuntu's
   `requestHotkey`), sent first as a `hotkeyState` event and then as the reply, and again as an event whenever the
@@ -50,7 +51,11 @@ about it. The app asks and shows; it predicts nothing.
   release never reaches a recording) are refused, as is a key typed with AltGr (`altGr`: it types a character there;
   on GNOME AltGr itself, `ISO_Level3_Shift`, refused at its press). On GNOME the lock keys are `notHoldable` (Mutter
   toggles a lock even for a key it holds), as is a key code beyond the X range (8 to 255: the binding names an X key code, and whether Mutter can hold a
-  longer one is unmeasured). A
+  longer one is unmeasured), and any key no binding names (the Escape or Space key remapped to type something else,
+  Right Alt's key typing Left Alt), so `configure` takes back every key a recording gives. While F8 or F9 is the
+  dictation key, the portal holds that key alone, with Shift and with Control+Shift, so a recorded chord on the same
+  key the trial hold finds taken (Shift+F8, and Control+F8, whose agent mode is Control+Shift+F8): it is, by Voice;
+  switch to the other F key first, then record. A
   recording takes one key; "Record again" tries another.
 - GNOME records in the Shell extension (version 6): a modal grab with no action allowed, so every key reaches the
   recording and nothing else acts on it, while a window of the app has the focus (the extension derives the

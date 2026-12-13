@@ -157,7 +157,14 @@ void gnomeRefusals() {
         check(!feed(capture, level3, true, true), "AltGr's repeat");
         check(!feed(capture, leftSuper, true, true, 0, true), "the overlay key's repeat");
         check(!feed(capture, capsLock, false), "a lock key's release");
-        check(named(feed(capture, letterD, true)) == "key", "then a key");
+        const auto key = feed(capture, letterD, true);
+        check(named(key) == "key" && key->key.modifiers == 0, "then a key, with no modifier from a repeat");
+        // A modifier held from before the recording repeats too: it adds nothing to the key.
+        KeyCapture held;
+        check(!feed(held, leftShift, true, true), "Shift's repeat");
+        check(!feed(held, leftControl, true, true), "Control's repeat");
+        const auto plain = feed(held, letterD, true);
+        check(named(plain) == "key" && plain->key.modifiers == 0, "D alone after modifier repeats");
     }
     {
         // Voice's own paste (Control+V, Control+Shift+V in a terminal) can't be the key: the Shell's hold would take it.
@@ -211,6 +218,23 @@ void gnomeRefusals() {
         KeyCapture last;
         check(named(feed(last, Physical{RecordedKey::maxCode, 0x1008ff12}, true)) == "key", "key code 255");
         check(!RecordedKey::parse("gnome:256:0:0") && RecordedKey::parse("gnome:255:0:0"), "the wire's range is the capture's");
+    }
+    {
+        // A key no binding names is refused, so every key the capture records is one configure takes back: the Escape
+        // and Space keys remapped to type something else, and Right Alt's key typing Left Alt.
+        KeyCapture escapeKey;
+        check(named(feed(escapeKey, Physical{escapeCode, 'd'}, true)) == "notHoldable", "the Escape key typing d");
+        KeyCapture spaceKey;
+        check(named(feed(spaceKey, Physical{spaceCode, 'd'}, true)) == "notHoldable", "the space bar typing d");
+        KeyCapture leftAltThere;
+        feed(leftAltThere, Physical{rightAltCode, keysym::altL}, true);
+        check(named(feed(leftAltThere, Physical{rightAltCode, keysym::altL}, false)) == "notHoldable", "Alt_L on Right Alt's key");
+        KeyCapture rightAltThere;
+        feed(rightAltThere, Physical{rightAltCode, keysym::altR}, true);
+        check(named(feed(rightAltThere, Physical{rightAltCode, keysym::altR}, false)) == "loneModifier", "Right Alt itself");
+        KeyCapture controlEscape;
+        feed(controlEscape, Physical{37, keysym::controlL}, true);
+        check(named(feed(controlEscape, Physical{escapeCode, 'd'}, true)) == "notHoldable", "Control and the Escape key typing d");
     }
 }
 

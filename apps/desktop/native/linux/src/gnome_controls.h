@@ -7,6 +7,7 @@
 #include "accessibility.h"
 #include "channel.h"
 #include "gnome_key_capture.h"
+#include "helper_config.h"
 #include "output.h"
 
 namespace voice {
@@ -163,7 +164,7 @@ public:
         }
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, recorded ? "SetKey" : "SetHotkey",
             arguments, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
-            250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
+            HelperConfig::shellControlTimeoutMs, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
                 std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
                 Error error;
                 auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
@@ -185,7 +186,7 @@ public:
         if (!bus) return;
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, method,
             active ? g_variant_new("(b)", *active) : nullptr, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
-            250, nullptr, [](GObject* source, GAsyncResult* result, gpointer) {
+            HelperConfig::shellControlTimeoutMs, nullptr, [](GObject* source, GAsyncResult* result, gpointer) {
                 Error error;
                 auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
                 if (reply) g_variant_unref(reply);
@@ -228,7 +229,7 @@ public:
         // The Shell finds the app itself: the process that started this helper, which must own the focused window.
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, "Capture",
             nullptr, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
-            250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
+            HelperConfig::shellControlTimeoutMs, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
                 std::unique_ptr<Ask> ask(static_cast<Ask*>(data));
                 Error error;
                 auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
@@ -263,7 +264,7 @@ public:
         struct Trial { GnomeControls* self; uint64_t visit; gnome::CaptureEnd end; };
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, "TryKey",
             g_variant_new("(u@au)", end->key.code, maskArray(masks.dictation)), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
-            250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
+            HelperConfig::shellControlTimeoutMs, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
                 std::unique_ptr<Trial> trial(static_cast<Trial*>(data));
                 Error error;
                 auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
