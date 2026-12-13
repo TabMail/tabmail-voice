@@ -14,12 +14,17 @@ assert [line['action'] for line in lines if line['event'] == 'action'] == [
     'closeChat',
     'start', 'finish', 'startAgent', 'finish'
 ], result.stdout
-# Right Alt held by the Shell, given back as AltGr, held again once the Shell is ready, let go,
-# then held again; and held once more with the chat window open (asked for again on "ready",
-# which changes nothing the app is told).
-assert [line['installed'] for line in lines if line['event'] == 'hotkeyInstallationChanged'] == [True, False, True, False, True, True], result.stdout
-# Only while Right Alt is wanted does its refusal reach the app.
-assert len([line for line in lines if line['event'] == 'hotkeyUnavailable']) == 1, result.stdout
+# Right Alt's hold, as the app reads it (ADR-DESK-069): one answer per request (asked, then asked
+# again on each "ready"), and one when the Shell lets it go as AltGr. Held, given back as AltGr, held
+# again once the Shell is ready; let go, which is not reported (only while Right Alt is wanted does
+# its refusal reach the app); held again; held with the chat window open and twice more on "ready";
+# refused as AltGr, refused with no word, and with no extension to ask.
+held = [line for line in lines if line['event'] == 'hotkeyState']
+assert all(line['hotkey'] == 'rightAlt' for line in held), result.stdout
+assert [line['held'] for line in held] == [True, False, True, True, True, True, True, False, False, False], result.stdout
+assert [line['reason'] for line in held if not line['held']] == ['altGr', 'altGr', 'taken', 'needsGnomeIntegration'], result.stdout
+assert all('reason' not in line for line in held if line['held']), result.stdout
+assert not [line for line in lines if line['event'] in ('hotkeyInstallationChanged', 'hotkeyUnavailable')], result.stdout
 # Another window taking the focus, and a click elsewhere, reach the app once each, while the chat
 # window is open: before its Escape closes it, and never before it opened or after it closed.
 assert [line['event'] if line['event'] != 'action' else line['action'] for line in lines

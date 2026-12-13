@@ -18,6 +18,11 @@ about it. The app asks and shows; it predicts nothing.
 - The app's own keystrokes are told apart by where they came from, never by which key they are: Windows'
   injected-input flag, a stamp on the events the macOS helper posts, and on GNOME a source device with no device
   node (the virtual keyboard behind the paste).
+- Whether the helper holds the key is its answer too: `{hotkey, held, reason}` for every `configure` (and Ubuntu's
+  `requestHotkey`), sent first as a `hotkeyState` event and then as the reply, and again as an event whenever the
+  helper sees it change. The reason is what the OS said (`needsAccessibility`, `hookFailed`, `needsShortcutPermission`,
+  `needsGnomeIntegration`, `altGr`, `taken`). The app keeps the last answer for the key it last asked for and reads
+  the events only: a reply settles after any event that followed it.
 - A refusal or a loss is said before the key is saved. A key that stops working is kept and shown as needing setup.
 - The Win key on Windows and GNOME's overlay key are refused. A recording takes one key; "Record again" tries
   another.

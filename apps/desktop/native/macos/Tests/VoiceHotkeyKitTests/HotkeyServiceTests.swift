@@ -107,6 +107,13 @@ struct HotkeyServiceTests {
     /// The clicks' tap hears each mouse button going down and nothing else; its callback passes the
     /// click on untouched, tells it once while the chat window is open, and tells nothing when macOS
     /// switches the tap off.
+    /// `configure`'s answer (ADR-DESK-069): the key asked for and whether the tap holds it; with no tap, why.
+    /// The channel call itself would install a real tap in the test process, so the answer is built alone.
+    @Test func theHoldAnswerNamesTheKeyAndWhyItIsNotHeld() {
+        #expect(HotkeyService.holdAnswer(hotkey: "function", held: true) == ["hotkey": "function", "held": true])
+        #expect(HotkeyService.holdAnswer(hotkey: "rightOption", held: false) == ["hotkey": "rightOption", "held": false, "reason": "needsAccessibility"])
+    }
+
     @Test func theClickTapHearsButtonsGoingDownAndPassesThemOn() async throws {
         let downs: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         for type in downs { #expect(chatTapMask & (CGEventMask(1) << type.rawValue) != 0, "\(type.rawValue) not heard") }

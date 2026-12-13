@@ -1140,14 +1140,27 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   });
 
   test("on Linux, Right Alt the Shell can't hold reaches the open Settings window", async () => {
+    // GNOME, where the Shell holds Right Alt.
+    vi.stubEnv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+    try {
     await launch("linux");
     const state = () => app.handlers.get(channels.getState)?.({}, "settings") as { hotkeyUnavailable?: boolean };
     expect(state().hotkeyUnavailable).toBeUndefined();
     const pushed: unknown[] = [];
     app.listeners.set("voice:state", [(_event, name, pushedState) => { if (name === "settings") pushed.push((pushedState as { hotkeyUnavailable?: boolean }).hotkeyUnavailable); }]);
-    app.helpers.get("voice-hotkey")!.events.get("hotkeyUnavailable")?.({ event: "hotkeyUnavailable" });
+    const hotkey = app.helpers.get("voice-hotkey")!;
+    await send({ type: "setHotkey", hotkey: "rightAlt" });
+    pushed.length = 0;
+    expect(hotkey.requests.filter(({ method }) => method === "configure").at(-1)?.params).toMatchObject({ hotkey: "rightAlt" });
+    hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "rightAlt", held: false, reason: "altGr" });
     expect(pushed).toEqual([true]);
     expect(state().hotkeyUnavailable).toBe(true);
+    // Another reason, or an answer about another key, is not this one.
+    hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "rightAlt", held: false, reason: "needsGnomeIntegration" });
+    expect(state().hotkeyUnavailable).toBeUndefined();
+    hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "F8", held: false, reason: "altGr" });
+    expect(state().hotkeyUnavailable).toBeUndefined();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   test("Linux placement prefers the focused element's caret over compositor geometry; the screen is read elsewhere", async () => {
@@ -4353,12 +4366,39 @@ test("Linux helper exit invalidates established permission readiness", async () 
   await launch("linux");
   const insertion = app.helpers.get("voice-linux")!;
   const shortcut = app.helpers.get("voice-hotkey")!;
-  shortcut.events.get("hotkeyInstallationChanged")!({ installed: true });
+  const asked = shortcut.requests.filter(({ method }) => method === "configure").at(-1)?.params as { hotkey: string };
+  shortcut.events.get("hotkeyState")!({ hotkey: asked.hotkey, held: true });
   insertion.events.get("insertionPermissionChanged")!({ granted: true });
   expect((app.trayState?.() as unknown as { accessibilityTrusted: boolean }).accessibilityTrusted).toBe(true);
   insertion.onExit!();
   expect((app.trayState?.() as unknown as { accessibilityTrusted: boolean }).accessibilityTrusted).toBe(false);
   vi.unstubAllEnvs();
+});
+
+test("Linux readiness follows voice-hotkey's hold answers, whichever comes last, and its exit", async () => {
+  vi.doUnmock("../../src/core/onboarding/permissions.js");
+  // Outside GNOME: GNOME integration is not part of the permission there.
+  vi.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
+  try {
+    await launch("linux");
+    const insertion = app.helpers.get("voice-linux")!;
+    const shortcut = app.helpers.get("voice-hotkey")!;
+    const trusted = () => (app.trayState?.() as unknown as { accessibilityTrusted: boolean }).accessibilityTrusted;
+    const asked = shortcut.requests.filter(({ method }) => method === "configure").at(-1)?.params as { hotkey: string };
+    // The paste grant first; the key held last is what makes it ready.
+    insertion.events.get("insertionPermissionChanged")!({ granted: true });
+    expect(trusted()).toBe(false);
+    shortcut.events.get("hotkeyState")!({ hotkey: asked.hotkey, held: true });
+    expect(trusted()).toBe(true);
+    // The portal let the key go.
+    shortcut.events.get("hotkeyState")!({ hotkey: asked.hotkey, held: false, reason: "needsShortcutPermission" });
+    expect(trusted()).toBe(false);
+    // Held again, then the helper exits: it holds nothing until it is asked again.
+    shortcut.events.get("hotkeyState")!({ hotkey: asked.hotkey, held: true });
+    expect(trusted()).toBe(true);
+    shortcut.onExit!();
+    expect(trusted()).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
 });
 
 test("outside GNOME, Linux offers F8 and F9, with Shift for agent mode", async () => {
@@ -4450,7 +4490,7 @@ test("GNOME activation, readiness hints and recording ownership are wired to the
     expect(keyboard().instructions).toBe("This turns on GNOME integration; then approve the dictation shortcut, then allow keyboard interaction in the next system prompt.");
     await send({ type: "setHotkey", hotkey: "rightAlt" });
     // GNOME integration is part of the keyboard permission.
-    hotkey.events.get("hotkeyInstallationChanged")!({ installed: true });
+    hotkey.events.get("hotkeyState")!({ hotkey: "rightAlt", held: true });
     app.helpers.get("voice-linux")!.events.get("insertionPermissionChanged")!({ granted: true });
     expect((app.trayState?.() as unknown as { accessibilityTrusted: boolean }).accessibilityTrusted).toBe(false);
     // Turned on but not yet loaded by the Shell: only a new session finishes it.

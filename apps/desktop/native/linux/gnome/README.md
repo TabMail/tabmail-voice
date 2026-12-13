@@ -27,8 +27,8 @@ release of the same physical key ends the hold and is reported. Meanwhile the wi
 front has no keyboard focus; `Holding` tells the helper, which keeps that window as the
 target. Only the `Alt_R` keysym is held. Where Right Alt is AltGr the Shell either can't
 grab it or (finding `Alt_R` through a fallback layout, as on Greek) sees it pressed as
-`ISO_Level3_Shift`, and then lets it go unheld; either way it sends `hotkeyUnavailable`
-so Settings can say so. Cancelling a recording
+`ISO_Level3_Shift`, and then lets it go unheld; either way it sends `hotkeyUnavailable`,
+which the helper reports to the app as Right Alt not held, reason `altGr`, so Settings can say so. Cancelling a recording
 leaves the dictation key held. A screen lock, a lost helper or disabling the extension
 lets it go, with a release if it was down; when the extension is enabled or the screen
 unlocks, it broadcasts `ready` and the helper asks for the key again.

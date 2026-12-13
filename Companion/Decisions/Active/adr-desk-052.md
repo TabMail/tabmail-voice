@@ -14,7 +14,7 @@ on, and Allow Keyboard Control turns it on first (owner's choice over keeping F8
 
 - The helper's `configure` with `rightAlt` unbinds the portal's keys and asks the extension
   (`SetHotkey`) for `Alt_R` (dictation) and `<Shift>Alt_R` (agent mode), both without autorepeat.
-  Its reply, and `hotkeyInstallationChanged`, say whether the Shell holds the key; the app's
+  Its answer, a `hotkeyState` event (ADR-DESK-069), says whether the Shell holds the key; the app's
   keyboard permission is that, as it is the portal's binding for F8 and F9.
 - The release is read from the modifier state every 20 ms while the key is down, and only then.
   *(Superseded by the keyboard-hold amendment below: the release now comes from the key event.)*
@@ -65,9 +65,9 @@ on a layout where Right Alt is AltGr the grab silently failed. Owner: "grab the 
   `SetHotkey` fails. Where the layout in use has none but Mutter finds one through its fallback US layout
   (Greek, Hebrew, Arabic), the grab succeeds and the press arrives as `ISO_Level3_Shift`: the extension
   checks the press's keysym, takes no hold, lets the key go so it types again, and sends
-  `hotkeyUnavailable`. Either way the helper reports it, no longer installed, and Settings says Right
-  Alt types characters with this layout and to choose F8 or F9. The report clears once a key is held
-  or another key is chosen.
+  `hotkeyUnavailable`. Either way the helper reports Right Alt not held, reason `altGr`, and Settings
+  says Right Alt types characters with this layout and to choose F8 or F9. The report is the helper's
+  answer for Right Alt, so it ends with the next answer, or when another key is chosen.
 
 Rationale: a modal grab is the Shell's own way to own the keyboard for a moment, so no GNOME shortcut sees
 Space or Escape and the release comes from the key itself, with or without Sticky Keys. Consequence:

@@ -6,6 +6,7 @@ import type { PermissionSystem } from "../../../core/onboarding/permissions.js";
 import { errorName, log } from "../../../core/log.js";
 import type { HelperClient } from "../helperClient.js";
 import type { GnomeIntegrationState } from "../../../shared/ipc.js";
+import type { HotkeyHold } from "../../../core/hotkey/hold.js";
 
 /** GNOME integration, which Ubuntu requires: it holds Right Alt and the recording keys. */
 export interface GnomeRequirement {
@@ -17,21 +18,16 @@ export interface GnomeRequirement {
  * GNOME integration for the keys. */
 export class LinuxPermissions implements PermissionSystem {
   private granted = false;
-  private shortcutGranted = false;
   private requesting = false;
-  /** The Shell couldn't hold Right Alt: it is AltGr on this keyboard layout (it types characters).
-   * Cleared when the Shell takes the key again or another one is chosen. */
-  hotkeyUnavailable = false;
   onChange: (() => void) | undefined;
 
-  constructor(private readonly helper: HelperClient, private readonly hotkey: HelperClient, private readonly parentWindow: () => string = () => "", private readonly gnome: GnomeRequirement | null = null) {
-    hotkey.on("hotkeyInstallationChanged", (message) => { this.updateHotkey(message.installed === true); });
-    hotkey.on("hotkeyUnavailable", () => { this.hotkeyUnavailable = true; this.onChange?.(); });
+  /** `hold`: whether `voice-hotkey` holds the dictation key, as it last answered (the app keeps it). */
+  constructor(private readonly helper: HelperClient, private readonly hotkey: HelperClient, private readonly hold: HotkeyHold, private readonly parentWindow: () => string = () => "", private readonly gnome: GnomeRequirement | null = null) {
     helper.on("insertionPermissionChanged", (message) => this.update(message.granted === true));
   }
 
   readMicrophone(): "granted" { return "granted"; }
-  readAccessibility(): boolean { return this.granted && this.shortcutGranted && this.gnomeReady(); }
+  readAccessibility(): boolean { return this.granted && this.held() && this.gnomeReady(); }
   async askForMicrophone(): Promise<void> {}
   askForAccessibility(): boolean {
     if (!this.readAccessibility() && !this.requesting) {
@@ -43,9 +39,10 @@ export class LinuxPermissions implements PermissionSystem {
           await this.gnome?.enable();
           if (!this.gnomeReady()) return;
         }
-        if (!this.shortcutGranted) {
+        if (!this.held()) {
+          // The helper's `hotkeyState` event, written before this reply, has already said.
           await this.hotkey.request("requestHotkey", { parent }, 185000);
-          if (!this.shortcutGranted) return;
+          if (!this.held()) return;
         }
         if (!this.granted) await this.helper.request("requestInsertion", { parent }, 185000);
       })().catch((error: unknown) => {
@@ -60,15 +57,10 @@ export class LinuxPermissions implements PermissionSystem {
     });
   }
   openSettings(): void {}
-  resetHotkey(): void { this.hotkeyUnavailable = false; this.updateHotkey(false); }
   /** GNOME releases older than the extension supports go without it. */
   private gnomeReady(): boolean { return this.gnome === null || this.gnome.state === "ready" || this.gnome.state === "unsupported"; }
   reset(): void { this.update(false); }
-  private updateHotkey(value: boolean): void {
-    if (value) this.hotkeyUnavailable = false;
-    if (this.shortcutGranted === value) return;
-    this.shortcutGranted = value; this.onChange?.();
-  }
+  private held(): boolean { return this.hold.state?.held === true; }
   private update(value: boolean): void {
     if (this.granted === value) return;
     this.granted = value;

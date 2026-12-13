@@ -14,13 +14,16 @@ let stderr = "";
 child.stderr.on("data", (chunk) => { stderr += chunk; });
 child.on("error", (error) => { throw error; });
 const lines = createInterface({ input: child.stdout });
+// The event written just before each reply: a hold's answer goes out as `hotkeyState` first.
+let lastEvent = null;
 lines.on("line", (line) => {
   const message = JSON.parse(line);
-  if (typeof message.event === "string") return;
+  if (typeof message.event === "string") { lastEvent = message; return; }
   const completion = pending.get(message.id);
   assert.ok(completion, "every reply matches its request");
   pending.delete(message.id);
-  completion(message);
+  completion({ ...message, lastEvent });
+  lastEvent = null;
 });
 function request(method, params = {}) {
   id += 1;
@@ -37,18 +40,23 @@ const timeout = setTimeout(() => {
 }, 10_000);
 try {
   child.stdin.write("not JSON\n[]\n{\"method\":\"configure\"}\n");
+  // No portal answers in this private session: a key is not held, and the answer says why, first as
+  // the hotkeyState event the app reads, then as the reply (ADR-DESK-069).
+  const notHeld = (hotkey) => ({ hotkey, held: false, reason: "needsShortcutPermission" });
   const configured = await request("configure", { hotkey: "F8", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
-  assert.equal(typeof configured.result.installed, "boolean");
-  const installed = configured.result.installed;
+  assert.deepEqual(configured.result, notHeld("F8"));
+  assert.deepEqual(configured.lastEvent, { event: "hotkeyState", ...notHeld("F8") });
   assert.deepEqual((await request("setChatOpen", { isOpen: true })).result, {});
   assert.deepEqual((await request("setChatOpen", { isOpen: false })).result, {});
   assert.deepEqual((await request("dictationEnded")).result, {});
-  assert.deepEqual((await request("configure", { hotkey: "F9", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, { installed });
+  const nine = await request("configure", { hotkey: "F9", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
+  assert.deepEqual(nine.result, notHeld("F9"));
+  assert.deepEqual(nine.lastEvent, { event: "hotkeyState", ...notHeld("F9") });
   assert.ok((await request("configure", { hotkey: "function", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).error);
   assert.ok((await request("configure", { hotkey: "F8", tapMaxDuration: -1, doubleTapWindow: 0.3 })).error);
   assert.ok((await request("setChatOpen", { isOpen: "yes" })).error);
   assert.ok((await request("unknown")).error);
-  assert.deepEqual((await request("configure", { hotkey: "F8", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, { installed });
+  assert.deepEqual((await request("configure", { hotkey: "F8", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, notHeld("F8"));
   const exit = once(child, "exit");
   child.stdin.end();
   assert.deepEqual(await exit, [0, null], "EOF ends the helper");

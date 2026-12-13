@@ -143,7 +143,14 @@ JSON handle(const std::string& method, const JSON& params) {
         if (!hook) modifier.seedControls((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0, (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0);
         if (!hook) modifier.seedShifts((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0, (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0);
         if (!hook) hook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard, GetModuleHandleW(nullptr), 0);
-        return {{"installed", hook != nullptr}};
+        // The answer goes out first as a hotkeyState event, which the app reads; the reply repeats it
+        // (ADR-DESK-069). Both are queued on the one output thread, so the event is written first.
+        JSON answer = {{"hotkey", hotkey}, {"held", hook != nullptr}};
+        if (!hook) answer["reason"] = "hookFailed";
+        JSON event = answer;
+        event["event"] = "hotkeyState";
+        output->send(std::move(event));
+        return answer;
     }
     if (method == "dictationEnded") {
         gesture.dictationEnded();

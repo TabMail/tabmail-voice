@@ -30,6 +30,7 @@ import { holdsSectionMarker, UserPrompts } from "../core/personalization/prompts
 import { DeviceSync } from "../core/sync/deviceSync.js";
 import { GlobeKeyAction, savedChoiceKey } from "../core/hotkey/macos/globeKeyAction.js";
 import { type DictationHotkey, hotkeyNames, isHotkeyAction } from "../core/hotkey/bindings.js";
+import { HotkeyHold } from "../core/hotkey/hold.js";
 import { aiGatedTransport, type HTTPTransport, liveTransport } from "../core/backend/http.js";
 import { configureLog, elapsed, errorName, log, setDebugMode } from "../core/log.js";
 import { acknowledgements, sourceLine } from "../core/ui/acknowledgements.js";
@@ -264,12 +265,15 @@ function launch(): void {
     ? new HelperClient({ name: "voice-accessibility-activator", executable: join(helpers, "voice-windows.exe"), args: ["--accessibility-activator"] })
     : null;
   const gnomeIntegration = isGnome ? new GnomeIntegration(hotkeyHelper) : null;
-  const linuxPermissions = process.platform === "linux" ? new LinuxPermissions(nativeHelper, hotkeyHelper, () => {
+  // Whether voice-hotkey holds the dictation key: its last answer about the key last asked for.
+  const hotkeyHold = new HotkeyHold();
+  const linuxPermissions = process.platform === "linux" ? new LinuxPermissions(nativeHelper, hotkeyHelper, hotkeyHold, () => {
     const handle = BrowserWindow.getFocusedWindow()?.getNativeWindowHandle();
     return handle && handle.length >= 4 ? `x11:${handle.readUInt32LE(0).toString(16)}` : "";
   }, gnomeIntegration) : null;
   const permissions = new PermissionsModel(process.platform === "win32" ? windowsPermissions : linuxPermissions ?? macPermissions);
   if (linuxPermissions) linuxPermissions.onChange = () => { permissions.refresh(); pushSettingsWindows(); };
+  hotkeyHold.onChange = () => { permissions.refresh(); pushSettingsWindows(); };
   const system = process.platform === "win32" ? new WindowsSystem(nativeHelper) : process.platform === "linux" ? new LinuxSystem(nativeHelper, hotkeyHelper) : mac;
   // It reads the paste's own target, named as the main helper named it: a Linux window token is each
   // process's own, so there the reader is given its window's process.
@@ -587,7 +591,7 @@ function launch(): void {
       vscodeFix: vscodeFix(),
       ...(process.platform === "linux" ? { keyboardPermission: linuxKeyboardPermission() } : {}),
       ...(gnomeIntegration ? { gnomeIntegration: gnomeIntegration.state } : {}),
-      ...(linuxPermissions?.hotkeyUnavailable ? { hotkeyUnavailable: true } : {}),
+      ...(hotkeyHold.state?.held === false && hotkeyHold.state.reason === "altGr" ? { hotkeyUnavailable: true } : {}),
       openAtLogin: linuxAutostart?.enabled ?? app.getLoginItemSettings().openAtLogin,
       debugAllowed: DebugAccess.allows(account.email),
       debugMode: settings.debugMode,
@@ -916,8 +920,13 @@ function launch(): void {
   }
 
   function configureHotkey(hotkey: DictationHotkey): void {
-    sendHotkeyState<{ installed: boolean }>("configure", { hotkey, tapMaxDuration: config.minimumHoldDuration / 1000, doubleTapWindow: config.doubleTapWindow / 1000 })
-      .then(({ installed }) => log.debug(`main: hotkey ${hotkey} ${installed ? "installed" : process.platform === "linux" ? "not installed (compositor shortcut access unavailable)" : "not installed (no Accessibility grant yet)"}`))
+    hotkeyHold.ask(hotkey);
+    sendHotkeyState<unknown>("configure", { hotkey, tapMaxDuration: config.minimumHoldDuration / 1000, doubleTapWindow: config.doubleTapWindow / 1000 })
+      .then((reply) => {
+        // The hold itself is read from the `hotkeyState` event written before this reply.
+        const { held, reason } = (reply ?? {}) as { held?: unknown; reason?: unknown };
+        log.debug(`main: hotkey ${hotkey} ${held === true ? "held" : `not held (${String(reason)})`}`);
+      })
       .catch((error: unknown) => {
         log.error(`main: couldn't configure the hotkey: ${errorName(error)}`);
       });
@@ -937,11 +946,12 @@ function launch(): void {
   }
 
   // A restarted helper knows nothing of the chat window either.
-  hotkeyHelper.onExit = () => linuxPermissions?.resetHotkey();
+  hotkeyHelper.onExit = () => hotkeyHold.forget();
   hotkeyHelper.onStart = () => {
     configureHotkey(settings.hotkey);
     setChatOpen(controller.chat !== null);
   };
+  hotkeyHelper.on("hotkeyState", (message) => hotkeyHold.answer(message));
   hotkeyHelper.on("action", (message) => {
     if (isHotkeyAction(message.action)) controller.handle(message.action);
   });

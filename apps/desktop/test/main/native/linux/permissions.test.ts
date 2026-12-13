@@ -4,33 +4,27 @@
 import { expect, test, vi } from "vitest";
 import { LinuxPermissions } from "../../../../src/main/native/linux/permissions.js";
 import type { HelperClient } from "../../../../src/main/native/helperClient.js";
+import { HotkeyHold } from "../../../../src/core/hotkey/hold.js";
+
+/** voice-hotkey's `hotkeyState` answers about Right Alt, as main hands them to the shared hold. */
+function heldBy() {
+  const hold = new HotkeyHold();
+  hold.ask("rightAlt");
+  return { hold, answer: (held: boolean) => hold.answer(held ? { hotkey: "rightAlt", held } : { hotkey: "rightAlt", held, reason: "needsShortcutPermission" }) };
+}
 
 function fixture() {
   let event: (message: Record<string, unknown>) => void = () => {};
   const request = vi.fn<HelperClient["request"]>();
   const helper = { request, on: (_name: string, handler: typeof event) => { event = handler; } };
-  const shortcutEvents = new Map<string, (message: Record<string, unknown>) => void>();
-  const shortcutRequest = vi.fn<HelperClient["request"]>().mockResolvedValue({ installed: true });
-  const shortcut = { request: shortcutRequest, on: (name: string, handler: (message: Record<string, unknown>) => void) => { shortcutEvents.set(name, handler); } };
-  const permissions = new LinuxPermissions(helper as unknown as HelperClient, shortcut as unknown as HelperClient);
-  const shortcutEvent = (message: Record<string, unknown>) => shortcutEvents.get("hotkeyInstallationChanged")?.(message);
-  shortcutEvent({ installed: true });
+  const { hold, answer } = heldBy();
+  const shortcutRequest = vi.fn<HelperClient["request"]>().mockResolvedValue({ hotkey: "rightAlt", held: true });
+  const shortcut = { request: shortcutRequest, on: () => {} };
+  const permissions = new LinuxPermissions(helper as unknown as HelperClient, shortcut as unknown as HelperClient, hold);
+  answer(true);
   const change = vi.fn(); permissions.onChange = change;
-  return { permissions, request, change, shortcutRequest, shortcutEvent, unavailable: () => shortcutEvents.get("hotkeyUnavailable")?.({}), event: (granted: unknown) => event({ granted }) };
+  return { permissions, hold, request, change, shortcutRequest, shortcutEvent: answer, forget: () => hold.forget(), event: (granted: unknown) => event({ granted }) };
 }
-
-test("Right Alt the Shell can't hold is reported until a dictation key is held or another is chosen", () => {
-  const f = fixture();
-  expect(f.permissions.hotkeyUnavailable).toBe(false);
-  f.unavailable();
-  expect(f.permissions.hotkeyUnavailable).toBe(true); expect(f.change).toHaveBeenCalledTimes(1);
-  f.shortcutEvent({ installed: true });
-  expect(f.permissions.hotkeyUnavailable).toBe(false);
-  f.unavailable(); f.permissions.resetHotkey();
-  expect(f.permissions.hotkeyUnavailable).toBe(false);
-  f.unavailable(); f.shortcutEvent({ installed: false });
-  expect(f.permissions.hotkeyUnavailable).toBe(true);
-});
 
 test("keyboard permission follows native grants and revocation, never truthy malformed events", () => {
   const f = fixture();
@@ -60,29 +54,31 @@ test("repeated onboarding clicks share one pending portal request; denial permit
 
 
 test("paste permission alone does not make the shortcut ready", async () => {
-  const f = fixture(); f.permissions.resetHotkey(); f.event(true);
+  const f = fixture(); f.shortcutEvent(false); f.event(true);
   expect(f.permissions.readAccessibility()).toBe(false);
-  f.shortcutRequest.mockResolvedValue({ installed: false });
+  f.shortcutRequest.mockResolvedValue({ hotkey: "rightAlt", held: false, reason: "needsShortcutPermission" });
   f.permissions.askForAccessibility();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(f.request).not.toHaveBeenCalled();
   expect(f.permissions.readAccessibility()).toBe(false);
-  f.shortcutRequest.mockImplementation(async () => { f.shortcutEvent({ installed: true }); return { installed: true }; });
+  f.shortcutRequest.mockImplementation(async () => { f.shortcutEvent(true); return { hotkey: "rightAlt", held: true }; });
   f.permissions.askForAccessibility();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(f.permissions.readAccessibility()).toBe(true);
-  f.shortcutEvent({ installed: false }); expect(f.permissions.readAccessibility()).toBe(false);
+  f.shortcutEvent(false); expect(f.permissions.readAccessibility()).toBe(false);
 });
 
 
 test("startup restores an existing paste grant, but still requires a shortcut grant", async () => {
-  const f = fixture(); f.permissions.resetHotkey();
+  const f = fixture(); f.forget();
   f.request.mockImplementation(async () => { f.event(true); return { granted: true }; });
   f.permissions.restore();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(f.request).toHaveBeenCalledWith("restoreInsertion", {}, 185000);
   expect(f.permissions.readAccessibility()).toBe(false);
-  f.shortcutEvent({ installed: true }); expect(f.permissions.readAccessibility()).toBe(true);
+  f.shortcutEvent(true); expect(f.permissions.readAccessibility(), "an answer before the helper is asked again").toBe(false);
+  f.hold.ask("rightAlt"); f.shortcutEvent(true);
+  expect(f.permissions.readAccessibility(), "the restored paste grant and the key held").toBe(true);
 });
 
 /** GNOME integration, as the app's `GnomeIntegration` reports it. */
@@ -91,12 +87,11 @@ function gnomeFixture(initial: "checking" | "available" | "restart" | "ready" | 
   let event: (message: Record<string, unknown>) => void = () => {};
   const request = vi.fn<HelperClient["request"]>().mockImplementation(async () => { event({ granted: true }); return { granted: true }; });
   const helper = { request, on: (_name: string, handler: typeof event) => { event = handler; } };
-  const shortcutEvents = new Map<string, (message: Record<string, unknown>) => void>();
-  const shortcutEvent = (message: Record<string, unknown>) => shortcutEvents.get("hotkeyInstallationChanged")?.(message);
-  const shortcutRequest = vi.fn<HelperClient["request"]>().mockImplementation(async () => { shortcutEvent({ installed: true }); return { installed: true }; });
-  const shortcut = { request: shortcutRequest, on: (name: string, handler: (message: Record<string, unknown>) => void) => { shortcutEvents.set(name, handler); } };
-  const permissions = new LinuxPermissions(helper as unknown as HelperClient, shortcut as unknown as HelperClient, () => "", gnome);
-  return { permissions, gnome, request, shortcutRequest, shortcutEvent: (installed: boolean) => shortcutEvent({ installed }), event: (granted: boolean) => event({ granted }) };
+  const { hold, answer } = heldBy();
+  const shortcutRequest = vi.fn<HelperClient["request"]>().mockImplementation(async () => { answer(true); return { hotkey: "rightAlt", held: true }; });
+  const shortcut = { request: shortcutRequest, on: () => {} };
+  const permissions = new LinuxPermissions(helper as unknown as HelperClient, shortcut as unknown as HelperClient, hold, () => "", gnome);
+  return { permissions, gnome, request, shortcutRequest, shortcutEvent: answer, event: (granted: boolean) => event({ granted }) };
 }
 
 test.each(["checking", "available", "restart", "unavailable"] as const)("on GNOME, the keyboard is not ready while GNOME integration is %s", (state) => {
@@ -123,7 +118,7 @@ test("allowing the keyboard turns GNOME integration on first, then asks for the 
   const f = gnomeFixture("available", "ready");
   const order: string[] = [];
   f.gnome.enable.mockImplementation(async () => { order.push("enable"); f.gnome.state = "ready"; });
-  f.shortcutRequest.mockImplementation(async () => { order.push("requestHotkey"); f.shortcutEvent(true); return { installed: true }; });
+  f.shortcutRequest.mockImplementation(async () => { order.push("requestHotkey"); f.shortcutEvent(true); return { hotkey: "rightAlt", held: true }; });
   f.request.mockImplementation(async () => { order.push("requestInsertion"); f.event(true); return { granted: true }; });
   expect(f.permissions.askForAccessibility()).toBe(false);
   await vi.waitFor(() => expect(f.permissions.readAccessibility()).toBe(true));
