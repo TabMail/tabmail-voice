@@ -140,8 +140,10 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
   }
 
   /** The caret anchor as the app asks it, for the hold's window: the main helper's, then on Linux the
-   * Shell's, also where the main helper's request fails, as the app goes on to the Shell's then. */
+   * Shell's, also where the main helper's request fails, as the app goes on to the Shell's then. On
+   * Linux a capture that named no window asks nothing, as the app asks nothing then. */
   async function caretAnchor(front) {
+    if (!windows && typeof front?.window !== "number") return null;
     const target = { window: front?.window };
     const anchor = await helpers.main.request("caretAnchor", target).catch(() => null);
     return anchor || !helpers.shell ? anchor : helpers.shell.request("caretAnchor", target);

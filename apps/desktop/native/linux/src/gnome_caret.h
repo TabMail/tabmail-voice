@@ -64,12 +64,11 @@ public:
         if (rect["width"].get<double>() <= 0 || rect["height"].get<double>() <= 0) return nullptr;
         return rect;
     }
-    /** The input method's caret rectangle of the focused window. With `window` (a hold's `captureTarget`,
-     * the Shell's id for it), only while the Shell's focus window is that one (`Focus`, asked first): never
-     * the rectangle of a window clicked since, nor of Voice's own. Both asks are async, so a key the Shell
-     * sends meanwhile is not held up. */
-    void read(std::optional<uint64_t> window, Channel::Reply reply) {
-        if (!window) { rectangle("Read", nullptr, std::move(reply)); return; }
+    /** The input method's caret rectangle of `window` (a hold's `captureTarget`, the Shell's id for it, never
+     * 0): only while the Shell's focus window is that one (`Focus`, asked first), never the rectangle of a
+     * window clicked since, nor of Voice's own. Both asks are async, so a key the Shell sends meanwhile is
+     * not held up. */
+    void read(uint64_t window, Channel::Reply reply) {
         if (!bus) { reply(nullptr, true); return; }
         struct Ask { GnomeCaret* caret; uint64_t window; Channel::Reply reply; };
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", "/ai/tabmail/Voice/Caret",
@@ -82,12 +81,12 @@ public:
                 guint64 focused = 0; guint32 pid = 0;
                 if (value) { g_variant_get(value, "(tu)", &focused, &pid); g_variant_unref(value); }
                 // Cancelled at destruction, `caret` is gone: answered with no caret, as a pending `Read` is.
-                if (!focused || focused != ask->window || g_error_matches(error.value, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+                if (focused != ask->window || g_error_matches(error.value, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
                     ask->reply(nullptr, true);
                     return;
                 }
                 ask->caret->rectangle("Read", nullptr, std::move(ask->reply));
-            }, new Ask{this, *window, std::move(reply)});
+            }, new Ask{this, window, std::move(reply)});
     }
     /** `caret`, in the focused window's AT-SPI coordinates, on the screen. Asked and answered before
      * returning (at most `timeoutMilliseconds`): the helper's next request, a screen read that holds

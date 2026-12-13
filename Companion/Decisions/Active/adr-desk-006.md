@@ -253,12 +253,16 @@ On Linux both caret sources answer for the captured window alone (the `window` o
 `voice-linux` reads its focused element's caret only while that window is still the target, and
 `voice-hotkey` reads the Shell's input-method rectangle only while the Shell's focus window
 (`Focus`, asked first, both asks async) is that window; another window, Voice's own included, gives
-no caret, and the pill shows at the pointer. A request without `window` keeps the old answer for
-whatever is in front. `frontmostApp` left `voice-linux` and the app (its last callers were tests; the
-browser-page driver and replay ask `captureTarget` there, as a key-down does). Tests:
-`main/native/linux/system.test.ts` and `main/index.test.ts` (both helpers asked with the captured
-window), `native/browserPagesDriver.test.ts` and `native/browserPagesReplay.test.ts`, Linux
-`gnome-caret.cpp` (the rectangle only while `Focus` names the window; none, another window, a failed
-`Focus` or the helper ending first give none) and `gnome-protocol.py` (the same over `voice-hotkey`; a
-malformed `window` refused), `accessibility.mjs` and `foreground-lifecycle.py` (another window's caret
-is not read, during the Shell's hold too; `frontmostApp` refused).
+no caret, and the pill shows at the pointer. Both refuse a request with no `window` as they refuse a
+malformed one: no caller asks for whatever is in front. `frontmostApp` left `voice-linux` and the app
+(its last callers were tests; the browser-page driver and replay ask `captureTarget` there, as a
+key-down does). Known limitation (accepted 2026-12-13): where a field's focus came before the Shell
+named its window (the extension starting mid-session), a key-down while the Shell holds the keyboard
+captures no window, so that dictation is copied with the not-pasted note; the next focus change ends
+it. Tests: `main/native/linux/system.test.ts` and `main/index.test.ts` (both helpers asked with the
+captured window), `native/browserPagesDriver.test.ts` and `native/browserPagesReplay.test.ts` (a
+capture naming no window asks no caret), Linux `gnome-caret.cpp` (the rectangle only while `Focus`
+names the window; none, another window, a failed or slow `Focus` or `Read`, or the helper ending first
+give none) and `gnome-protocol.py` (the same over `voice-hotkey`; a missing or malformed `window`
+refused), `accessibility.mjs` and `foreground-lifecycle.py` (another window's caret is not read, by
+token, by the Shell's id and during the Shell's hold; a missing `window` and `frontmostApp` refused).

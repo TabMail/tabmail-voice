@@ -77,7 +77,7 @@ interface Recorded { browser: string; page: Page; size: Size; testCase: unknown;
 const captured = { window: 7, pid: 42, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" };
 
 /** A page in a browser, the helpers reading it, and everything each was asked, in order. */
-function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire; recordTree?: (recorded: Recorded) => unknown } = {}) {
+function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire; recordTree?: (recorded: Recorded) => unknown; capture?: object | null } = {}) {
   let opened = 0;
   const events: string[] = [];
   const requests: { helper: string; method: string; params: unknown }[] = [];
@@ -155,7 +155,7 @@ function world(options: { platform?: string; selected?: (command: Command, text:
     const helpers: Helpers = {
       main: helper("main", ["frontmostApp", "caretAnchor", "captureTarget"], (method) => {
         if (method === "frontmostApp") return { pid: 42, window: 7 };
-        if (method === "captureTarget") return captured;
+        if (method === "captureTarget") return options.capture === undefined ? captured : options.capture;
         const right = placed ? { x: content.x + (placed.to ?? 0) * 8, y: content.y + (placed.line ?? 0) * 20, height: 16 } : null;
         return options.anchor ? options.anchor(count(`anchor ${key()}`), right) : right;
       }),
@@ -351,6 +351,15 @@ describe("the browser-page driver", () => {
     // Every anchor the same place, which the page's carets are not: judged wrong, by the Shell's anchor.
     expect(results.filter(({ key, outcome }) => key.endsWith("caretAnchor") && outcome === "fail").length).toBeGreaterThan(0);
     expect(output.some((line) => line.startsWith("FAIL edge codemirror line-start caretAnchor: anchor"))).toBe(true);
+  });
+
+  test("on Linux, a capture that names no window asks no caret of either helper, as the app asks none", async () => {
+    const { run, requests, output } = world({ capture: null, shellAnchor: { x: 1, y: 2, height: 16 } });
+    const { results } = await run();
+    expect(requests.filter(({ method }) => method === "captureTarget").length).toBeGreaterThan(0);
+    expect(requests.filter(({ method }) => method === "caretAnchor")).toEqual([]);
+    expect(results.filter(({ key }) => key.endsWith(" caretAnchor")).every(({ outcome }) => outcome === "fail")).toBe(true);
+    expect(output).toContain(`FAIL edge codemirror ${cases("codemirror")[0]!.name} caretAnchor: no caret anchor\n`);
   });
 
   test("on Linux, takes the Shell's caret where the main helper's request fails, as the app does", async () => {

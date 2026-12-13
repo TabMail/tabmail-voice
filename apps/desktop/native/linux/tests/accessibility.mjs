@@ -132,6 +132,7 @@ try {
   assert.ok((await diagnosticSince(from, "caret other window")).includes("debug accessibility: caret other window"), "another window is not the target");
   for (const window of [0, -1, "1", 1.5, null])
     assert.ok((await request("caretAnchor", { window })).error, `window ${JSON.stringify(window)} is refused`);
+  assert.ok((await request("caretAnchor", {})).error, "a caret asked for no window is refused, never whatever is in front");
   assert.equal((await send(helper, "frontmostApp", {})).error?.message, "native request failed", "the main helper no longer names the window in front apart from a capture");
   assert.equal((await request("focusedFieldValue", { ...policy, pid: target, maxLength: 20000 })).result.value, "Synthetic field content");
   // Only the app pasted into is read: another process, or a window token (each process's own), reads nothing.

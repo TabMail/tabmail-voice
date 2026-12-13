@@ -126,10 +126,9 @@ system = Helper(sys.argv[2])
 try:
     # Asked the moment the helper starts, as the app does at launch (#262).
     assert hotkey.request('gnomeIntegration')['result'] is True
-    assert hotkey.request('caretAnchor')['result'] == state['rect']
+    assert hotkey.request('caretAnchor', {'window': 77})['result'] == state['rect']
     # A hold's caret: the rectangle only while the Shell's focus window is the one the hold captured;
     # another window in front, or none, answers nothing and the rectangle is not even read.
-    assert hotkey.request('caretAnchor', {'window': 77})['result'] == state['rect']
     reads = state['reads']
     assert hotkey.request('caretAnchor', {'window': 78})['result'] is None
     state['focus'] = (0, 0)
@@ -138,12 +137,13 @@ try:
     state['focus'] = (77, 4242)
     for window in (0, -1, 'x', 1.5, None):
         assert 'error' in hotkey.request('caretAnchor', {'window': window}), f'window {window!r} is refused'
+    assert 'error' in hotkey.request('caretAnchor'), 'a caret asked for no window is refused'
     # An extension loaded before an upgrade keeps running until the next login: not ready.
     for version in (1, 2, 4, 99):
         state['version'] = version
         assert hotkey.request('gnomeIntegration')['result'] is False
     state['rect'] = {'x': 1, 'y': 1, 'width': -1, 'height': 20}
-    assert hotkey.request('caretAnchor')['result'] is None
+    assert hotkey.request('caretAnchor', {'window': 77})['result'] is None
     assert 'error' in hotkey.request('setRecording', {'active': 'yes'})
     assert not state['recording']
     assert hotkey.request('setRecording', {'active': True})['result'] == {}

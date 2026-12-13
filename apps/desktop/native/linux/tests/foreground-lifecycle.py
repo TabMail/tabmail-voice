@@ -127,6 +127,15 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         target = request('captureTarget')
         return target and {'window': target['window'], 'pid': target['pid']}
 
+    # The debug line voice-linux writes for a hold's caret asked for `window` (geometry or null comes
+    # back; the line says whether that window was still the target).
+    def caret_diagnostic(window):
+        diagnostics.seek(0, os.SEEK_END)
+        mark = diagnostics.tell()
+        request('caretAnchor', {'window': window})
+        diagnostics.seek(mark)
+        return diagnostics.read()
+
     def target():
         return True if reader else field() if fields else captured()
 
@@ -192,12 +201,6 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             # The overlay is placed at the captured window's caret during the hold too (its reply is
             # geometry or null; the categorical diagnostic says whether that window was still the
             # target), and never at another window's.
-            def caret_diagnostic(window):
-                diagnostics.seek(0, os.SEEK_END)
-                mark = diagnostics.tell()
-                request('caretAnchor', {'window': window})
-                diagnostics.seek(mark)
-                return diagnostics.read()
             caret = caret_diagnostic(window)
             assert 'debug accessibility: caret ' in caret and 'stale target' not in caret and 'no target' not in caret \
                 and 'other window' not in caret, 'the caret is read for the target while the Shell holds the keyboard'
@@ -377,6 +380,12 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             # before the Shell named its window, so a capture finds no field in it: not asserted.)
             command('F')
             assert captured() == {'window': 7000, 'pid': first}, "the Shell's window id names the target"
+            # The hold's caret is asked by that id, as the app asks it: that window's, never another's.
+            caret = caret_diagnostic(7000)
+            assert 'debug accessibility: caret ' in caret and 'other window' not in caret and 'target' not in caret, \
+                "the caret is read for the window the Shell names"
+            assert 'debug accessibility: caret other window' in caret_diagnostic(7001), \
+                "another Shell window's caret is not read"
             command('h')
             command('H')
             command('b')
