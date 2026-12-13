@@ -1,0 +1,66 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Runs the desktop app's lint and type checks on every pull request to main, so an error in either is seen before
+# it merges rather than at the next release build. Both checks need no native build, so the dependencies are
+# installed without their install scripts. No secrets, no cache, read-only token; every action pinned to a full
+# commit SHA, with the same Node and npm as build-unsigned.yml.
+
+name: Pull request checks
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "v24.22.1"
+
+jobs:
+  lint-and-types:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+
+      - name: Check the Node version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies
+        shell: bash
+        working-directory: apps/desktop
+        run: npx --yes npm@11.19.1 ci --ignore-scripts
+
+      - name: Type check
+        shell: bash
+        working-directory: apps/desktop
+        run: npm run typecheck
+
+      - name: Lint
+        shell: bash
+        working-directory: apps/desktop
+        run: npm run lint
