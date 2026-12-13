@@ -53,15 +53,27 @@ class PortalHotkey {
             const bool chat = gesture.chatOpen; const auto tap = gesture.tapMaxDuration, window = gesture.doubleTapWindow;
             gesture = Gesture{}; gesture.chatOpen = chat; gesture.tapMaxDuration = tap; gesture.doubleTapWindow = window;
             installed = false; busy = false; modeHold = false; modeDown = false;
-            if (pending) { auto reply = std::move(pending); pending = {}; reply({{"installed", false}}, true); }
+            if (pending) { auto reply = std::move(pending); pending = {}; reply(tell(), true); }
         }
         void finish(bool success) {
             if (timeout) g_source_remove(timeout);
             timeout = 0; busy = false; installed = success;
             auto reply = std::move(pending); pending = {};
             if (!success) close();
-            output.send({{"event", "hotkeyInstallationChanged"}, {"installed", success}});
-            if (reply) reply({{"installed", success}}, true);
+            const auto value = tell();
+            if (reply) reply(value, true);
+        }
+        /** Whether the portal holds the chosen key, as the app reads it (ADR-DESK-069). */
+        nlohmann::json answer() const {
+            nlohmann::json value = {{"hotkey", choice}, {"held", installed}};
+            if (!installed) value["reason"] = "needsShortcutPermission";
+            return value;
+        }
+        /** Every answer goes out first as a hotkeyState event, which the app reads; returns it for the reply. */
+        nlohmann::json tell() {
+            const auto value = answer();
+            if (!choice.empty()) { auto event = value; event["event"] = "hotkeyState"; output.send(event); }
+            return value;
         }
         std::string token() { return "tabmail_" + std::to_string(g_random_int()); }
         void request(const char* method, GVariant* args, const std::string& token, Call done) {
@@ -155,8 +167,7 @@ class PortalHotkey {
                 });
         }
         void setup(std::string parent, Channel::Reply reply = {}) {
-            if (installed) { if (reply) reply({{"installed", true}}, true); return; }
-            if (busy) { if (reply) reply({{"installed", false}}, true); return; }
+            if (installed || busy) { const auto value = tell(); if (reply) reply(value, true); return; }
             busy = true; pending = std::move(reply); cancel = own(g_cancellable_new());
             timeout = g_timeout_add_seconds(180, [](gpointer data) -> gboolean {
                 auto self = static_cast<State*>(data); self->timeout = 0; self->finish(false); return G_SOURCE_REMOVE;
@@ -171,20 +182,20 @@ class PortalHotkey {
 public:
     PortalHotkey(Output& output, Gesture& gesture, std::function<void(Action)> action = {}) : state(std::make_shared<State>(output, gesture)) { state->action = std::move(action); }
     ~PortalHotkey() { state->close(); }
-    bool configure(const std::string& choice) {
+    /** Binds `choice` (setting it up in the background when it isn't yet); answers whether it is held now. */
+    nlohmann::json configure(const std::string& choice) {
         if (state->choice != choice) { state->close(); state->choice = choice; state->shortcut = "dictation-" + choice; }
-        state->setup(""); return state->installed;
+        if (!state->installed && !state->busy) state->setup("");
+        return state->tell();
     }
-    /** Unbinds the portal's keys while the Shell holds the dictation key. */
+    /** Unbinds the portal's keys while the Shell holds the dictation key, which answers for itself. */
     void disable() {
-        const bool was = state->installed;
         state->close(); state->choice.clear(); state->shortcut.clear();
-        if (was) state->output.send({{"event", "hotkeyInstallationChanged"}, {"installed", false}});
     }
     bool ready() const { return state->installed; }
     bool busy() const { return state->busy; }
     void authorize(std::string parent, Channel::Reply reply) {
-        if (state->choice.empty()) { reply({{"installed", false}}, true); return; }
+        if (state->choice.empty()) { reply({{"held", false}, {"reason", "needsShortcutPermission"}}, true); return; }
         if (state->busy && !state->pending) state->close(); // Supersede quiet restoration with the user's request.
         state->setup(std::move(parent), std::move(reply));
     }

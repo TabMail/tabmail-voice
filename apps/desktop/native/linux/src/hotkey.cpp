@@ -28,7 +28,7 @@ int main() {
             // Right Alt is a lone modifier, which the portal cannot bind; the Shell
             // extension holds it instead.
             if (key == "rightAlt") { portal.disable(); controls.setHotkey(true, std::move(reply)); }
-            else { controls.setHotkey(false); reply({{"installed", portal.configure(key)}}, true); }
+            else { controls.setHotkey(false); reply(portal.configure(key), true); }
         } else if (method == "requestHotkey") {
             const auto parent = params.value("parent", std::string{});
             if (!parent.empty() && (parent.size() > 32 || !parent.starts_with("x11:") || parent.size() == 4 ||

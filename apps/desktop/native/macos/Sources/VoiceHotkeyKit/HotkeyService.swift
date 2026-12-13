@@ -6,8 +6,10 @@ import Foundation
 import VoiceHelperSupport
 
 /// `voice-hotkey`'s requests, over `HelperChannel`:
-/// - `configure {hotkey, tapMaxDuration, doubleTapWindow}` (seconds) → `{installed}`: sets the
-///   gesture and (re)installs the tap; call it again once Accessibility is granted.
+/// - `configure {hotkey, tapMaxDuration, doubleTapWindow}` (seconds) → `{hotkey, held}`, with
+///   `reason: "needsAccessibility"` when not held (no event tap without the grant): sets the gesture
+///   and (re)installs the tap; call it again once Accessibility is granted. The same answer goes out
+///   first as a `{"event": "hotkeyState", …}`, which the app reads (ADR-DESK-069).
 /// - `dictationEnded` → `{}`: nothing listens hands-free (the dictation ended without the hotkey, or a
 ///   double tap's release found no dictation listening).
 /// - `setChatOpen {isOpen}` → `{}`: the chat window opened or closed (Escape closes it while open).
@@ -31,7 +33,9 @@ public enum HotkeyService {
             return await MainActor.run {
                 monitor.configure(PushToTalkGesture(hotkey: hotkey, tapMaxDuration: tapMaxDuration, doubleTapWindow: doubleTapWindow))
                 if !monitor.isInstalled { monitor.install() }
-                return ["installed": .bool(monitor.isInstalled)]
+                let answer = holdAnswer(hotkey: raw, held: monitor.isInstalled)
+                channel.emit("hotkeyState", answer)
+                return .object(answer)
             }
         }
         channel.on("dictationEnded") { _ in
@@ -44,5 +48,12 @@ public enum HotkeyService {
             return [:]
         }
         return monitor
+    }
+
+    /// Whether the tap holds `hotkey`, as `configure` answers it: with no tap, Accessibility isn't granted.
+    static func holdAnswer(hotkey: String, held: Bool) -> [String: JSON] {
+        var answer: [String: JSON] = ["hotkey": .string(hotkey), "held": .bool(held)]
+        if !held { answer["reason"] = .string("needsAccessibility") }
+        return answer
     }
 }

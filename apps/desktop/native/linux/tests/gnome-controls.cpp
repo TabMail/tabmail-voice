@@ -14,14 +14,19 @@ int main() {
     require(name && !error.value); g_variant_unref(name);
     auto info = g_dbus_node_info_new_for_xml(R"(<node><interface name="ai.tabmail.Voice.Caret"><method name="SetRecording"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetChatOpen"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetHotkey"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><signal name="Action"><arg type="s"/></signal></interface></node>)", &error.value); require(info);
     // SetRecording's states; SetChatOpen's and SetHotkey's, separately.
-    struct Calls { std::vector<bool> recording, chat, hotkey; } calls;
+    // `refuse`: how the Shell answers a request for Right Alt: 0 holds it; 1 says AltGr (its signal,
+    // then false, as the extension does); 2 refuses with no word (another helper's keys, a lock).
+    struct Calls { std::vector<bool> recording, chat, hotkey; int refuse = 0; } calls;
     auto& states = calls.recording;
-    const GDBusInterfaceVTable table{[](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* method, GVariant* args, GDBusMethodInvocation* call, gpointer data) {
+    const GDBusInterfaceVTable table{[](GDBusConnection* connection, const gchar*, const gchar*, const gchar*, const gchar* method, GVariant* args, GDBusMethodInvocation* call, gpointer data) {
         gboolean active; g_variant_get(args, "(b)", &active);
         auto calls = static_cast<Calls*>(data);
         const std::string name = method;
         (name == "SetChatOpen" ? calls->chat : name == "SetHotkey" ? calls->hotkey : calls->recording).push_back(active);
-        g_dbus_method_invocation_return_value(call, g_variant_new("(b)", true));
+        const bool refused = name == "SetHotkey" && active && calls->refuse != 0;
+        if (refused && calls->refuse == 1)
+            g_dbus_connection_emit_signal(connection, nullptr, "/ai/tabmail/Voice/Caret", "ai.tabmail.Voice.Caret", "Action", g_variant_new("(s)", "hotkeyUnavailable"), nullptr);
+        g_dbus_method_invocation_return_value(call, g_variant_new("(b)", !refused));
     }, nullptr, nullptr, {nullptr}};
     const auto registration = g_dbus_connection_register_object(bus.get(), "/ai/tabmail/Voice/Caret", info->interfaces[0], &table, &calls, nullptr, &error.value); require(registration);
     g_dbus_node_info_unref(info);
@@ -109,17 +114,17 @@ int main() {
         Output output; Gesture gesture; GnomeControls controls(output, gesture);
         std::optional<nlohmann::json> replied;
         controls.setHotkey(true, [&](nlohmann::json value, bool success) { require(success); replied = value; }); drain();
-        require(calls.hotkey == std::vector<bool>{true} && replied && (*replied)["installed"] == true);
+        require(calls.hotkey == std::vector<bool>{true} && replied && *replied == nlohmann::json({{"hotkey", "rightAlt"}, {"held", true}}));
         action("hotkeyUp");
         // The Shell couldn't hold Right Alt (AltGr on this layout) and let it go: the app is
-        // told, once, and it is no longer installed.
+        // told, once, that it is not held, and why.
         action("hotkeyUnavailable");
         action("hotkeyDown"); action("hotkeyDown");
         action("ready"); drain();
         require(calls.hotkey == std::vector<bool>({true, true}));
-        replied.reset();
-        controls.setHotkey(false, [&](nlohmann::json value, bool) { replied = value; }); drain();
-        require(calls.hotkey == std::vector<bool>({true, true, false}) && replied && (*replied)["installed"] == false);
+        // Let go, Right Alt is no longer this helper's to report: the key asked for next answers.
+        controls.setHotkey(false); drain();
+        require(calls.hotkey == std::vector<bool>({true, true, false}));
         action("hotkeyDown"); action("ready"); action("hotkeyUnavailable");
         require(calls.hotkey == std::vector<bool>({true, true, false}));
     }
@@ -143,7 +148,29 @@ int main() {
         action("ready");
         require(calls.chat.size() == chats + 2 && !calls.chat.back());
         require(calls.hotkey.size() == hotkeys + 2 && calls.hotkey.back());
+        // The Shell's reply reaches the controls before they end (it answers the app).
+        drain();
+    }
+    {
+        // The Shell refuses Right Alt as AltGr, saying so before its reply: the reply says why; then it
+        // refuses with no word, which is "taken".
+        calls.refuse = 1;
+        Output output; Gesture gesture; GnomeControls controls(output, gesture);
+        std::optional<nlohmann::json> replied;
+        controls.setHotkey(true, [&](nlohmann::json value, bool success) { require(success); replied = value; }); drain();
+        require(replied && *replied == nlohmann::json({{"hotkey", "rightAlt"}, {"held", false}, {"reason", "altGr"}}));
+        calls.refuse = 2;
+        action("ready"); drain();
+        calls.refuse = 0;
     }
     drain();
     g_dbus_connection_unregister_object(bus.get(), registration);
+    {
+        // No extension answers: GNOME integration is needed.
+        Output output; Gesture gesture; GnomeControls controls(output, gesture);
+        std::optional<nlohmann::json> replied;
+        controls.setHotkey(true, [&](nlohmann::json value, bool success) { require(success); replied = value; }); drain();
+        require(replied && *replied == nlohmann::json({{"hotkey", "rightAlt"}, {"held", false}, {"reason", "needsGnomeIntegration"}}));
+    }
+    drain();
 }

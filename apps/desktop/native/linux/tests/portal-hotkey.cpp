@@ -58,12 +58,14 @@ int main() {
     std::vector<Action> actions;
     PortalHotkey portal(output, gesture, [&](Action action) { actions.push_back(action); output.action(action); });
     g_timeout_add_seconds(8, [](gpointer) -> gboolean { std::_Exit(2); }, nullptr);
-    require(!portal.configure("F8"));
+    // Not held yet while the portal sets it up: the answer says so, and why (ADR-DESK-069).
+    const nlohmann::json notHeld = {{"hotkey", "F8"}, {"held", false}, {"reason", "needsShortcutPermission"}};
+    require(portal.configure("F8") == notHeld);
     while (portal.busy()) g_main_context_iteration(nullptr, true);
     require(!portal.ready() && fixture.binds == 1); // A new session must bind; ListShortcuts cannot restore it.
     const auto authorize = [&](bool expected) {
         bool replied = false;
-        portal.authorize("", [&](auto result, bool success) { require(success && result["installed"] == expected); replied = true; });
+        portal.authorize("", [&](auto result, bool success) { require(success && result == (expected ? nlohmann::json({{"hotkey", "F8"}, {"held", true}}) : notHeld)); replied = true; });
         while (!replied) g_main_context_iteration(nullptr, true);
         require(portal.ready() == expected);
     };
@@ -83,7 +85,7 @@ int main() {
     while (portal.ready()) g_main_context_iteration(nullptr, true);
     require(!gesture.active());
     const auto binds = fixture.binds;
-    require(!portal.configure("F8"));
+    require(portal.configure("F8") == notHeld);
     while (portal.busy()) g_main_context_iteration(nullptr, true);
     require(portal.ready() && fixture.binds == binds + 1); // Restarts bind the same saved IDs again.
     emit("Activated", 5000, "mode-F8");
@@ -111,8 +113,8 @@ int main() {
     emit("Activated", 6500, "cancel-F8");
     while (actions.size() == beforeClose) g_main_context_iteration(nullptr, true);
     require(actions.back() == Action::closeChat);
-    // Right Alt chosen instead: the portal's keys go, a dictation they started is cancelled, and
-    // the app is told once; letting go again tells it nothing.
+    // Right Alt chosen instead: the portal's keys go and a dictation they started is cancelled; the
+    // app hears nothing of F8 then (Right Alt answers for itself), nor when it is let go again.
     gesture.chatOpen = false;
     emit("Activated", 7000); while (!gesture.holding) g_main_context_iteration(nullptr, true);
     portal.disable();

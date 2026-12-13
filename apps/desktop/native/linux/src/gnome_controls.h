@@ -19,6 +19,8 @@ class GnomeControls {
     bool recording = false, chat = false;
     // Right Alt: wanted, held by the Shell for this helper, and down.
     bool hotkey = false, hotkeyInstalled = false, hotkeyDown = false;
+    // Why the Shell last let Right Alt go, when it said: "altGr". Cleared by each new request.
+    const char* refused = nullptr;
     uint64_t hotkeyGeneration = 0;
     static constexpr const char* path = "/ai/tabmail/Voice/Caret";
     static constexpr const char* interface = "ai.tabmail.Voice.Caret";
@@ -45,7 +47,7 @@ public:
                 // Right Alt can't be had: it is AltGr on this keyboard layout, and the Shell
                 // holds it no longer (or never did).
                 if (name == "hotkeyUnavailable") {
-                    if (self->hotkey) { self->installed(false); self->output.send({{"event", "hotkeyUnavailable"}}); }
+                    if (self->hotkey) { self->refused = "altGr"; self->hold(false, "altGr"); }
                     return;
                 }
                 // Another window took the focus while the chat window is open: the app may close it.
@@ -97,24 +99,25 @@ public:
         chat = open;
         call("SetChatOpen", open);
     }
-    /** Right Alt as the dictation key, held by the Shell instead of the portal. Replies, and
-     * reports a change, whether the Shell holds it. */
+    /** Right Alt as the dictation key, held by the Shell instead of the portal. Answers whether the
+     * Shell holds it, and reports each change (`hold`). Let go, it is no longer this helper's to
+     * report: the key the app asks for next answers for itself. */
     void setHotkey(bool wanted, Channel::Reply reply = {}) {
         if (hotkey && !wanted) {
             hotkey = false; ++hotkeyGeneration;
             call("SetHotkey", false);
             if (hotkeyDown) hotkeyChanged(false, false, true);
-            installed(false);
+            hotkeyInstalled = false;
         }
         hotkey = wanted;
         if (wanted) requestHotkey(std::move(reply));
-        else if (reply) reply({{"installed", false}}, true);
     }
     bool wantsHotkey() const { return hotkey; }
     void requestHotkey(Channel::Reply reply = {}) {
         struct Pending { GnomeControls* self; uint64_t visit; Channel::Reply reply; };
         auto pending = new Pending{this, ++hotkeyGeneration, std::move(reply)};
-        if (!bus) { installed(false); if (pending->reply) pending->reply({{"installed", false}}, true); delete pending; return; }
+        refused = nullptr;
+        if (!bus) { answer(false, "needsGnomeIntegration", std::move(pending->reply)); delete pending; return; }
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, "SetHotkey",
             g_variant_new("(b)", true), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
             250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
@@ -122,13 +125,17 @@ public:
                 Error error;
                 auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
                 gboolean held = false;
+                const bool answered = reply != nullptr;
                 if (reply) { g_variant_get(reply, "(b)", &held); g_variant_unref(reply); }
                 // These controls are gone; nothing is left to report to.
                 if (g_error_matches(error.value, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
                 auto self = pending->self;
-                // A missing or disabled extension, or another helper's keys, leave it not held.
-                if (pending->visit == self->hotkeyGeneration && self->hotkey) self->installed(held);
-                if (pending->reply) pending->reply({{"installed", self->hotkey && self->hotkeyInstalled}}, true);
+                // A missing or disabled extension (no reply) needs the integration. A refusal is AltGr
+                // when the Shell said so first (its signal comes before its reply); otherwise the Shell
+                // keeps the key for another helper, or the screen is locked.
+                if (pending->visit == self->hotkeyGeneration && self->hotkey)
+                    self->answer(held, !answered ? "needsGnomeIntegration" : self->refused ? self->refused : "taken", std::move(pending->reply));
+                else if (pending->reply) pending->reply(self->hotkeyAnswer(self->hotkeyInstalled, "taken"), true);
             }, pending);
     }
     void call(const char* method, bool active) {
@@ -142,10 +149,28 @@ public:
                 // Missing/disabled extension keeps the existing portal shortcuts.
             }, nullptr);
     }
-    void installed(bool held) {
+    /** Right Alt's hold as the app reads it (ADR-DESK-069): `reason` when not held. */
+    static nlohmann::json hotkeyAnswer(bool held, const char* reason) {
+        nlohmann::json value = {{"hotkey", "rightAlt"}, {"held", held}};
+        if (!held) value["reason"] = reason;
+        return value;
+    }
+    void tell(const nlohmann::json& value) {
+        auto event = value; event["event"] = "hotkeyState";
+        output.send(event);
+    }
+    /** A change the Shell made on its own (Right Alt let go as AltGr). */
+    void hold(bool held, const char* reason) {
         if (hotkeyInstalled == held) return;
         hotkeyInstalled = held;
-        output.send({{"event", "hotkeyInstallationChanged"}, {"installed", held}});
+        tell(hotkeyAnswer(held, reason));
+    }
+    /** A request's answer: told first as an event, which the app reads, then replied. */
+    void answer(bool held, const char* reason, Channel::Reply reply) {
+        hotkeyInstalled = held;
+        const auto value = hotkeyAnswer(held, reason);
+        tell(value);
+        if (reply) reply(value, true);
     }
     // The Shell reports Right Alt's press and its release; Shift at the press is agent mode.
     void hotkeyChanged(bool down, bool agent, bool force = false) {

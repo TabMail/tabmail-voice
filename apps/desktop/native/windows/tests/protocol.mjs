@@ -22,6 +22,8 @@ function press() {
 }
 const pending = new Map();
 const events = [];
+// The event written just before each reply: a hold's answer goes out as `hotkeyState` first.
+let lastEvent = null;
 let id = 0;
 let stderr = "";
 child.stderr.on("data", (chunk) => { stderr += chunk; });
@@ -31,12 +33,14 @@ lines.on("line", (line) => {
   const message = JSON.parse(line);
   if (typeof message.event === "string") {
     events.push(message.event);
+    lastEvent = message;
     return;
   }
   const completion = pending.get(message.id);
   assert.ok(completion, "every reply matches its request");
   pending.delete(message.id);
-  completion(message);
+  completion({ ...message, lastEvent });
+  lastEvent = null;
 });
 function request(method, params = {}) {
   id += 1;
@@ -54,8 +58,11 @@ const timeout = setTimeout(() => {
 }, 10_000);
 try {
   child.stdin.write("not JSON\n[]\n{\"method\":\"configure\"}\n");
+  // The hook holds the key: the answer goes out first as the hotkeyState event the app reads, then
+  // as the reply (ADR-DESK-069).
   const configured = await request("configure", { hotkey: "rightControl", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
-  assert.deepEqual(configured.result, { installed: true });
+  assert.deepEqual(configured.result, { hotkey: "rightControl", held: true });
+  assert.deepEqual(configured.lastEvent, { event: "hotkeyState", hotkey: "rightControl", held: true });
   // A click anywhere is told only while the chat window is open. Its hook runs before the click
   // reaches the window, and the helper writes in order, so a reply after the click comes after
   // anything the click told.
@@ -74,12 +81,14 @@ try {
   assert.equal(clicks(), 1, "a click told after the chat window closed");
   fixture.stdin.end();
   assert.deepEqual((await request("dictationEnded")).result, {});
-  assert.deepEqual((await request("configure", { hotkey: "rightAlt", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, { installed: true });
+  const rightAlt = await request("configure", { hotkey: "rightAlt", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
+  assert.deepEqual(rightAlt.result, { hotkey: "rightAlt", held: true });
+  assert.deepEqual(rightAlt.lastEvent, { event: "hotkeyState", hotkey: "rightAlt", held: true });
   assert.ok((await request("configure", { hotkey: "function", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).error);
   assert.ok((await request("configure", { hotkey: "rightControl", tapMaxDuration: -1, doubleTapWindow: 0.3 })).error);
   assert.ok((await request("setChatOpen", { isOpen: "yes" })).error);
   assert.ok((await request("unknown")).error);
-  assert.deepEqual((await request("configure", { hotkey: "rightControl", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, { installed: true });
+  assert.deepEqual((await request("configure", { hotkey: "rightControl", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, { hotkey: "rightControl", held: true });
   const exit = once(child, "exit");
   child.stdin.end();
   assert.deepEqual(await exit, [0, null], "EOF ends the helper");

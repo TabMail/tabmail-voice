@@ -155,10 +155,13 @@ try:
 
     # Right Alt is held by the Shell, not the portal, and asked for again there; F8 lets it go.
     timing = {'tapMaxDuration': 0.3, 'doubleTapWindow': 0.4}
-    assert hotkey.request('configure', {'hotkey': 'rightAlt', **timing})['result'] == {'installed': True}
-    assert state['hotkey'] == [True]
-    assert hotkey.request('requestHotkey')['result'] == {'installed': True}
-    assert state['hotkey'] == [True, True]
+    # Each answer goes out first as the hotkeyState event the app reads, then as the reply (ADR-DESK-069).
+    held = {'hotkey': 'rightAlt', 'held': True}
+    for method, params, calls in (('configure', {'hotkey': 'rightAlt', **timing}, [True]), ('requestHotkey', None, [True, True])):
+        reply = hotkey.request(method, params)
+        assert reply['result'] == held, reply
+        assert hotkey.messages[hotkey.messages.index(reply) - 1] == {'event': 'hotkeyState', **held}, hotkey.messages
+        assert state['hotkey'] == calls
     hotkey.request('configure', {'hotkey': 'F8', **timing})
     hotkey.until(lambda: state['hotkey'] == [True, True, False])
 
