@@ -27,10 +27,11 @@ interface = 'ai.tabmail.Voice.Caret'
 info = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="ai.tabmail.Voice.Caret">
 <method name="Version"><arg type="u" direction="out"/></method>
 <method name="Read"><arg type="s" direction="out"/></method>
+<method name="Focus"><arg type="t" direction="out"/><arg type="u" direction="out"/></method>
 <method name="SetRecording"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="SetHotkey"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <signal name="Action"><arg type="s"/></signal></interface></node>''')
-state = {'version': 5, 'rect': {'x': 120, 'y': 140, 'width': 1, 'height': 20},
+state = {'version': 5, 'rect': {'x': 120, 'y': 140, 'width': 1, 'height': 20}, 'focus': (77, 4242), 'reads': 0,
          'recording': False, 'owner': None, 'language': 'ko', 'language_calls': 0, 'hotkey': []}
 
 
@@ -38,7 +39,10 @@ def shell_call(_bus, sender, _path, _interface, method, args, invocation):
     if method == 'Version':
         invocation.return_value(GLib.Variant('(u)', (state['version'],)))
     elif method == 'Read':
+        state['reads'] += 1
         invocation.return_value(GLib.Variant('(s)', (json.dumps(state['rect']),)))
+    elif method == 'Focus':
+        invocation.return_value(GLib.Variant('(tu)', state['focus']))
     elif method == 'SetHotkey':
         state['hotkey'].append(args.unpack()[0])
         invocation.return_value(GLib.Variant('(b)', (True,)))
@@ -123,6 +127,17 @@ try:
     # Asked the moment the helper starts, as the app does at launch (#262).
     assert hotkey.request('gnomeIntegration')['result'] is True
     assert hotkey.request('caretAnchor')['result'] == state['rect']
+    # A hold's caret: the rectangle only while the Shell's focus window is the one the hold captured;
+    # another window in front, or none, answers nothing and the rectangle is not even read.
+    assert hotkey.request('caretAnchor', {'window': 77})['result'] == state['rect']
+    reads = state['reads']
+    assert hotkey.request('caretAnchor', {'window': 78})['result'] is None
+    state['focus'] = (0, 0)
+    assert hotkey.request('caretAnchor', {'window': 77})['result'] is None
+    assert state['reads'] == reads
+    state['focus'] = (77, 4242)
+    for window in (0, -1, 'x', 1.5, None):
+        assert 'error' in hotkey.request('caretAnchor', {'window': window}), f'window {window!r} is refused'
     # An extension loaded before an upgrade keeps running until the next login: not ready.
     for version in (1, 2, 4, 99):
         state['version'] = version

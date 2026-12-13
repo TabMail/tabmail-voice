@@ -30,7 +30,7 @@ const kinds = (calls: unknown[][]) => calls.map(([kind]) => kind);
 
 /** The field read is of the paste's own target, by the identity both programs share: the process on
  * macOS and Linux, the window's handle on Windows; on Linux the main helper's window token is mapped to
- * its process (`LinuxSystem.appOf`), since tokens are each process's own. */
+ * its captured process (`TargetWindows.appOf`), since tokens are each process's own. */
 test.each([
   ["darwin", "pid", 42],
   ["win32", "window", 42],

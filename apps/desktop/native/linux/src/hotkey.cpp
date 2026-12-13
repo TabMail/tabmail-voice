@@ -36,7 +36,9 @@ int main() {
             if (controls.wantsHotkey()) controls.requestHotkey(std::move(reply));
             else portal.authorize(parent, std::move(reply));
         } else if (method == "caretAnchor") {
-            gnomeCaret.read(std::move(reply));
+            if (params.contains("window") && (!params["window"].is_number_unsigned() || params["window"].get<uint64_t>() == 0))
+                throw std::runtime_error("invalid target");
+            gnomeCaret.read(params.contains("window") ? std::optional<uint64_t>(params["window"].get<uint64_t>()) : std::nullopt, std::move(reply));
         } else if (method == "gnomeIntegration") {
             gnomeCaret.integration(std::move(reply));
         } else if (method == "setRecording") {

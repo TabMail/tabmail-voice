@@ -139,11 +139,12 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
     });
   }
 
-  /** The caret anchor as the app asks it: the main helper's, then on Linux the Shell's, also where the
-   * main helper's request fails, as the app goes on to the Shell's then. */
+  /** The caret anchor as the app asks it, for the hold's window: the main helper's, then on Linux the
+   * Shell's, also where the main helper's request fails, as the app goes on to the Shell's then. */
   async function caretAnchor(front) {
-    const anchor = await helpers.main.request("caretAnchor", windows ? { window: front?.window } : {}).catch(() => null);
-    return anchor || !helpers.shell ? anchor : helpers.shell.request("caretAnchor");
+    const target = { window: front?.window };
+    const anchor = await helpers.main.request("caretAnchor", target).catch(() => null);
+    return anchor || !helpers.shell ? anchor : helpers.shell.request("caretAnchor", target);
   }
 
   /** Puts a caret in the new window until the screen reader reads it: a browser starts its
@@ -204,7 +205,8 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
               if (placed.selected !== want) throw new Error(`${key}: the page selected ${JSON.stringify(placed.selected)}, not ${JSON.stringify(want)}`);
               const screen = await readCaret(browser, documentLines, testCase);
               record(`${key} readScreen`, checkScreen(documentLines, testCase, screen));
-              const front = await helpers.main.request("frontmostApp");
+              // The window as the app captures it at key-down on Linux; the one in front on Windows.
+              const front = await helpers.main.request(windows ? "frontmostApp" : "captureTarget");
               const target = windows ? { window: front?.window } : { pid: front?.pid };
               const field = await settled(() => helpers.fieldReader.request("focusedFieldValue", { ...policy, ...target, maxLength: fieldMaxLength }), (reply) => checkField(documentLines, testCase, reply));
               record(`${key} focusedFieldValue`, checkField(documentLines, testCase, field));

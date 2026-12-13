@@ -55,9 +55,9 @@ int main() {
     g_dbus_node_info_unref(info);
     g_timeout_add_seconds(10, [](gpointer) -> gboolean { std::_Exit(2); }, nullptr);
     auto caret = std::make_unique<GnomeCaret>();
-    const auto read = [&] {
+    const auto read = [&](std::optional<uint64_t> window = std::nullopt) {
         bool done = false; JSON value;
-        caret->read([&](auto result, bool success) { require(success); value = result; done = true; });
+        caret->read(window, [&](auto result, bool success) { require(success); value = result; done = true; });
         while (!done) g_main_context_iteration(nullptr, true);
         return value;
     };
@@ -74,6 +74,15 @@ int main() {
     caret = std::make_unique<GnomeCaret>();
     require(integration() && fixture.calls == 2 && fixture.method == "Version");
     require(read() == JSON({{"x", -50}, {"y", 200}, {"width", 1}, {"height", 20}}) && fixture.calls == 3);
+    // A hold's caret: the Shell's rectangle only while its focus window is the window the hold captured
+    // (asked first); another window in front, or none, answers nothing, and the rectangle is not read.
+    fixture.window = 7000; fixture.pid = 4242;
+    require(read(7000) == JSON({{"x", -50}, {"y", 200}, {"width", 1}, {"height", 20}}) && fixture.calls == 5 && fixture.method == "Read");
+    require(read(7001).is_null() && fixture.calls == 6 && fixture.method == "Focus");
+    fixture.window = 0; fixture.pid = 0;
+    require(read(7000).is_null() && fixture.calls == 7 && fixture.method == "Focus");
+    // A Shell that cannot say which window is in front places nothing for the hold.
+    fixture.fail = true; require(read(7000).is_null() && fixture.method == "Focus"); fixture.fail = false;
     // A Shell still running an older extension (until the next login) is not ready.
     fixture.version = 3; require(!integration()); fixture.version = 4; require(!integration()); fixture.version = 5;
     fixture.fail = true; require(!integration()); fixture.fail = false;
@@ -186,8 +195,17 @@ int main() {
     require(g_get_monotonic_time() - before < 250000);
     fixture.pending.reset();
     bool done = false;
-    caret->read([&](auto result, bool success) { require(success && result.is_null()); done = true; });
+    caret->read(std::nullopt, [&](auto result, bool success) { require(success && result.is_null()); done = true; });
     while (!fixture.pending) g_main_context_iteration(nullptr, true);
+    caret.reset();
+    while (!done) g_main_context_iteration(nullptr, true);
+    fixture.pending.reset();
+    // A hold's caret whose window check is still pending at the helper's end is answered too.
+    caret = std::make_unique<GnomeCaret>();
+    done = false;
+    caret->read(7000, [&](auto result, bool success) { require(success && result.is_null()); done = true; });
+    while (!fixture.pending) g_main_context_iteration(nullptr, true);
+    require(fixture.method == "Focus");
     caret.reset();
     while (!done) g_main_context_iteration(nullptr, true);
     fixture.pending.reset();

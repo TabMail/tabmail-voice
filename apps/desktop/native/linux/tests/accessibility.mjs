@@ -40,9 +40,14 @@ function send(target, method, params) {
   return reply;
 }
 const request = (method, params = {}) => send(method === "readScreen" ? reader : method === "focusedFieldValue" ? fieldReader : helper, method, params);
-// A field is read by the process of the window pasted into, as the main helper names it: window tokens
-// are each process's own, so the two programs share the process.
-const fieldTarget = async () => (await send(helper, "frontmostApp", {})).result.pid;
+// A field is read by the process of the window pasted into, as the main helper's key-down capture
+// names it: window tokens are each process's own, so the two programs share the process.
+const fieldTarget = async () => (await send(helper, "captureTarget", {})).result.pid;
+/** The helpers' debug lines written since `from` (a length of `diagnostic`), once `line` shows. */
+async function diagnosticSince(from, line) {
+  for (let i = 0; i < 20 && !diagnostic.slice(from).includes(line); ++i) await delay(25);
+  return diagnostic.slice(from);
+}
 const fixture = spawn("/usr/bin/python3", [process.argv[3]], {
   env: { ...process.env, GDK_BACKEND: "wayland", GIO_LAUNCHED_DESKTOP_FILE: desktopFile },
   stdio: ["pipe", "pipe", "pipe"],
@@ -66,7 +71,7 @@ async function context() {
     lastKind = reply.error ? "error" : reply.result === null ? "refused" : "other app";
     await delay(100);
   }
-  const target = await request("frontmostApp");
+  const target = await request("captureTarget");
   throw new Error(`fixture context unavailable (${lastKind}, target=${Boolean(target.result)}); native diagnostics: ${diagnostic}`);
 }
 try {
@@ -113,10 +118,21 @@ try {
   for (const wholeWindow of ["yes", 1, null]) {
     assert.ok((await send(reader, "readScreen", { ...policy, wholeWindow })).error, `whole window ${JSON.stringify(wholeWindow)} is refused`);
   }
-  const helperTarget = (await request("frontmostApp")).result.window;
+  const helperTarget = (await request("captureTarget")).result.window;
   assert.ok(Number.isSafeInteger(helperTarget) && helperTarget > 0);
   const target = await fieldTarget();
   assert.equal(target, fixture.pid, "the main helper names the app in front by its process");
+  // A hold's caret is the captured window's alone: asked for another window, the caret is not read.
+  let from = diagnostic.length;
+  const held = await request("caretAnchor", { window: helperTarget });
+  assert.ok(!held.error, "the captured window's caret is asked");
+  assert.ok(!(await diagnosticSince(from, "debug accessibility: caret ")).includes("caret other window"), "the captured window is the target");
+  from = diagnostic.length;
+  assert.equal((await request("caretAnchor", { window: helperTarget + 1 })).result, null, "another window's caret is not given");
+  assert.ok((await diagnosticSince(from, "caret other window")).includes("debug accessibility: caret other window"), "another window is not the target");
+  for (const window of [0, -1, "1", 1.5, null])
+    assert.ok((await request("caretAnchor", { window })).error, `window ${JSON.stringify(window)} is refused`);
+  assert.equal((await send(helper, "frontmostApp", {})).error?.message, "native request failed", "the main helper no longer names the window in front apart from a capture");
   assert.equal((await request("focusedFieldValue", { ...policy, pid: target, maxLength: 20000 })).result.value, "Synthetic field content");
   // Only the app pasted into is read: another process, or a window token (each process's own), reads nothing.
   for (const named of [{ pid: target + 1 }, { pid: -target }, { pid: String(target) }, { window: helperTarget }, {}])
@@ -141,7 +157,7 @@ try {
   assert.ok(!JSON.stringify(read).includes("synthetic-password-must-not-be-read"));
   const passwordTarget = await fieldTarget();
   assert.equal(passwordTarget, target, "changing fields keeps the original app");
-  assert.equal((await request("frontmostApp")).result.window, helperTarget, "changing fields keeps the original window target");
+  assert.equal((await request("captureTarget")).result.window, helperTarget, "changing fields keeps the original window target");
   assert.deepEqual((await request("focusedFieldValue", { ...policy, pid: passwordTarget, maxLength: 20000 })).result, { value: null });
   await command({ kind: "entry", text: "password: syntheticvalue123" });
   read = await context();
@@ -158,9 +174,9 @@ try {
   // The main helper reads neither the screen nor the field, and each reader nothing else.
   assert.equal((await send(helper, "readScreen", policy)).error?.message, "native request failed", "the main helper reads no screen");
   assert.equal((await send(helper, "focusedFieldValue", { ...policy, window: helperTarget, maxLength: 20000 })).error?.message, "native request failed", "the main helper reads no field");
-  for (const method of ["caretAnchor", "insert", "focusedFieldValue", "frontmostApp", "microphoneStart", "appInfo"])
+  for (const method of ["caretAnchor", "insert", "focusedFieldValue", "captureTarget", "microphoneStart", "appInfo"])
     assert.equal((await send(reader, method, {})).error?.message, "native request failed", `the screen reader does no ${method}`);
-  for (const method of ["caretAnchor", "insert", "readScreen", "frontmostApp", "microphoneStart", "appInfo"])
+  for (const method of ["caretAnchor", "insert", "readScreen", "captureTarget", "microphoneStart", "appInfo"])
     assert.equal((await send(fieldReader, method, {})).error?.message, "native request failed", `the field reader does no ${method}`);
   const exits = [once(helper.child, "exit"), once(reader.child, "exit"), once(fieldReader.child, "exit")];
   helper.child.stdin.end(); reader.child.stdin.end(); fieldReader.child.stdin.end();

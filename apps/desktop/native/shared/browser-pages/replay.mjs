@@ -78,14 +78,14 @@ export async function replayAll({ recordings, startHelpers, write, times = timin
       let front = null;
       for (let tries = 0; tries < times.front && typeof front?.pid !== "number"; ++tries) {
         if (tries) await wait(times.retry);
-        front = await ask(helpers.main, "frontmostApp", {});
+        front = await ask(helpers.main, "captureTarget", {});
       }
-      if (typeof front?.pid !== "number") throw new ReplayError("the main helper never named the app in front");
+      if (typeof front?.pid !== "number") throw new ReplayError("the main helper never named the window in front");
       const screen = await ask(helpers.reader, "readScreen", { ...policy, read: 1 });
       const field = await ask(helpers.fieldReader, "focusedFieldValue", { ...policy, pid: front.pid, maxLength: fieldMaxLength });
       // The main helper's anchor alone: the Shell's input-method caret, which the live run takes
       // where the main helper gives none, is not in a recording.
-      const anchor = await ask(helpers.main, "caretAnchor", {});
+      const anchor = await ask(helpers.main, "caretAnchor", { window: front.window });
       return { screen, field, anchor };
     } finally {
       helpers.stop();
