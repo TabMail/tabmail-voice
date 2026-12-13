@@ -138,6 +138,10 @@ describe("what a recorded key types", () => {
     ["gnome", "gnome:44:2:0", 2, "j", null],
     ["gnome", "gnome:44:4:0", 4, "J", "J"],
     ["gnome", "gnome:44:12:0", 12, "J", null],
+    // Control alone: a digit keeps its character through the OS's translation, and still types nothing.
+    ["macos", "macos:18:1", 1, "1", null],
+    ["windows", "windows:49:2:0:1", 1, "1", null],
+    ["gnome", "gnome:10:1:0", 1, "1", null],
   ] as const)("on %s, %s says it types %s only with modifiers that type text", (holder, binding, modifiers, typed, kept) => {
     expect(types(holder, binding, modifiers, typed)).toBe(kept);
   });
@@ -162,7 +166,8 @@ describe("the shortcut lists name keys as recordings name them", () => {
     expect(config.reservedShortcuts[holder]).toEqual(keys.map((key) => recordedKeyName(holder, key)));
   });
 
-  // GNOME names a Control chord's letter by its place on a US keyboard (X key codes), the others by its label.
+  // With no `types` given, GNOME names a Control chord's letter by its place on a US keyboard (X key codes); the
+  // others name it by its label.
   const gnomeLetters: Record<string, number> = { A: 38, C: 54, F: 41, N: 57, O: 32, P: 33, Q: 24, S: 39, T: 28, V: 55, W: 25, X: 53, Y: 29, Z: 52 };
   test.each([["macos", 8], ["windows", 1], ["gnome", 1]] as const)("%s's common app shortcuts", (holder, modifiers) => {
     for (const shortcut of config.knownAppShortcuts[holder]) {
