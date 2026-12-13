@@ -54,7 +54,6 @@ export class TargetWindows {
   async capture(): Promise<number | null> {
     const handle = ++this.sequence;
     this.current = null;
-    this.placedCaret = null;
     if (this.placing !== null) clearTimeout(this.placing.timer);
     this.placing = { sequence: handle, started: performance.now(), timer: setTimeout(() => this.placed(handle, null, "no answer in time"), config.caretPlacingTimeout) };
     let target: NativeTargetWindow | null;

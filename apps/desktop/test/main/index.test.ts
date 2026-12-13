@@ -1561,6 +1561,73 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.overlay?.updates.at(-1)).toEqual(["listening", false]);
   });
 
+  /** While the hold's caret is still unknown, the overlay and its page see the hold as arming (nothing
+   * shown yet); once placed, the phase it held back reaches both, at the caret. A hold that ended
+   * before it was placed shows as it is and is not shown again by the late caret, and a follow-up under
+   * the chat window is never held back. */
+  test("a hold shows as arming until its caret is known, then as it is", async () => {
+    await launch("darwin");
+    const controller = app.controller!;
+    const overlay = app.overlay!;
+    const pushed: string[] = [];
+    app.listeners.set("voice:state", [
+      (_event, name, state) => { if (name === "overlay") pushed.push((state as { phase: { kind: string } }).phase.kind); },
+    ]);
+    const overlayPhase = () => (app.handlers.get(channels.getState)?.({}, "overlay") as { phase: { kind: string } }).phase.kind;
+    const mac = app.helpers.get("voice-macos")!;
+    const pause = async () => { for (let i = 0; i < 16; i++) await new Promise<void>(queueMicrotask); };
+    /** A key-down whose caret answers only when told to. */
+    const hold = async () => {
+      const caret = deferred<Rect | null>();
+      mac.replies.set("caretAnchor", caret.promise);
+      void app.frontmostApp!();
+      await pause();
+      return caret;
+    };
+    const phase = (kind: string) => {
+      controller.phase = { kind };
+      controller.onPhaseChange?.({ kind });
+    };
+
+    const listening = await hold();
+    phase("listening");
+    expect(overlay.updates.at(-1)).toEqual(["arming", false]);
+    expect(overlayPhase()).toBe("arming");
+    expect(overlay.caret()).toBeNull();
+    pushed.length = 0;
+    listening.resolve({ x: 200, y: 300, width: 1, height: 20 });
+    await pause();
+    expect(overlay.updates.at(-1)).toEqual(["listening", false]);
+    expect(overlayPhase()).toBe("listening");
+    expect(pushed).toEqual(["listening"]);
+    expect(overlay.caret()).toEqual({ x: 200, y: 300, width: 1, height: 20 });
+
+    for (const ended of ["idle", "failed"]) {
+      const late = await hold();
+      phase("listening");
+      phase(ended);
+      expect(overlay.updates.at(-1)).toEqual([ended, false]);
+      expect(overlayPhase()).toBe(ended);
+      const updates = overlay.updates.length;
+      pushed.length = 0;
+      late.resolve({ x: 10, y: 10, width: 1, height: 20 });
+      await pause();
+      expect(overlay.updates).toHaveLength(updates);
+      expect(pushed).toEqual([]);
+    }
+
+    controller.chat = {};
+    const followUp = await hold();
+    phase("listening");
+    expect(overlay.updates.at(-1)).toEqual(["listening", true]);
+    expect(overlayPhase()).toBe("listening");
+    const updates = overlay.updates.length;
+    followUp.resolve(null);
+    await pause();
+    expect(overlay.updates).toHaveLength(updates);
+    controller.chat = null;
+  });
+
   /** Each hold is the next time the overlay is needed: as it starts (arming), a page that died since
    * the last hold is loaded again, before the overlay is placed for it; no other phase asks. */
   test("each hold asks for a dead overlay page to be loaded again", async () => {
@@ -3990,7 +4057,6 @@ test.each(["blocks", "recovers"] as const)("shell event %s placement while the h
   const helper = app.helpers.get("voice-windows");
   expect(helper).toBeDefined();
   if (!helper) return;
-  helper.replies.set("frontmostApp", { window: 42 });
   helper.replies.set("caretAnchor", null);
   const captured = app.overlay as unknown as {
     caret: () => Rect | null;
@@ -4039,7 +4105,6 @@ test.each(["initial shell state", "failed close refresh", "helper restart"])("pl
   await launch("win32");
   const helper = app.helpers.get("voice-windows")!;
   const area = { x: 0, y: 0, width: 1440, height: 900 };
-  helper.replies.set("frontmostApp", { window: 42 });
   helper.replies.set("caretAnchor", { x: 100, y: 100, width: 1, height: 20 });
   const captured = app.overlay as unknown as { caret: () => Rect | null; place: (area: Rect) => Rect | null; refreshPlacement: () => void };
   let visible = false;
@@ -4092,7 +4157,6 @@ test.each(["initial shell state", "failed close refresh", "helper restart"])("pl
 test.each(["darwin", "win32"] as const)("ready %s caret is asked of the captured target and placed there", async (platform) => {
   await launch(platform);
   const helper=app.helpers.get(platform === "win32" ? "voice-windows" : "voice-macos")!;
-  helper.replies.set("frontmostApp", platform === "win32" ? {} : {pid:42});
   const caret={x:500,y:300,width:1,height:20};
   helper.replies.set("caretAnchor",caret);
   const shellReply=Promise.withResolvers<Rect[]>();
@@ -4122,7 +4186,6 @@ test("overlapping shell close must finish with recovered placement", async()=>{
   await launch("win32");
   const helper=app.helpers.get("voice-windows")!;
   const area={x:0,y:0,width:1440,height:900};
-  helper.replies.set("frontmostApp",{window:42});
   helper.replies.set("caretAnchor",null);
   const captured=app.overlay as unknown as {caret:()=>Rect|null;place:(area:Rect)=>Rect|null;refreshPlacement:()=>void};
   let visible=false;let bounds={x:0,y:0,width:1,height:1};const states:boolean[]=[];
@@ -4172,7 +4235,6 @@ test.each([null,{},Array(17).fill({x:0,y:0,width:1,height:1}),[null],[{x:NaN,y:0
 test("slow shell geometry must not withhold an immediately available caret", async () => {
   await launch("win32");
   const helper = app.helpers.get("voice-windows")!;
-  helper.replies.set("frontmostApp", { window: 42 });
   helper.replies.set("caretAnchor", { x: 500, y: 300, width: 1, height: 20 });
   const shellReply = Promise.withResolvers<Rect[]>();
   helper.replies.set("shellExclusionBounds", shellReply.promise);
@@ -4201,9 +4263,8 @@ test("slow shell geometry must not withhold an immediately available caret", asy
 test.each(["rejected", "malformed", "no foreground"])("key-down refresh %s preserves usable state", async scenario => {
   await launch("win32");
   const helper = app.helpers.get("voice-windows")!;
-  helper.replies.set("frontmostApp", scenario === "no foreground" ? null : { window: 42 });
   const caret = { x: 800, y: 300, width: 1, height: 20 };
-  helper.replies.set("caretAnchor", scenario === "no foreground" ? null : caret);
+  helper.replies.set("caretAnchor", caret);
   const captured = app.overlay as unknown as { caret: () => Rect | null; place: (area: Rect) => Rect | null; refreshPlacement: () => void };
   const area = { x: 0, y: 0, width: 1440, height: 900 };
   helper.replies.set("shellExclusionBounds", [{ x: 0, y: 0, width: 400, height: 900 }]);
@@ -4211,16 +4272,21 @@ test.each(["rejected", "malformed", "no foreground"])("key-down refresh %s prese
   await vi.waitFor(() => expect(captured.place(area)).toEqual({ x: 424, y: 0, width: 1016, height: 900 }));
   const saved = captured.place(area);
   const reply = Promise.withResolvers<Rect[]>();
-  helper.replies.set("shellExclusionBounds", scenario === "malformed" ? [null] : scenario === "no foreground" ? [] : reply.promise);
+  helper.replies.set("shellExclusionBounds", scenario === "malformed" ? [null] : reply.promise);
+  // No window in front: nothing captured, so no caret or geometry is asked and the hold is placed at
+  // once, at the pointer, with the geometry it had.
+  if (scenario === "no foreground") helper.replies.set("captureTarget", null);
   await captureAndPlace();
   if (scenario === "rejected") reply.reject(new Error("synthetic failure"));
   expect(captured.caret()).toEqual(scenario === "no foreground" ? null : caret);
   await new Promise(resolve => setTimeout(resolve, 0));
-  expect(captured.place(area)).toEqual(scenario === "no foreground" ? area : saved);
+  expect(captured.place(area)).toEqual(saved);
+  expect(helper.requests.filter(r => r.method === "caretAnchor")).toHaveLength(scenario === "no foreground" ? 0 : 1);
+  helper.replies.set("captureTarget", { window: 42, pid: 42 });
   helper.replies.set("shellExclusionBounds", []);
   await captureAndPlace();
   await vi.waitFor(() => expect(captured.place(area)).toEqual(area));
-  expect(helper.requests.filter(r => r.method === "shellExclusionBounds")).toHaveLength(3);
+  expect(helper.requests.filter(r => r.method === "shellExclusionBounds")).toHaveLength(scenario === "no foreground" ? 2 : 3);
   expect(app.clipboard).toEqual([]);
   expect(helper.requests.some(r => r.method === "insert" || r.method === "readScreen")).toBe(false);
 });
@@ -4228,7 +4294,6 @@ test.each(["rejected", "malformed", "no foreground"])("key-down refresh %s prese
 test("an old shell reply cannot revive a canceled hold or overwrite newer geometry", async () => {
   await launch("win32");
   const helper = app.helpers.get("voice-windows")!;
-  helper.replies.set("frontmostApp", { window: 42 });
   helper.replies.set("caretAnchor", { x: 800, y: 300, width: 1, height: 20 });
   const captured = app.overlay as unknown as { caret: () => Rect | null; place: (area: Rect) => Rect | null; refreshPlacement: () => void };
   let visible = false; let bounds = { x: 0, y: 0, width: 1, height: 1 };

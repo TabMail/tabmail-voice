@@ -369,8 +369,9 @@ function launch(): void {
     },
   };
 
-  // A hold's pill goes to the caret of the target its key-down captured, asked with that target, never
-  // of whatever is in front later (Voice's own window, or an app clicked meanwhile).
+  // A hold's pill goes to the caret of the target its key-down captured, asked with that target on macOS
+  // and Windows (never of whatever is in front later: Voice's own window, or an app clicked meanwhile);
+  // Linux still asks the focused element.
   const targetWindows = new TargetWindows(nativeHelper, screenReader, process.platform, (target) => {
     if (system instanceof LinuxSystem) return system.caretAnchor();
     if (system instanceof WindowsSystem) {
@@ -516,11 +517,17 @@ function launch(): void {
     return states[name]();
   }
 
+  /** A hold still being placed shows as arming, unless the chat window is open: a follow-up's pill
+   * goes where the chat is, whatever the caret. */
+  function placingWithoutChat(): boolean {
+    return targetWindows.isPlacing && controller.chat === null;
+  }
+
   function overlayState(): OverlayState {
     return {
       overlayPlacement: overlay.overlayPlacement,
       reveal: overlay.reveal,
-      phase: shownPhase(controller.phase, targetWindows.isPlacing),
+      phase: shownPhase(controller.phase, placingWithoutChat()),
       mode: controller.mode,
       level: controller.level,
       isHearing: controller.isHearing,
@@ -978,7 +985,7 @@ function launch(): void {
   controller.onPhaseChange = (phase) => {
     // A hold is the next time the overlay is needed: a page that died since the last one loads again.
     if (phase.kind === "arming") windows.reloadDeadOverlay();
-    overlay.update(shownPhase(phase, targetWindows.isPlacing), controller.chat !== null);
+    overlay.update(shownPhase(phase, placingWithoutChat()), controller.chat !== null);
     tray.update();
     updater?.appIsFree();
     switch (phase.kind) {
@@ -995,7 +1002,7 @@ function launch(): void {
   };
   controller.onChatChange = (isOpen) => {
     setChatOpen(isOpen);
-    overlay.update(shownPhase(controller.phase, targetWindows.isPlacing), isOpen);
+    overlay.update(shownPhase(controller.phase, placingWithoutChat()), isOpen);
     updater?.appIsFree();
   };
   controller.onNothingListening = endHandsFree;
@@ -1008,8 +1015,8 @@ function launch(): void {
   overlay.onPlace = () => windows.push("overlay");
   // The hold's place is known: the phase it held back shows now, there.
   targetWindows.onPlaced = () => {
-    // A hold that already ended was never held back.
-    if (isResting(controller.phase)) return;
+    // A hold that already ended, or one under the chat window, was never held back.
+    if (isResting(controller.phase) || controller.chat !== null) return;
     overlay.update(controller.phase, controller.chat !== null);
     windows.push("overlay");
   };

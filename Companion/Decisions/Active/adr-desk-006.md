@@ -231,16 +231,22 @@ the overlay then had to work out which hold an answer belonged to in each of its
 key-down capture (`TargetWindows.capture`) also asks the caret of the target it captured (`caretOf`:
 `caretAnchor {pid}` on macOS, `caretAnchor {window}` on Windows; Linux still asks the focused element,
 its target check to follow), and the hold is placing until that caret answers or
-`caretPlacingTimeout` from the capture passes. The overlay reads that caret and looks nothing up. One
+`caretPlacingTimeout` from the capture passes. The overlay reads that caret, only while a hold is
+under way (from its arming to the next idle: a message with no hold, such as a hotkey refused before
+any capture, shows at the pointer, never at the last hold's caret), and looks nothing up. One
 gate in `main/index.ts` (`shownPhase`) gives the overlay and its page `arming` while a hold that has
-not ended is placing, and the phase it held back once placed (`TargetWindows.onPlaced`); the
-dictation itself (microphone, tips, paste) follows the real phase. `frontmostApp` left `voice-macos`.
+not ended is placing, and the phase it held back once placed (`TargetWindows.onPlaced`); a follow-up
+under the open chat window is not held back (it shows where the chat is). The dictation itself
+(microphone, tips, paste) follows the real phase. `frontmostApp` left `voice-macos`.
 Trade-offs: under load the pill shows when its place is known, at most `caretPlacingTimeout` after
 key-down (then at the pointer), not always at `minimumHoldDuration`; a short hold placed after its
 release goes from `arming` to `transcribing`; Windows and Linux ask the caret one round trip later
 (after the capture answers). A closed overlay window ignores later updates (`OverlayWindowController.update`).
 Tests: `main/native/targetWindow.test.ts` (placing until the captured target's caret answers; none,
-an error or the timeout place it without one; a newer capture supersedes; no target places at once),
-`main/overlayWindow.test.ts` (`shownPhase`; a caret known later cannot move a shown pill or its chat;
-a closed window ignores updates), `main/index.test.ts` (each platform asks the captured target's caret,
-macOS without `frontmostApp`).
+an error or the timeout place it without one; a newer capture supersedes, and an older hold's late
+answers never place the newer one; no target places at once), `main/overlayWindow.test.ts`
+(`shownPhase`; a caret known later cannot move a shown pill or its chat; a failure with no hold shows
+at the pointer; a closed window ignores updates), `main/index.test.ts` (a hold shows as arming until
+placed, then its phase, pushed; one that ended first, or a follow-up under the chat, is not held back;
+each platform asks the captured target's caret, macOS without `frontmostApp`; no window in front asks
+nothing).

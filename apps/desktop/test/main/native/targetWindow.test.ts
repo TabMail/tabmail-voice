@@ -185,6 +185,59 @@ test("a newer hold's capture supersedes the older: the older caret never becomes
   expect(placed).toHaveBeenCalledOnce();
 });
 
+/** The older hold's answers come while the newer hold is still being placed: none of them places it.
+ * Its caret, its capture finding no target, and its capture failing all leave the newer hold placing,
+ * with no place and no word, until the newer hold's own caret answers. */
+test("an older hold's late answers never place the newer hold still being placed", async () => {
+  const older = deferred<Rect | null>();
+  const fresh: Rect = { x: 800, y: 200, width: 1, height: 20 };
+  const caretOf = vi.fn().mockImplementationOnce(() => older.promise).mockImplementationOnce(() => deferred<Rect | null>().promise);
+  const { targets, replies } = setup("win32", caretOf);
+  const placed = vi.fn();
+  targets.onPlaced = placed;
+  const stillPlacing = () => {
+    expect(targets.isPlacing).toBe(true);
+    expect(targets.caret).toBeNull();
+    expect(placed).not.toHaveBeenCalled();
+  };
+
+  await targets.capture();
+  await targets.capture();
+  older.resolve(caret);
+  await Promise.resolve(); await Promise.resolve();
+  stillPlacing();
+
+  // An older capture still waiting for its target, superseded by a newer one: its answer, none or a
+  // failure, does not place the newest.
+  const slowTarget = deferred<unknown>();
+  replies.set("captureTarget", slowTarget.promise);
+  const noTarget = targets.capture();
+  replies.set("captureTarget", deferred<unknown>().promise);
+  void targets.capture();
+  slowTarget.resolve(null);
+  expect(await noTarget).toBeNull();
+  stillPlacing();
+
+  let fail: (error: Error) => void = () => undefined;
+  replies.set("captureTarget", new Promise((_resolve, reject) => { fail = reject; }));
+  const failed = targets.capture();
+  const newest = deferred<unknown>();
+  replies.set("captureTarget", newest.promise);
+  const last = targets.capture();
+  fail(new Error("synthetic"));
+  await expect(failed).rejects.toThrow("synthetic");
+  stillPlacing();
+
+  const newestCaret = deferred<Rect | null>();
+  caretOf.mockImplementationOnce(() => newestCaret.promise);
+  newest.resolve({ window: 42, pid: 123 });
+  await last;
+  stillPlacing();
+  newestCaret.resolve(fresh);
+  await vi.waitFor(() => expect(placed).toHaveBeenCalledOnce());
+  expect(targets.caret).toEqual(fresh);
+});
+
 test("a capture that finds no target places the hold at once, asking no caret", async () => {
   const caretOf = vi.fn(async () => caret);
   const { targets, replies } = setup("linux", caretOf);

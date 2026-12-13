@@ -433,6 +433,32 @@ describe("OverlayWindowController", () => {
     expect(overlay.opacity()).toBe(1);
   });
 
+  /** A message shown with no hold under way (a hotkey refused before any capture: signed out, a
+   * permission lost) shows at the pointer, as with no hold ever made, never at the caret of the last
+   * hold, which may be in a window long gone; a failure inside a hold stays where its pill was. */
+  test("a failure with no hold under way shows at the pointer, not at the last hold's caret", async () => {
+    const failure = { kind: "failed", message: "Failed." } as const;
+    const fresh = recordingWindow();
+    new OverlayWindowController(fresh.window, () => null).update(failure);
+    const atPointer = fresh.bounds();
+
+    const caret: Rect = { x: 400, y: 500, width: 1, height: 16 };
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => caret);
+    controller.update({ kind: "arming" });
+    controller.update({ kind: "listening" });
+    const atCaret = overlay.bounds();
+    expect(atCaret).not.toEqual(atPointer);
+    controller.update(failure);
+    expect(overlay.bounds()).toEqual(atCaret);
+
+    controller.update({ kind: "idle" });
+    await vi.waitFor(() => expect(overlay.visible()).toBe(false), { timeout: config.overlayDismissDuration * 4 });
+    controller.update(failure);
+    expect(overlay.visible()).toBe(true);
+    expect(overlay.bounds()).toEqual(atPointer);
+  });
+
   /** Where the pill of the hold under way is, for the paste history to open by (ADR-DESK-043): at
    * the caret, as placed; the pointer's once the hold is over, or before its caret is found. */
   test("the pill's place is the caret's while a hold shows, else the pointer's", async () => {

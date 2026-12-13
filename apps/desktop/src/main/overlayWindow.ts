@@ -38,6 +38,9 @@ export class OverlayWindowController {
   get overlayPlacement(): OverlayState["overlayPlacement"] { return this.standalone?.placement; }
   private requestedChat = false;
   private requestedPill = false;
+  /** A hold is under way: from its arming to the next idle. Only its caret places the overlay; the
+   * last hold's caret is no place for a message shown without one (a failure before any hold). */
+  private holding = false;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   /** The overlay last opened above the caret's line (`opensUpward`), which the view places its tip
    * by (`tipGoesAbove`). */
@@ -125,7 +128,7 @@ export class OverlayWindowController {
    * does (ADR-DESK-043). */
   get pillPlace(): { pill: Point; workArea: Rect; bubblesUnder: boolean } {
     // No hold under way: the last hold's caret is not this place.
-    const anchor = this.anchor ?? (this.phase.kind === "idle" ? null : this.caret()) ?? this.pointer();
+    const anchor = this.anchor ?? this.holdCaret() ?? this.pointer();
     const workArea = this.workArea(anchor);
     return { pill: pillPosition(anchor, workArea), workArea, bubblesUnder: bubblesFitUnder(anchor, config.pillHeight, workArea) };
   }
@@ -145,6 +148,8 @@ export class OverlayWindowController {
   update(phase: Phase, chatOpen = false): void {
     // Closed at quit, or for Restart to Update, while a hold's late phase or place still arrives.
     if (this.window.isDestroyed()) return;
+    if (phase.kind === "arming") this.holding = true;
+    else if (phase.kind === "idle") this.holding = false;
     this.requestedChat = chatOpen;
     this.requestedPill = phase.kind !== "idle" && phase.kind !== "arming";
     this.phase = phase;
@@ -291,7 +296,7 @@ export class OverlayWindowController {
    * spoken over, or the pointer where it was then without one (`pillPosition`, as `position` placed
    * it). */
   private showChat(): void {
-    const anchor = this.anchor ?? this.caret() ?? this.pointer();
+    const anchor = this.anchor ?? this.holdCaret() ?? this.pointer();
     if (!this.hasPlacementArea(anchor)) { this.window.hide(); return; }
     const workArea = this.workArea(anchor);
     if (this.standalone === null) this.position();
@@ -363,7 +368,7 @@ export class OverlayWindowController {
   }
 
   private show(): void {
-    if (!this.hasPlacementArea(this.anchor ?? this.caret() ?? this.pointer())) { this.window.hide(); return; }
+    if (!this.hasPlacementArea(this.anchor ?? this.holdCaret() ?? this.pointer())) { this.window.hide(); return; }
     // Shown afresh, or placed again before the page drew it: transparent until the page has drawn
     // this placing (`drawn`), so it never shows the last frame it held.
     if (!this.window.isVisible() || this.chatClosing || this.awaitingDrawing) {
@@ -378,7 +383,7 @@ export class OverlayWindowController {
 
   private position(): void {
     // Without a caret (the app doesn't expose one), gather at the mouse pointer.
-    const anchor = this.anchor ?? this.caret() ?? this.pointer();
+    const anchor = this.anchor ?? this.holdCaret() ?? this.pointer();
     // Where it was placed, for the chat window to open there even if the pointer moves meanwhile.
     this.anchor = anchor;
     const workArea = this.workArea(anchor);
@@ -397,6 +402,11 @@ export class OverlayWindowController {
     this.placedUpward = opensUpward(anchor, config.pillHeight, workArea);
     this.placedBubblesFitUnder = bubblesFitUnder(anchor, config.pillHeight, workArea);
     this.onPlace?.();
+  }
+
+  /** The caret of the hold under way, if one is and its caret is known. */
+  private holdCaret(): Rect | null {
+    return this.holding ? this.caret() : null;
   }
 
   private pointer(): Rect {
