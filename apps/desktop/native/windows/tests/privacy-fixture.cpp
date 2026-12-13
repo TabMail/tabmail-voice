@@ -108,7 +108,8 @@ struct Node final : IRawElementProviderSimple, IRawElementProviderFragment, IRaw
         int target = -1;
         if (direction == NavigateDirection_Parent) target = parent;
         else if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild) {
-            if (forbidden || password) ++forbiddenReads;
+            // Structure, not content: a look's subtree copy walks every element, protected ones
+            // included (ADR-DESK-053, 2026-12-12 amendment). Content requests are what count.
             if (!children.empty()) target = direction == NavigateDirection_FirstChild ? children.front() : children.back();
         } else if (parent >= 0) {
             const auto& siblings = nodes.at(parent)->children;

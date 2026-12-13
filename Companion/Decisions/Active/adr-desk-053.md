@@ -247,3 +247,12 @@ on a long page a dictation had no screen context.
   - the copy holds up to the element budget's elements in the reader while the look lives;
   - the reader now creates its client as `CUIAutomation8`, for IUIAutomation2, which also ends any call a provider
     never answers at UI Automation's default time limits, instead of waiting forever.
+- **Privacy (owner ruling 2026-12-13: structure yes, content never):**
+  - the copy holds structure only, for every element in it: its place in the tree, its password flag and its
+    control type. That includes the elements below a password element or an excluded page, which the walk
+    element by element never visited.
+  - it never holds a name, a value or text. The reader may come across content as it walks, but no content
+    passes up beyond what the privacy rules already allow;
+  - the shared walk still never asks for a password element's children, and refuses an excluded page as before;
+  - the privacy fixture (`tests/privacy-fixture.cpp`) counts every content request on a protected element (name,
+    value, text) as a forbidden read. It no longer counts moving into one, which is structure.
