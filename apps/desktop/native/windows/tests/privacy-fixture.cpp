@@ -27,6 +27,8 @@ bool pasteMode = false, clipboardHeld = false;
 std::wstring pasted[2];
 std::unique_ptr<voice::SavedClipboard> savedClipboard;
 std::atomic<unsigned> forbiddenReads{0}, textReads{0};
+// Every property asked of an element inside a page (any of its ancestors a document).
+std::atomic<unsigned> insidePageReads{0};
 // The UI framework every element reports: a browser engine's, unless the mode says otherwise.
 std::wstring framework = L"Chrome";
 // One of the shared core's budgets, so a mode sized past one follows the core, not a copy of it.
@@ -42,6 +44,9 @@ constexpr int slowFieldElements = 20;
 // How long a slow field takes to say whether it is enabled, asked after the field read's looks: longer than
 // those looks' time, so a time limit a look left on the client would end the read.
 constexpr DWORD slowEnabledAnswerMs = 600;
+// A terminal window whose elements beside the field are slow to say whether they are passwords: a copy of the
+// whole window takes slowWindowElements * slowPasswordAnswerMs, far past the terminal field read's time.
+constexpr int slowWindowElements = 150;
 struct Node;
 std::vector<std::unique_ptr<Node>> nodes;
 struct Node final : IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, IValueProvider {
@@ -67,6 +72,11 @@ struct Node final : IRawElementProviderSimple, IRawElementProviderFragment, IRaw
         if (forbidden || password) return true;
         return std::any_of(children.begin(), children.end(), [](int child) { return nodes.at(child)->protectedSubtree(); });
     }
+    bool insidePage() const {
+        for (int at = parent; at >= 0; at = nodes.at(at)->parent)
+            if (nodes.at(at)->type == UIA_DocumentControlTypeId) return true;
+        return false;
+    }
     void read() const { ++textReads; if ((id != 0 && protectedSubtree()) || forbidden || password) ++forbiddenReads; }
     HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* result) override { *result = ProviderOptions_ServerSideProvider; return S_OK; }
     HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID pattern, IUnknown** result) override {
@@ -79,6 +89,7 @@ struct Node final : IRawElementProviderSimple, IRawElementProviderFragment, IRaw
     }
     HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID property, VARIANT* result) override {
         VariantInit(result);
+        if (insidePage()) ++insidePageReads;
         const auto boolean = [&](bool value) { result->vt = VT_BOOL; result->boolVal = value ? VARIANT_TRUE : VARIANT_FALSE; };
         const auto number = [&](LONG value) { result->vt = VT_I4; result->lVal = value; };
         if (property == UIA_IsPasswordPropertyId) {
@@ -239,6 +250,18 @@ void configure(const std::string& mode) {
         // failed, so the looks' time limit on the client ends with them.
         nodes.at(1)->type = UIA_EditControlTypeId;
         nodes.at(1)->slowEnabled = true;
+    } else if (mode == "field-beside-page") {
+        // A field beside an allowed page: the field read's look over its window asks the page what it
+        // is, never the elements inside it.
+        nodes.at(1)->type = UIA_EditControlTypeId;
+        const int page = add(0, UIA_DocumentControlTypeId);
+        nodes.at(page)->address = L"https://open.example/synthetic";
+        for (int i = 0; i < 5; ++i) add(page, UIA_TextControlTypeId);
+    } else if (mode == "terminal-slow-window") {
+        // Run under a terminal's name: a field beside elements slow to answer. The terminal field read's
+        // copy of the window is cut at its time, not waited for.
+        nodes.at(1)->type = UIA_EditControlTypeId;
+        for (int i = 0; i < slowWindowElements; ++i) nodes.at(add(0, UIA_GroupControlTypeId))->slow = true;
     } else if (mode == "large-window-field") {
         // A field in a window that holds more than the look takes in: not refused for corrections.
         nodes.at(1)->type = UIA_EditControlTypeId;
@@ -370,9 +393,10 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM value, LPARAM data)
         if (value == 1) {
             SetForegroundWindow(handle); ::SetFocus(handle);
             UiaRaiseAutomationEvent(nodes.at(focus).get(), UIA_AutomationFocusChangedEventId);
-            forbiddenReads = 0; textReads = 0;
+            forbiddenReads = 0; textReads = 0; insidePageReads = 0;
         }
-        std::cout << JSON({{"window", reinterpret_cast<uintptr_t>(handle)}, {"forbiddenReads", forbiddenReads.load()}, {"textReads", textReads.load()}}).dump() << '\n' << std::flush;
+        std::cout << JSON({{"window", reinterpret_cast<uintptr_t>(handle)}, {"forbiddenReads", forbiddenReads.load()}, {"textReads", textReads.load()},
+            {"insidePageReads", insidePageReads.load()}}).dump() << '\n' << std::flush;
         return 0;
     }
     if (pasteMode && message == WM_KEYDOWN && value == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)) {
