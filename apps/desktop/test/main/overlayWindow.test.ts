@@ -3,13 +3,11 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { deferred } from "../support/stubs.js";
 import type { BrowserWindow } from "electron";
 import * as config from "../../src/core/config.js";
 import type { Phase } from "../../src/core/dictation/controller.js";
 import { bubbleRow, type Rect } from "../../src/core/ui/overlayGeometry.js";
-import { OverlayWindowController } from "../../src/main/overlayWindow.js";
-import { log } from "../../src/core/log.js";
+import { OverlayWindowController, shownPhase } from "../../src/main/overlayWindow.js";
 import { shellPlacementArea } from "../../src/main/native/windows/overlayArea.js";
 import { linuxFallbackAnchor } from "../../src/main/native/linux/overlayArea.js";
 
@@ -30,7 +28,7 @@ function overlayWindow(): BrowserWindow {
   let visible = false;
   let bounds = { x: 0, y: 0, ...config.overlayCanvasSize };
   return {
-    isVisible: () => visible,
+    isVisible: () => visible, isDestroyed: () => false,
     showInactive: () => {
       visible = true;
     },
@@ -62,7 +60,7 @@ function recordingWindow(): { window: BrowserWindow; bounds: () => Rect; ignores
   let forwardsMouse = true;
   let bounds: Rect = { x: 0, y: 0, ...config.overlayCanvasSize };
   const window = {
-    isVisible: () => visible,
+    isVisible: () => visible, isDestroyed: () => false,
     showInactive: () => {
       visible = true;
     },
@@ -97,7 +95,7 @@ describe("OverlayWindowController", () => {
     let exclusions: Rect[] = [];
     const overlay = recordingWindow();
     const controller = new OverlayWindowController(overlay.window,
-      async () => ({ x: 100, y: 300, width: 1, height: 20 }),
+      () => ({ x: 100, y: 300, width: 1, height: 20 }),
       (area) => shellPlacementArea(area, exclusions));
     controller.update({ kind: "arming" });
     await new Promise<void>(queueMicrotask);
@@ -128,7 +126,7 @@ describe("OverlayWindowController", () => {
    * (`onPlace`), for the view's state to be pushed afresh. */
   test("each placing tells the view which way the overlay opens", async () => {
     let caret: Rect = { x: 400, y: workArea.height - 20, width: 1, height: 16 };
-    const controller = new OverlayWindowController(overlayWindow(), async () => caret);
+    const controller = new OverlayWindowController(overlayWindow(), () => caret);
     const placed: boolean[] = [];
     controller.onPlace = () => placed.push(controller.opensUpward);
 
@@ -161,7 +159,7 @@ describe("OverlayWindowController", () => {
       { x: 400, y: bottom - 20, width: 1, height: 16 },
     ];
     let caret = carets[0] as Rect;
-    const controller = new OverlayWindowController(overlayWindow(), async () => caret);
+    const controller = new OverlayWindowController(overlayWindow(), () => caret);
     const placed: [boolean, boolean][] = [];
     controller.onPlace = () => placed.push([controller.opensUpward, controller.bubblesFitUnder]);
 
@@ -200,7 +198,7 @@ describe("OverlayWindowController", () => {
   async function draggableChat(exclusions: { current: Rect[] }, height = 120) {
     const caret: Rect = { x: 200, y: 600, width: 1, height: 16 };
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => caret, (area) => shellPlacementArea(area, exclusions.current));
+    const controller = new OverlayWindowController(overlay.window, () => caret, (area) => shellPlacementArea(area, exclusions.current));
     const placed: unknown[] = [];
     controller.onPlace = () => placed.push(controller.chatPlacement);
     controller.update({ kind: "arming" });
@@ -327,7 +325,7 @@ describe("OverlayWindowController", () => {
   test("a dragged chat window moves with its pill, and stays", async () => {
     const caret: Rect = { x: 400, y: 600, width: 1, height: 16 };
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => caret);
+    const controller = new OverlayWindowController(overlay.window, () => caret);
     controller.update({ kind: "arming" });
     await new Promise<void>(queueMicrotask);
     controller.update({ kind: "listening" });
@@ -378,7 +376,7 @@ describe("OverlayWindowController", () => {
   test("a chat window below its pill moves whole and stays below it", async () => {
     const caret: Rect = { x: 500, y: 100, width: 1, height: 16 };
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => caret);
+    const controller = new OverlayWindowController(overlay.window, () => caret);
     controller.update({ kind: "arming" });
     await new Promise<void>(queueMicrotask);
     controller.update({ kind: "listening" });
@@ -401,7 +399,7 @@ describe("OverlayWindowController", () => {
   test("the chat window shows only once measured", async () => {
     const caret: Rect = { x: 400, y: 500, width: 1, height: 16 };
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => caret);
+    const controller = new OverlayWindowController(overlay.window, () => caret);
     const placed: unknown[] = [];
     controller.onPlace = () => placed.push(controller.chatPlacement);
     controller.update({ kind: "arming" });
@@ -435,12 +433,55 @@ describe("OverlayWindowController", () => {
     expect(overlay.opacity()).toBe(1);
   });
 
+  /** A message shown with no hold under way (a hotkey refused before any capture: signed out, a
+   * permission lost) shows at the pointer, as with no hold ever made, never at the caret of the last
+   * hold, which may be in a window long gone; a failure inside a hold stays where its pill was. */
+  test("a failure with no hold under way shows at the pointer, not at the last hold's caret", async () => {
+    const failure = { kind: "failed", message: "Failed." } as const;
+    const fresh = recordingWindow();
+    new OverlayWindowController(fresh.window, () => null).update(failure);
+    const atPointer = fresh.bounds();
+
+    const caret: Rect = { x: 400, y: 500, width: 1, height: 16 };
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => caret);
+    controller.update({ kind: "arming" });
+    controller.update({ kind: "listening" });
+    const atCaret = overlay.bounds();
+    expect(atCaret).not.toEqual(atPointer);
+    controller.update(failure);
+    expect(overlay.bounds()).toEqual(atCaret);
+
+    controller.update({ kind: "idle" });
+    await vi.waitFor(() => expect(overlay.visible()).toBe(false), { timeout: config.overlayDismissDuration * 4 });
+    controller.update(failure);
+    expect(overlay.visible()).toBe(true);
+    expect(overlay.bounds()).toEqual(atPointer);
+  });
+
+  /** The hold is under way from its arming, not from its listening: a short hold placed only after its
+   * release (arming, then transcribing) and a hold failing before it listened show at its caret. */
+  test.each([
+    ["transcribing", { kind: "transcribing" }],
+    ["failed", { kind: "failed", message: "Failed." }],
+  ] as const)("a hold that goes from arming straight to %s shows at its caret", (_name, next) => {
+    const fresh = recordingWindow();
+    new OverlayWindowController(fresh.window, () => null).update(next);
+    const atPointer = fresh.bounds();
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
+    controller.update({ kind: "arming" });
+    controller.update(next);
+    expect(overlay.visible()).toBe(true);
+    expect(overlay.bounds()).not.toEqual(atPointer);
+  });
+
   /** Where the pill of the hold under way is, for the paste history to open by (ADR-DESK-043): at
    * the caret, as placed; the pointer's once the hold is over, or before its caret is found. */
   test("the pill's place is the caret's while a hold shows, else the pointer's", async () => {
     const caret: Rect = { x: 400, y: 500, width: 1, height: 16 };
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => caret);
+    const controller = new OverlayWindowController(overlay.window, () => caret);
     const placed: unknown[] = [];
     controller.onPlace = () => placed.push(controller.chatPlacement);
     const atPointer = controller.pillPlace;
@@ -480,7 +521,7 @@ describe("OverlayWindowController", () => {
   test("the chat window takes the mouse only while it is open, and the pill stays put", async () => {
     const caret: Rect = { x: 400, y: 500, width: 1, height: 16 };
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => caret);
+    const controller = new OverlayWindowController(overlay.window, () => caret);
     const placed: unknown[] = [];
     controller.onPlace = () => placed.push(controller.chatPlacement);
     controller.update({ kind: "arming" });
@@ -547,7 +588,7 @@ describe("OverlayWindowController", () => {
    * chat has closed, the overlay must still let clicks through to the app under it. */
   test("a closed chat window never takes clicks, even over a bubble", async () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null);
+    const controller = new OverlayWindowController(overlay.window, () => null);
     controller.update({ kind: "arming" });
     await new Promise<void>(queueMicrotask);
     controller.update({ kind: "running", tool: "answer" }, true);
@@ -566,7 +607,7 @@ describe("OverlayWindowController", () => {
    * where the pointer is only as it moves. */
   test("a chat window opened under the resting pointer takes its click", () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null);
+    const controller = new OverlayWindowController(overlay.window, () => null);
     controller.update({ kind: "running", tool: "answer" }, true);
     expect(overlay.ignoresMouse()).toBe(true);
     expect(controller.isTakingClicks).toBe(false);
@@ -605,7 +646,7 @@ describe("OverlayWindowController", () => {
   ])("over its whole frame, the chat window %s the pill takes clicks while it shows", (_, y) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null, undefined, undefined, "frame");
+    const controller = new OverlayWindowController(overlay.window, () => null, undefined, undefined, "frame");
     screenNow.pointer = { x: 400, y };
     try {
       controller.update({ kind: "running", tool: "answer" }, true);
@@ -660,7 +701,7 @@ describe("OverlayWindowController", () => {
   test("over its whole frame, a follow-up as the chat window shrinks takes clicks again", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null, undefined, undefined, "frame");
+    const controller = new OverlayWindowController(overlay.window, () => null, undefined, undefined, "frame");
     screenNow.pointer = { x: 400, y: 500 };
     try {
       controller.update({ kind: "running", tool: "answer" }, true);
@@ -686,7 +727,7 @@ describe("OverlayWindowController", () => {
    * window opened takes none until the pointer is over it. */
   test("where the page says where the pointer is, the chat window takes clicks only under it", () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null);
+    const controller = new OverlayWindowController(overlay.window, () => null);
     screenNow.pointer = { x: 400, y: 500 };
     try {
       controller.update({ kind: "running", tool: "answer" }, true);
@@ -711,7 +752,7 @@ describe("OverlayWindowController", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => ({ x: 400, y: 500, width: 1, height: 16 }));
+      const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
       controller.update({ kind: "running", tool: "answer" }, true);
       controller.fitChat(120);
 
@@ -753,7 +794,7 @@ describe("OverlayWindowController", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => ({ x: 400, y: 500, width: 1, height: 16 }));
+      const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
       const hold = async () => {
         controller.update({ kind: "arming" });
         await new Promise<void>(queueMicrotask);
@@ -794,7 +835,7 @@ describe("OverlayWindowController", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => ({ x: 400, y: 500, width: 1, height: 16 }));
+      const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
       const pushed: number[] = [];
       controller.onPlace = () => pushed.push(controller.reveal);
       controller.update({ kind: "running", tool: "answer" }, true);
@@ -835,7 +876,7 @@ describe("OverlayWindowController", () => {
    * pill's drawing doesn't show the chat window's frame. */
   test("a chat window opened as the pill shows still waits to be measured", async () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => ({ x: 400, y: 500, width: 1, height: 16 }));
+    const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
     controller.update({ kind: "arming" });
     await new Promise<void>(queueMicrotask);
     controller.update({ kind: "listening" });
@@ -853,7 +894,7 @@ describe("OverlayWindowController", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => ({ x: 400, y: 500, width: 1, height: 16 }));
+      const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
       const hold = async () => {
         controller.update({ kind: "arming" });
         await new Promise<void>(queueMicrotask);
@@ -885,7 +926,7 @@ describe("OverlayWindowController", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => null);
+      const controller = new OverlayWindowController(overlay.window, () => null);
       controller.update({ kind: "running", tool: "compose" }, true);
       controller.fitChat(120);
       controller.update({ kind: "notPasted", message: "Couldn't paste. Click to copy.", text: "Synthetic reply." }, false);
@@ -912,7 +953,7 @@ describe("OverlayWindowController", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => ({ x: 400, y: 500, width: 1, height: 16 }));
+      const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
       controller.update({ kind: "running", tool: "answer" }, true);
       controller.fitChat(120);
       const open = overlay.bounds();
@@ -936,7 +977,7 @@ describe("OverlayWindowController", () => {
    * the chat away either: it stays transparent until the pill shows. */
   test("a hold started as the chat window closes shows its pill without the chat", async () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => ({ x: 400, y: 500, width: 1, height: 16 }));
+    const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
     controller.update({ kind: "running", tool: "answer" }, true);
     controller.fitChat(120);
     const opaque = overlay.opaqueFrames().length;
@@ -968,7 +1009,7 @@ describe("OverlayWindowController", () => {
   ])("near the %s the chat window keeps clear of the pill and its bubbles", async (_, y, placement) => {
     const caret: Rect = { x: 400, y, width: 1, height: 16 };
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => caret);
+    const controller = new OverlayWindowController(overlay.window, () => caret);
     controller.update({ kind: "arming" });
     await new Promise<void>(queueMicrotask);
     controller.update({ kind: "listening" });
@@ -998,7 +1039,7 @@ describe("OverlayWindowController", () => {
    * pill, even if the pointer has moved on while the answer ran. */
   test("without a caret the chat window opens where the pill is, not at the pointer", async () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null);
+    const controller = new OverlayWindowController(overlay.window, () => null);
     try {
       controller.update({ kind: "arming" });
       await new Promise<void>(queueMicrotask);
@@ -1024,7 +1065,7 @@ describe("OverlayWindowController", () => {
     try {
       const caret: Rect = { x: 400, y, width: 1, height: 16 };
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => caret);
+      const controller = new OverlayWindowController(overlay.window, () => caret);
       controller.update({ kind: "arming" });
       await new Promise<void>(queueMicrotask);
       controller.update({ kind: "listening" });
@@ -1058,7 +1099,7 @@ describe("OverlayWindowController", () => {
     try {
       const caret: Rect = { x: 400, y: 300, width: 1, height: 16 };
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => caret);
+      const controller = new OverlayWindowController(overlay.window, () => caret);
       controller.update({ kind: "arming" });
       await new Promise<void>(queueMicrotask);
       controller.update({ kind: "listening" });
@@ -1091,7 +1132,7 @@ describe("OverlayWindowController", () => {
     screenNow.pointer = { x: 1000, y: 600 };
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => caret);
+      const controller = new OverlayWindowController(overlay.window, () => caret);
       controller.update({ kind: "arming" });
       await new Promise<void>(queueMicrotask);
       controller.update({ kind: "listening" });
@@ -1122,7 +1163,7 @@ describe("OverlayWindowController", () => {
     screenNow.pointer = { x: 700, y: bottom - above };
     try {
       const overlay = recordingWindow();
-      const controller = new OverlayWindowController(overlay.window, async () => null);
+      const controller = new OverlayWindowController(overlay.window, () => null);
       controller.update({ kind: "transcribing" });
       controller.update({ kind: "notPasted", message: "Click to copy.", text: "Hello there." });
       expect(pillOnScreen(overlay.bounds(), controller).y + config.noteMaxHeight).toBeLessThanOrEqual(bottom);
@@ -1136,7 +1177,7 @@ describe("OverlayWindowController", () => {
    * was, and the overlay lets every click through again. */
   test("the not-pasted note takes clicks only under the pointer, until it goes", async () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null);
+    const controller = new OverlayWindowController(overlay.window, () => null);
     controller.update({ kind: "transcribing" });
     controller.update({ kind: "notPasted", message: "Click to copy.", text: "Hello there." });
     const atNote = overlay.bounds();
@@ -1167,7 +1208,7 @@ describe("OverlayWindowController", () => {
    * note shows, whatever the page says, and lets them through again once it goes. */
   test("over its whole frame, the not-pasted note takes clicks while it shows", () => {
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, async () => null, undefined, undefined, "frame");
+    const controller = new OverlayWindowController(overlay.window, () => null, undefined, undefined, "frame");
     controller.update({ kind: "notPasted", message: "Click to copy.", text: "Hello there." });
     expect(overlay.visible()).toBe(true);
     expect(overlay.ignoresMouse()).toBe(false);
@@ -1187,19 +1228,21 @@ describe("OverlayWindowController", () => {
     expect(overlay.ignoresMouse()).toBe(true);
   });
 
-  /** A caret found after the chat window opened doesn't move it back to where the pill would be. */
-  test("a caret found after the chat opened leaves it where it opened", async () => {
-    const caret = deferred<Rect | null>();
+  /** A caret known only after the chat window opened (a later hold's) doesn't move it back to where
+   * the pill would be. */
+  test("a caret known after the chat opened leaves it where it opened", async () => {
+    let caret: Rect | null = null;
     const overlay = recordingWindow();
-    const controller = new OverlayWindowController(overlay.window, () => caret.promise);
+    const controller = new OverlayWindowController(overlay.window, () => caret);
     controller.update({ kind: "arming" });
-    await new Promise<void>(queueMicrotask);
     controller.update({ kind: "idle" }, true);
     const opened = overlay.bounds();
     expect(opened.width).toBe(config.chatWidth + 2 * config.chatShadowMargin);
 
-    caret.resolve({ x: 40, y: 40, width: 1, height: 20 });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    caret = { x: 40, y: 40, width: 1, height: 20 };
+    controller.update({ kind: "arming" }, true);
+    controller.update({ kind: "listening" }, true);
+    controller.refreshPlacement();
 
     expect(overlay.bounds()).toEqual(opened);
   });
@@ -1208,7 +1251,7 @@ describe("OverlayWindowController", () => {
 test("a shell exclusion region constrains the shared pill and interactive chat", async () => {
   const area = { x: 0, y: 0, width: 325, height: 900 };
   const overlay = recordingWindow();
-  const controller = new OverlayWindowController(overlay.window, async () => ({ x: 750, y: 200, width: 1, height: 20 }), () => area);
+  const controller = new OverlayWindowController(overlay.window, () => ({ x: 750, y: 200, width: 1, height: 20 }), () => area);
   controller.update({ kind: "arming" });
   await new Promise<void>(queueMicrotask);
   controller.update({ kind: "listening" });
@@ -1227,12 +1270,9 @@ test("a shell exclusion region constrains the shared pill and interactive chat",
 
 test("no usable area never shows an overlay behind the shell", async () => {
   const overlay = recordingWindow();
-  const locate = vi.fn(async () => ({ x: 750, y: 200, width: 1, height: 20 }));
-  const controller = new OverlayWindowController(overlay.window, locate, () => null);
+  const controller = new OverlayWindowController(overlay.window, () => ({ x: 750, y: 200, width: 1, height: 20 }), () => null);
   controller.update({ kind: "arming" });
-  await new Promise<void>(queueMicrotask);
   controller.update({ kind: "listening" });
-  await vi.waitFor(() => expect(locate).toHaveResolved());
   expect(overlay.visible()).toBe(false);
   controller.update({ kind: "running", tool: "answer" }, true);
   expect(overlay.visible()).toBe(false);
@@ -1241,7 +1281,7 @@ test("no usable area never shows an overlay behind the shell", async () => {
 test("placement refresh recovers chat after Search leaves no usable area", () => {
   let area: Rect | null = null;
   const overlay = recordingWindow();
-  const controller = new OverlayWindowController(overlay.window, async () => null, () => area);
+  const controller = new OverlayWindowController(overlay.window, () => null, () => area);
   controller.update({ kind: "idle" }, true);
   expect(overlay.visible()).toBe(false);
   area = { x: 0, y: 0, width: 325, height: 900 };
@@ -1264,7 +1304,7 @@ test("placement refresh recovers chat after Search leaves no usable area", () =>
 
 test("placement refresh does not reveal an idle or arming overlay", async () => {
   const overlay = recordingWindow();
-  const controller = new OverlayWindowController(overlay.window, async () => null);
+  const controller = new OverlayWindowController(overlay.window, () => null);
   controller.refreshPlacement();
   expect(overlay.visible()).toBe(false);
   controller.update({ kind: "arming" });
@@ -1276,7 +1316,7 @@ test("placement refresh does not reveal an idle or arming overlay", async () => 
 test("repositioned chat remains opaque without another renderer size notification", () => {
   let area: Rect | null = { x: 0, y: 0, width: 325, height: 900 };
   const overlay = recordingWindow();
-  const controller = new OverlayWindowController(overlay.window, async () => null, () => area);
+  const controller = new OverlayWindowController(overlay.window, () => null, () => area);
   controller.update({ kind: "idle" }, true);
   controller.fitChat(200);
   area = { x: 900, y: 0, width: 325, height: 900 };
@@ -1299,7 +1339,7 @@ test("Linux fallback stays on the selected display when the pointer moves, and p
   try {
     const overlay = recordingWindow();
     let caret: Rect | null = null;
-    const controller = new OverlayWindowController(overlay.window, async () => caret, undefined, linuxFallbackAnchor);
+    const controller = new OverlayWindowController(overlay.window, () => caret, undefined, linuxFallbackAnchor);
     controller.update({ kind: "arming" });
     await new Promise<void>(queueMicrotask);
     controller.update({ kind: "listening" });
@@ -1327,99 +1367,34 @@ test("Linux fallback stays on the selected display when the pointer moves, and p
 });
 
 
-test("listening reveals immediately despite a stalled caret, and a late caret cannot move it", async () => {
-  const caret = deferred<Rect | null>();
+test("without a caret the pill shows at the pointer, and a caret known later cannot move it", () => {
+  let caret: Rect | null = null;
   const overlay = recordingWindow();
-  const controller = new OverlayWindowController(overlay.window, () => caret.promise);
+  const controller = new OverlayWindowController(overlay.window, () => caret);
   controller.update({ kind: "arming" });
   expect(overlay.visible()).toBe(false);
   controller.update({ kind: "listening" });
   expect(overlay.visible()).toBe(true);
   const shown = { ...overlay.bounds() };
   expect(controller.pillPlace.pill.x).toBe(pointerAtRest.x + 0.5);
-  caret.resolve({ x: 40, y: 40, width: 1, height: 20 });
-  await new Promise<void>(queueMicrotask);
+  caret = { x: 40, y: 40, width: 1, height: 20 };
+  controller.update({ kind: "transcribing" });
+  controller.refreshPlacement();
   expect(overlay.bounds()).toEqual(shown);
   expect(overlay.visible()).toBe(true);
 });
 
-test("an old slow caret cannot overwrite a later hold's ready caret", async () => {
-  const old = deferred<Rect | null>();
-  const fresh = { x: 400, y: 300, width: 1, height: 20 };
-  const locate = vi.fn().mockImplementationOnce(() => old.promise).mockResolvedValue(fresh);
-  const overlay = recordingWindow();
-  const controller = new OverlayWindowController(overlay.window, locate);
-  controller.update({ kind: "arming" });
-  controller.update({ kind: "listening" });
-  controller.update({ kind: "idle" });
-  controller.update({ kind: "arming" });
-  await new Promise<void>(queueMicrotask);
-  controller.update({ kind: "listening" });
-  expect(controller.pillPlace.pill.x).toBe(fresh.x + 0.5);
-  const shown = { ...overlay.bounds() };
-  old.resolve({ x: 40, y: 40, width: 1, height: 20 });
-  await new Promise<void>(queueMicrotask);
-  expect(overlay.bounds()).toEqual(shown);
-});
-
-/** The debug log's lines, each as it would be written. */
-function debugLines(): () => string[] {
-  const debug = vi.spyOn(log, "debug").mockImplementation(() => {});
-  return () => debug.mock.calls.map(([message]) => (typeof message === "function" ? message() : message));
-}
-
-describe("the caret lookup's debug log, to tune its waits", () => {
-  test("a lookup answered before the reveal logs how long it took", async () => {
-    const lines = debugLines();
-    const controller = new OverlayWindowController(recordingWindow().window, async () => ({ x: 40, y: 40, width: 1, height: 20 }));
-    controller.update({ kind: "arming" });
-    await new Promise<void>(queueMicrotask);
-    await new Promise<void>(queueMicrotask);
-    controller.update({ kind: "listening" });
-
-    expect(lines()).toContainEqual(expect.stringMatching(/^OverlayWindowController: caret lookup answered a caret after \d+ms$/));
-    expect(lines().some((line) => line.includes("still under way"))).toBe(false);
-  });
-
-  test("a lookup still under way at the reveal is logged there, and its late answer as dropped", async () => {
-    const lines = debugLines();
-    const caret = deferred<Rect | null>();
-    const controller = new OverlayWindowController(recordingWindow().window, () => caret.promise);
-    controller.update({ kind: "arming" });
-    controller.update({ kind: "listening" });
-    expect(lines()).toContainEqual(expect.stringMatching(/^OverlayWindowController: shown with the caret lookup still under way after \d+ms; the pill stays at the fallback position$/));
-
-    caret.resolve(null);
-    await new Promise<void>(queueMicrotask);
-    await new Promise<void>(queueMicrotask);
-    expect(lines()).toContainEqual(expect.stringMatching(/^OverlayWindowController: caret lookup answered no caret after \d+ms, too late: dropped$/));
-  });
-
-  test("a failed lookup logs its error's type and how long it took", async () => {
-    const lines = debugLines();
-    const controller = new OverlayWindowController(recordingWindow().window, () => Promise.reject(new TypeError("never logged")));
-    controller.update({ kind: "arming" });
-    await new Promise<void>(queueMicrotask);
-    await new Promise<void>(queueMicrotask);
-
-    expect(lines()).toContainEqual(expect.stringMatching(/^OverlayWindowController: caret lookup answered an error \(TypeError\) after \d+ms$/));
-    expect(lines().some((line) => line.includes("never logged"))).toBe(false);
-  });
-});
-
-test("late caret cannot change saved placement or the chat opened from it", async () => {
-  const caret = deferred<Rect | null>();
+test("a caret known later cannot change the saved placement or the chat opened from it", () => {
+  let caret: Rect | null = null;
   const window = recordingWindow();
-  const controller = new OverlayWindowController(window.window, () => caret.promise);
+  const controller = new OverlayWindowController(window.window, () => caret);
   controller.update({ kind: "arming" });
   controller.update({ kind: "listening" });
   expect(window.visible()).toBe(true);
   const place = controller.pillPlace;
   const onScreenX = window.bounds().x + window.bounds().width / 2;
   expect(place.pill.x).toBe(pointerAtRest.x + 0.5);
-  caret.resolve({ x: 40, y: 40, width: 1, height: 20 });
-  await new Promise<void>(queueMicrotask);
-  await new Promise<void>(queueMicrotask);
+  caret = { x: 40, y: 40, width: 1, height: 20 };
   expect(controller.pillPlace).toEqual(place);
   controller.update({ kind: "running", tool: "answer" }, true);
   controller.fitChat(180);
@@ -1429,11 +1404,10 @@ test("late caret cannot change saved placement or the chat opened from it", asyn
   expect(window.ignoresMouse()).toBe(false);
 });
 
-test("stalled caret cannot suppress a later restriction or its recovery", () => {
-  const caret = deferred<Rect | null>();
+test("a pill shown without a caret still follows a later restriction and its recovery", () => {
   let area: Rect | null = workArea;
   const window = recordingWindow();
-  const controller = new OverlayWindowController(window.window, () => caret.promise, () => area);
+  const controller = new OverlayWindowController(window.window, () => null, () => area);
   controller.update({ kind: "arming" });
   controller.update({ kind: "listening" });
   expect(window.visible()).toBe(true);
@@ -1447,25 +1421,26 @@ test("stalled caret cannot suppress a later restriction or its recovery", () => 
   expect(window.bounds()).toEqual(shown);
 });
 
-test("old completion cannot change the newer hold's saved placement", async () => {
-  const old = deferred<Rect | null>();
-  const fresh = { x: 400, y: 300, width: 1, height: 20 };
-  const locate = vi.fn().mockImplementationOnce(() => old.promise).mockResolvedValue(fresh);
-  const window = recordingWindow();
-  const controller = new OverlayWindowController(window.window, locate);
+/** The pill's place is found with the hold's target (`TargetWindows`): until it is, the overlay and its
+ * page see the hold as arming, as every hold is for its first `minimumHoldDuration`. A hold that ended
+ * shows at once: it has nothing to place. Unplaced, the dictation's own phase passes as it is. */
+test("a hold still being placed shows as arming; a hold that ended, or one placed, shows as it is", () => {
+  const holding: Phase[] = [{ kind: "listening" }, { kind: "transcribing" }, { kind: "retrying", message: "Trying again." }, { kind: "running", tool: null }, { kind: "arming" }];
+  const ended: Phase[] = [{ kind: "idle" }, { kind: "failed", message: "Failed." }, { kind: "notPasted", message: "Couldn't paste.", text: "Hello." }];
+  for (const phase of holding) expect(shownPhase(phase, true)).toEqual({ kind: "arming" });
+  for (const phase of ended) expect(shownPhase(phase, true)).toBe(phase);
+  for (const phase of [...holding, ...ended]) expect(shownPhase(phase, false)).toBe(phase);
+});
+
+/** Restart to Update and quit close the overlay window while a hold's phase or place may still arrive. */
+test("a closed overlay window ignores every later update", () => {
+  const overlay = recordingWindow();
+  let destroyed = false;
+  const controller = new OverlayWindowController({ ...overlay.window, isDestroyed: () => destroyed } as typeof overlay.window, () => null);
+  destroyed = true;
   controller.update({ kind: "arming" });
   controller.update({ kind: "listening" });
-  controller.update({ kind: "idle" });
-  controller.update({ kind: "arming" });
-  await new Promise<void>(queueMicrotask);
-  controller.update({ kind: "listening" });
-  const place = controller.pillPlace;
-  expect(place.pill.x).toBe(fresh.x + 0.5);
-  old.resolve({ x: 40, y: 40, width: 1, height: 20 });
-  await new Promise<void>(queueMicrotask);
-  await new Promise<void>(queueMicrotask);
-  expect(controller.pillPlace).toEqual(place);
-  controller.refreshPlacement();
-  expect(controller.pillPlace).toEqual(place);
-  expect(window.visible()).toBe(true);
+  controller.update({ kind: "idle" }, true);
+  expect(overlay.visible()).toBe(false);
+  expect(overlay.bounds()).toEqual(recordingWindow().bounds());
 });

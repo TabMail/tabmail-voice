@@ -6,7 +6,7 @@ import Foundation
 import VoiceHelperSupport
 
 /// A request's work on the main actor, with a debug line of how long it waited for the main actor and
-/// how long it took there. The key-down requests (`captureTarget`, `frontmostApp`, `keyboardLanguage`)
+/// how long it took there. The key-down requests (`captureTarget`, `keyboardLanguage`)
 /// run this way, to learn whether a main-actor hop in a helper is what makes them slow under load.
 enum MainActorTiming {
     static func run<T: Sendable>(_ name: String, _ work: @MainActor @Sendable () throws -> T) async rethrows -> T {

@@ -74,7 +74,7 @@ import { KeychainSessionStore } from "./storage/keychainSessionStore.js";
 import { LastRecording } from "./storage/lastRecording.js";
 import { LogFile } from "./storage/logFile.js";
 import { type EmailAppInfo, MacSystem } from "./native/macos/system.js";
-import { OverlayWindowController } from "./overlayWindow.js";
+import { OverlayWindowController, shownPhase } from "./overlayWindow.js";
 import { macPermissions } from "./native/macos/permissions.js";
 import { windowsPermissions } from "./native/windows/permissions.js";
 import { WindowsSystem } from "./native/windows/system.js";
@@ -369,7 +369,22 @@ function launch(): void {
     },
   };
 
-  const targetWindows = new TargetWindows(nativeHelper, screenReader, process.platform);
+  // A hold's pill goes to the caret of the target its key-down captured, asked with that target on macOS
+  // and Windows (never of whatever is in front later: Voice's own window, or an app clicked meanwhile);
+  // Linux still asks the focused element.
+  const targetWindows = new TargetWindows(nativeHelper, screenReader, process.platform, (target) => {
+    if (system instanceof LinuxSystem) return system.caretAnchor();
+    if (system instanceof WindowsSystem) {
+      // Shell geometry updates placement independently; a slow reply must not delay the caret.
+      void shellGeometry?.refresh().then((changed) => {
+        if (changed) overlay.refreshPlacement();
+      }).catch((error: unknown) => {
+        log.debug(`main: shell geometry lookup failed: ${errorName(error)}`);
+      });
+      return typeof target.window === "number" ? system.caretAnchor(target.window) : Promise.resolve(null);
+    }
+    return system.caretAnchor(target.pid);
+  });
 
   const probe = new ScreenContextProbe(
     () => permissions.accessibilityTrusted,
@@ -436,25 +451,7 @@ function launch(): void {
   controller.captureWindow = (capture) => probe.window(capture);
 
   const shellGeometry = system instanceof WindowsSystem ? new ShellGeometry(() => system.shellExclusionBounds()) : null;
-  const overlay = new OverlayWindowController(windows.overlay(), async () => {
-    if (system instanceof LinuxSystem) return system.caretAnchor();
-    if (system instanceof WindowsSystem) {
-      // The helper snapshots the foreground HWND when receiving this request.
-      const caret = system.caretAnchor();
-      // Shell geometry updates placement independently; a slow reply must not delay the caret.
-      void shellGeometry?.refresh().then((changed) => {
-        if (changed) overlay.refreshPlacement();
-      }).catch((error: unknown) => {
-        log.debug(`main: shell geometry lookup failed: ${errorName(error)}`);
-      });
-      return caret;
-    }
-    // Two requests in a row: the frontmost app's time is logged, the overlay logs the whole lookup's.
-    const asking = performance.now();
-    const pid = await system.frontmostApp();
-    log.debug(() => `main: frontmost app for the caret lookup answered after ${elapsed(asking)}`);
-    return pid === null ? null : system.caretAnchor(pid);
-  }, system instanceof WindowsSystem ? (area) => shellPlacementArea(area, shellGeometry?.bounds ?? []) : undefined, process.platform === "linux" ? linuxFallbackAnchor : undefined, process.platform === "linux" ? "frame" : "pointer");
+  const overlay = new OverlayWindowController(windows.overlay(), () => targetWindows.caret, system instanceof WindowsSystem ? (area) => shellPlacementArea(area, shellGeometry?.bounds ?? []) : undefined, process.platform === "linux" ? linuxFallbackAnchor : undefined, process.platform === "linux" ? "frame" : "pointer");
 
   if (system instanceof WindowsSystem) {
     let refreshing = false;
@@ -520,11 +517,17 @@ function launch(): void {
     return states[name]();
   }
 
+  /** A hold still being placed shows as arming, unless the chat window is open: a follow-up's pill
+   * goes where the chat is, whatever the caret. */
+  function placingWithoutChat(): boolean {
+    return targetWindows.isPlacing && controller.chat === null;
+  }
+
   function overlayState(): OverlayState {
     return {
       overlayPlacement: overlay.overlayPlacement,
       reveal: overlay.reveal,
-      phase: controller.phase,
+      phase: shownPhase(controller.phase, placingWithoutChat()),
       mode: controller.mode,
       level: controller.level,
       isHearing: controller.isHearing,
@@ -982,7 +985,7 @@ function launch(): void {
   controller.onPhaseChange = (phase) => {
     // A hold is the next time the overlay is needed: a page that died since the last one loads again.
     if (phase.kind === "arming") windows.reloadDeadOverlay();
-    overlay.update(phase, controller.chat !== null);
+    overlay.update(shownPhase(phase, placingWithoutChat()), controller.chat !== null);
     tray.update();
     updater?.appIsFree();
     switch (phase.kind) {
@@ -999,7 +1002,7 @@ function launch(): void {
   };
   controller.onChatChange = (isOpen) => {
     setChatOpen(isOpen);
-    overlay.update(controller.phase, isOpen);
+    overlay.update(shownPhase(controller.phase, placingWithoutChat()), isOpen);
     updater?.appIsFree();
   };
   controller.onNothingListening = endHandsFree;
@@ -1010,6 +1013,13 @@ function launch(): void {
     windows.push("overlay");
   });
   overlay.onPlace = () => windows.push("overlay");
+  // The hold's place is known: the phase it held back shows now, there.
+  targetWindows.onPlaced = () => {
+    // A hold that already ended, or one under the chat window, was never held back.
+    if (isResting(controller.phase) || controller.chat !== null) return;
+    overlay.update(controller.phase, controller.chat !== null);
+    windows.push("overlay");
+  };
   settings.observe(pushSettingsWindows);
   account.observe(pushSettingsWindows);
   // A packaged build writes the debug log while debug mode is on: switched on, or the account it is
