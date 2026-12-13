@@ -42,7 +42,7 @@ const app = vi.hoisted(() => ({
   appEvents: new Map<string, (...args: unknown[]) => void>(),
   credential: null as string | null,
   refusesDelete: false,
-  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
+  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; timeouts: Map<string, number | undefined>; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
   capture: null as AudioCapture | null,
   paste: null as ((text: string, signal: AbortSignal, target: number) => Promise<void>) | null,
   copy: null as ((text: string) => Promise<boolean>) | null,
@@ -479,12 +479,15 @@ vi.mock("../../src/main/native/helperClient.js", () => ({
     readonly unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[] = [];
     /** The helper's answer to a method, where the test gives one. */
     readonly replies = new Map<string, unknown>();
-    async request(method: string, params?: unknown, _timeout?: number, signal?: AbortSignal) {
+    /** How long each method's last request waits for its answer, as the app asked (none: the client's default). */
+    readonly timeouts = new Map<string, number | undefined>();
+    async request(method: string, params?: unknown, timeout?: number, signal?: AbortSignal) {
       // As the real client: a helper not started yet refuses at once, and what it refused never reached
       // it, so it isn't recorded (a request recorded before the refusal would let a test count an ask
       // that was never answered).
       if (method === "wordFrequencies" && !this.lifecycle.includes("start")) throw new Error("wordFrequencies: exited");
       this.requests.push({ method, params, ...(signal && { signal }) });
+      this.timeouts.set(method, timeout);
       if (this.hold) await new Promise<void>((resolve, reject) => this.unanswered.push({ method, params, answer: (error) => (error ? reject(error) : resolve()) }));
       if (method === "fullUserName" && app.fullName !== null) return { name: app.fullName };
       if (typeof this.replies.get(method) === "function") return (this.replies.get(method) as (params: unknown) => unknown)(params);
@@ -1222,6 +1225,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       const reply = nextReply(hotkey);
       await send({ type: "recordHotkey" });
       expect(asked("captureKey").map(({ params }) => params)).toEqual([{ deadline: config.hotkeyCaptureDeadline / 1000 }]);
+      // The reply comes as the recording ends, its deadline at the latest: the request waits past it.
+      expect(hotkey.timeouts.get("captureKey")).toBe(config.hotkeyCaptureDeadline + config.helperRequestTimeout);
       expect(state().hotkeyRecorder).toEqual({ phase: "listening" });
       reply(shiftD);
       expect(await eventually(() => state().hotkeyRecorder?.phase === "key")).toBe(true);
@@ -1302,6 +1307,21 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       expect(state().hotkeyRecorder).toEqual({ phase: "ended", line: config.captureStopLines.deadline });
     });
 
+    test("an older recording that fails as a newer one listens leaves the newer one up", async () => {
+      const hotkey = await recordable();
+      let fail: (error: Error) => void = () => {};
+      hotkey.replies.set("captureKey", () => new Promise((_resolve, reject) => { fail = reject; }));
+      await send({ type: "recordHotkey" });
+      const failOlder = fail;
+      const newer = nextReply(hotkey);
+      await send({ type: "recordHotkey" });
+      failOlder(new Error("captureKey: timed out"));
+      await settle();
+      expect(state().hotkeyRecorder).toEqual({ phase: "listening" });
+      newer({ ended: "deadline" });
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "ended")).toBe(true);
+    });
+
     test("a recording that fails, or replies malformed, closes the recorder", async () => {
       const hotkey = await recordable();
       hotkey.replies.set("captureKey", () => Promise.reject(new Error("voice-hotkey exited")));
@@ -1349,6 +1369,10 @@ test("the real capture pipeline reads the delayed captured identity in both scop
         expect(state().hotkeyRecorder).toMatchObject({ name: "Ctrl+D", canSave: true });
         await send({ type: "saveRecordedHotkey" });
         expect(configured().at(-1)).toBe("gnome:40:1:0");
+        // The Shell holds it, as it does Right Alt: no shortcut of the portal's to approve.
+        const keyboard = (app.handlers.get(channels.getState)?.({}, "welcome") as { keyboardPermission: { instructions: string } }).keyboardPermission;
+        expect(keyboard.instructions).not.toContain("approve the dictation shortcut");
+        expect(keyboard.instructions).toContain("allow keyboard interaction");
       } finally { vi.unstubAllEnvs(); }
     });
   });

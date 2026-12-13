@@ -69,13 +69,21 @@ export function recordedKeyTypesLine(name: string, types: string): string {
   return `You won’t be able to type “${types}” while ${name} is your dictation key.`;
 }
 
-/** System shortcuts a recorded key can't be, by the name the recorder gives (`recordedKeyName`): the key
- * would stop them working. */
+/** System shortcuts a recorded key can't be, by the name the recorder gives (`recordedKeyName`, so in its
+ * modifier order): the key would stop them working. Only shortcuts a recording can end on are listed: Space and
+ * Escape with any modifiers never record (the shared core refuses or cancels them), and Windows never shows its
+ * hook Ctrl+Alt+Delete. */
 export const reservedShortcuts: Record<HotkeyHolder, readonly string[]> = {
-  macos: ["Command+Tab", "Command+Shift+Tab", "Command+Space", "Control+Space", "Command+Option+Escape"],
-  windows: ["Alt+Tab", "Alt+Shift+Tab", "Alt+F4", "Ctrl+Alt+Delete"],
+  macos: ["Command+Tab", "Shift+Command+Tab"],
+  windows: ["Alt+Tab", "Alt+Shift+Tab", "Alt+F4"],
   gnome: ["Alt+Tab", "Alt+Shift+Tab", "Alt+F4", "Alt+F2", "Ctrl+Alt+Delete"],
 };
+
+/** The modifiers (the shared core's bits: Control 1, Alt or Option 2, Shift 4, Meta 8) that type text with a key:
+ * the recorder says what a key types only when every modifier held is one of these. The others make a shortcut
+ * the app in front gets, never text, though the OS's translation of the key with them gives a character (the
+ * Command layer of a Mac layout, Alt on Windows and GNOME); Control+Alt as AltGr is already refused (`altGr`). */
+export const textModifiers: Record<HotkeyHolder, number> = { macos: 4 | 2, windows: 4, gnome: 4 };
 
 export function reservedShortcutLine(name: string): string {
   return `${name} is a system shortcut, so it can’t be the dictation key.`;

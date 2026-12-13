@@ -5,8 +5,9 @@
 import type { HotkeyHolder } from "./bindings.js";
 
 /** What a recorded key is called, from what its holder reported (ADR-DESK-069): the modifiers' names, then
- * the key's. Naming only: the binding the helper holds never comes from here, so a wrong or missing entry
- * gives a poorer name, never a key that doesn't work.
+ * the key's. The binding the helper holds never comes from here, so a wrong or missing entry gives a poorer
+ * name, never a key that doesn't work; the shortcut lists in `config.ts` are written in these names, and a
+ * name they don't match is not refused or warned about.
  * - Keys that type nothing, or whose character says little (F keys, arrows, the keypad, the modifier keys),
  *   are named from these tables by the holder's key code: macOS's virtual key codes (`kVK_…`), Windows'
  *   virtual keys (`VK_…`), GNOME's X key codes (Linux input codes plus 8).

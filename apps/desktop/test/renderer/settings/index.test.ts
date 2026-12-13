@@ -1949,6 +1949,14 @@ describe("GNOME integration", () => {
     expect(asked).toBe(state === "available" || state === "restart");
   });
 
+  // A recorded key is held by the Shell too, so it waits for the integration as Right Alt does; F8 and F9 don't.
+  test.each(["gnome:40:1:0", "F9"])("a recorded key asks for the integration while it is not enabled, F8 and F9 never (%s)", async (hotkey) => {
+    const shown: SettingsState = { ...signedIn, hotkey, hotkeys: [...hotkeyChoices("F8", "F9", "rightAlt"), { id: "gnome:40:1:0", name: "Ctrl+D" }], hotkeyRecorder: null, gnomeIntegration: "available" };
+    await settingsPage({ error: null }, shown, shown);
+    await act(async () => button("Dictation").click());
+    expect(visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.")).toBe(hotkey !== "F9");
+  });
+
   // The helper's reason is about the key it was asked to hold, so main gives one only for the current key.
   test.each([true, false])("the helper's reason for not holding the key is said under it (%s), in place of the integration's line", async (unheld) => {
     const shown: SettingsState = { ...signedIn, hotkey: "rightAlt", hotkeys: hotkeyChoices("F8", "F9", "rightAlt"), gnomeIntegration: "available", ...(unheld ? { hotkeyProblem: config.hotkeyHoldLines.altGr } : {}) };
@@ -2117,6 +2125,18 @@ describe("recording the dictation key", () => {
     expect(() => button("Save")).toThrow();
     await act(async () => button("Record Again").click());
     expect(page.commands).toEqual([{ type: "recordHotkey" }]);
+  });
+
+  // Record Again's button goes while the helper listens; the sheet takes the focus back, so Escape still reaches it.
+  test("after Record Again, the sheet has the focus again for the next result", async () => {
+    const ended: SettingsState = { ...recordable, hotkeyRecorder: { phase: "ended", line: config.captureStopLines.deadline } };
+    const page = await settingsPage({ error: null }, ended, ended);
+    button("Record Again").focus();
+    await act(async () => button("Record Again").click());
+    await page.push({ ...recordable, hotkeyRecorder: { phase: "listening" } });
+    expect(document.activeElement, "the sheet has the focus").toBe(sheet());
+    await page.push({ ...recordable, hotkeyRecorder: { phase: "key", name: "Shift+D", lines: [], canSave: true } });
+    expect(document.activeElement, "the sheet has the focus").toBe(sheet());
   });
 
   test("Escape or a click beside the sheet closes it; a click in it does not", async () => {

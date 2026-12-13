@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import { describe, expect, test } from "vitest";
 import * as config from "../../../src/core/config.js";
+import { recordedKeyName } from "../../../src/core/hotkey/keys.js";
 import { type CaptureResult, captureResult, recorderState, savableKey } from "../../../src/core/hotkey/recording.js";
 
 /** A `captureKey` reply for a key, as the helpers write it (ADR-DESK-069). */
@@ -115,4 +116,59 @@ test("only a key the recorder lets be saved can be saved", () => {
   expect(savableKey({ ended: "key", hotkey: { holder: "macos", binding: "macos:48:8", name: "Command+Tab", loses: [] }, types: null, held: true }, "macos")).toBeNull();
   expect(savableKey({ ended: "deadline" }, "macos")).toBeNull();
   expect(savableKey(null, "macos")).toBeNull();
+});
+
+describe("what a recorded key types", () => {
+  const types = (holder: "macos" | "windows" | "gnome", binding: string, modifiers: number, typed: string) => {
+    const result = captureResult({ ended: "key", hotkey: binding, keyCode: 38, modifiers, modifierKey: false, held: true, loses: [], label: "j", types: typed }, holder);
+    if (result?.ended !== "key") throw new Error("not a key");
+    return result.types;
+  };
+
+  // The OS's translation gives a character for a shortcut too: macOS's Command layer, Alt on Windows and GNOME.
+  test.each([
+    ["macos", "macos:38:8", 8, "j", null],
+    ["macos", "macos:38:9", 9, "j", null],
+    ["macos", "macos:38:2", 2, "∆", "∆"],
+    ["macos", "macos:38:6", 6, "Ô", "Ô"],
+    ["macos", "macos:38:4", 4, "J", "J"],
+    ["windows", "windows:74:36:0:2", 2, "j", null],
+    ["windows", "windows:74:36:0:4", 4, "J", "J"],
+    ["windows", "windows:74:36:0:6", 6, "J", null],
+    ["gnome", "gnome:44:2:0", 2, "j", null],
+    ["gnome", "gnome:44:4:0", 4, "J", "J"],
+    ["gnome", "gnome:44:12:0", 12, "J", null],
+  ] as const)("on %s, %s says it types %s only with modifiers that type text", (holder, binding, modifiers, typed, kept) => {
+    expect(types(holder, binding, modifiers, typed)).toBe(kept);
+  });
+
+  test("a Command chord says nothing about typing; an Option one still does", () => {
+    const command = captureResult({ ended: "key", hotkey: "macos:38:8", keyCode: 38, modifiers: 8, modifierKey: false, held: true, loses: [], label: "j", types: "j" }, "macos");
+    if (command?.ended !== "key") throw new Error("not a key");
+    expect(recorderState(command, "macos")).toEqual({ phase: "key", name: "Command+J", lines: [], canSave: true });
+    const option = captureResult({ ended: "key", hotkey: "macos:38:2", keyCode: 38, modifiers: 2, modifierKey: false, held: true, loses: [], label: "j", types: "∆" }, "macos");
+    if (option?.ended !== "key") throw new Error("not a key");
+    expect(recorderState(option, "macos")).toEqual({ phase: "key", name: "Option+J", lines: [config.recordedKeyTypesLine("Option+J", "∆")], canSave: true });
+  });
+});
+
+/** The shortcut lists are written in the names the recorder gives, so each entry is one a recording produces. */
+describe("the shortcut lists name keys as recordings name them", () => {
+  test.each([
+    ["macos", [{ keyCode: 48, modifiers: 8 }, { keyCode: 48, modifiers: 12 }]],
+    ["windows", [{ keyCode: 0x09, modifiers: 2 }, { keyCode: 0x09, modifiers: 6 }, { keyCode: 0x73, modifiers: 2 }]],
+    ["gnome", [{ keyCode: 23, modifiers: 2 }, { keyCode: 23, modifiers: 6 }, { keyCode: 70, modifiers: 2 }, { keyCode: 68, modifiers: 2 }, { keyCode: 119, modifiers: 3 }]],
+  ] as const)("%s's system shortcuts", (holder, keys) => {
+    expect(config.reservedShortcuts[holder]).toEqual(keys.map((key) => recordedKeyName(holder, key)));
+  });
+
+  // GNOME names a Control chord's letter by its place on a US keyboard (X key codes), the others by its label.
+  const gnomeLetters: Record<string, number> = { A: 38, C: 54, F: 41, N: 57, O: 32, P: 33, Q: 24, S: 39, T: 28, V: 55, W: 25, X: 53, Y: 29, Z: 52 };
+  test.each([["macos", 8], ["windows", 1], ["gnome", 1]] as const)("%s's common app shortcuts", (holder, modifiers) => {
+    for (const shortcut of config.knownAppShortcuts[holder]) {
+      const letter = shortcut.slice(-1);
+      const key = holder === "gnome" ? { keyCode: gnomeLetters[letter] ?? -1, modifiers } : { keyCode: 0, modifiers, label: letter.toLowerCase() };
+      expect(recordedKeyName(holder, key), shortcut).toBe(shortcut);
+    }
+  });
 });

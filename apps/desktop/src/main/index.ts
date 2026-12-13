@@ -947,7 +947,7 @@ function launch(): void {
   // MARK: Recording the dictation key (ADR-DESK-069)
 
   /** The recording Settings shows: `result` null while the helper listens, else how it ended. */
-  let recording: { id: number; holder: HotkeyHolder; result: CaptureResult | null } | null = null;
+  let recording: { id: number; holder: HotkeyHolder; result: Exclude<CaptureResult, { ended: "cancel" }> | null } | null = null;
   let recordings = 0;
 
   /** Settings' picker: the built-in keys, then the recorded key while it is the dictation key. */
@@ -959,22 +959,22 @@ function launch(): void {
 
   function shownRecorder(): SettingsState["hotkeyRecorder"] {
     if (recording === null) return null;
-    if (recording.result === null) return { phase: "listening" };
-    // `cancel` closes the recorder (`recordHotkey`), so it is never kept.
-    return recording.result.ended === "cancel" ? null : recorderState(recording.result, recording.holder);
+    return recording.result === null ? { phase: "listening" } : recorderState(recording.result, recording.holder);
   }
 
   /** Records a key (again): the helper listens while Voice's own window is in front and replies once,
    * as the recording ends; a newer recording ends the one before, whose late reply is dropped. Sent
    * outside `sendHotkeyState`'s order: its reply waits for the user, and nothing it changes is that
-   * order's (the helper holds the configured key again by itself as it ends). */
+   * order's (the helper holds the configured key again by itself as it ends). The reply comes once the
+   * recording ends, by its deadline at the latest: the request waits that long, and a helper's answer time
+   * after it. */
   function recordHotkey(): void {
     const holder = settings.hotkeyRecorder;
     if (holder === null || !hotkeyHold.canRecord) return;
     const id = ++recordings;
     recording = { id, holder, result: null };
     pushSettingsWindows();
-    hotkeyHelper.request<unknown>("captureKey", { deadline: config.hotkeyCaptureDeadline / 1000 }).then(
+    hotkeyHelper.request<unknown>("captureKey", { deadline: config.hotkeyCaptureDeadline / 1000 }, config.hotkeyCaptureDeadline + config.helperRequestTimeout).then(
       (reply) => {
         if (recording?.id !== id) return;
         const result = captureResult(reply, holder);

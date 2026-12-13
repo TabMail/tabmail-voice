@@ -145,9 +145,10 @@ function Settings() {
  * says what the key would mean before Save (`recorderState`); Record Again tries another. */
 function HotkeyRecorder({ recorder }: { recorder: NonNullable<SettingsState["hotkeyRecorder"]> }) {
   const close = () => void send({ type: "closeHotkeyRecorder" });
-  // The sheet takes the focus as it opens, so Escape reaches it and no control behind it has the focus.
+  // The sheet takes the focus as it opens, and again as it shows another phase (Record Again's button goes
+  // while the helper listens), so Escape reaches it and no control behind it has the focus.
   const sheet = useRef<HTMLDivElement>(null);
-  useEffect(() => sheet.current?.focus(), []);
+  useEffect(() => sheet.current?.focus(), [recorder.phase]);
   return (
     <div className="scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div ref={sheet} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-labelledby="hotkey-recorder-title" onKeyDown={(event) => { if (event.key === "Escape") close(); }}>

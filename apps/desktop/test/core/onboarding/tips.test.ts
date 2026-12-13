@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from "vitest";
 import * as config from "../../../src/core/config.js";
+import type { RecordedHotkey } from "../../../src/core/hotkey/bindings.js";
 import { MemoryStore } from "../../../src/core/util/keyValueStore.js";
 import { type DictationTip, TipBook, tipDetails, tipKeycap, tipLines, tipParts } from "../../../src/core/onboarding/tips.js";
 
@@ -78,6 +79,9 @@ describe("tips", () => {
     expect(tipParts("Tap [hotkey] to finish", "function")).toEqual([{ words: "Tap" }, { key: "fn" }, { words: "to finish" }]);
     expect(tipParts("[space] then [hotkey]", "rightOption")).toEqual([{ key: "space" }, { words: "then" }, { key: "right ⌥" }]);
     expect(tipParts("dictating, or", "function")).toEqual([{ words: "dictating, or" }]);
+    // A recorded key's keycap is its name, never its binding.
+    const recorded: RecordedHotkey = { holder: "macos", binding: "macos:2:9", name: "Control+Command+D", loses: [] };
+    expect(tipParts("Tap [hotkey] to finish", recorded)).toEqual([{ words: "Tap" }, { key: "Control+Command+D" }, { words: "to finish" }]);
     expect(tipParts("press [esc", "function")).toEqual([{ words: "press [esc" }]);
     expect(tipLines("handsFree", "function")).toEqual([[{ words: "Tap" }, { key: "fn" }, { words: "to finish dictating," }], [{ words: "or tap" }, { key: "esc" }, { words: "to cancel" }]]);
   });

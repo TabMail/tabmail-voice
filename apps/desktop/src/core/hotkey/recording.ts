@@ -31,7 +31,8 @@ export type CaptureResult =
   | { ended: "cancel" };
 
 /** The helper's `captureKey` reply, read at the boundary: anything malformed is null. A built-in key comes
- * back as its id; any other key as a recorded key of `holder`, named here (`recordedKeyName`). */
+ * back as its id; any other key as a recorded key of `holder`, named here (`recordedKeyName`). What the key
+ * types is kept only when its modifiers type text (`config.textModifiers`). */
 export function captureResult(reply: unknown, holder: HotkeyHolder): CaptureResult | null {
   if (typeof reply !== "object" || reply === null) return null;
   const fields = reply as Record<string, unknown>;
@@ -52,7 +53,7 @@ export function captureResult(reply: unknown, holder: HotkeyHolder): CaptureResu
   const { hotkey, keyCode, modifiers, held, loses, label, types } = fields;
   if (typeof hotkey !== "string" || typeof held !== "boolean" || !isCode(keyCode) || !isCode(modifiers)) return null;
   if ((label !== undefined && !isText(label)) || (types !== undefined && !isText(types))) return null;
-  const shown = typeof types === "string" ? types : null;
+  const shown = typeof types === "string" && (modifiers & ~config.textModifiers[holder]) === 0 ? types : null;
   if (isDictationHotkey(hotkey)) return { ended: "key", hotkey, types: shown, held };
   const recorded = { holder, binding: hotkey, name: recordedKeyName(holder, { keyCode, modifiers, label, types }), loses };
   return isRecordedHotkey(recorded) ? { ended: "key", hotkey: recorded, types: shown, held } : null;
