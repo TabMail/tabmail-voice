@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import * as config from "../config.js";
-import { type DictationHotkey, hotkeyNames } from "../hotkey/bindings.js";
+import { type Hotkey, hotkeyName } from "../hotkey/bindings.js";
 import { type KeyValueStore, storedBool, storedInteger } from "../util/keyValueStore.js";
 
 /** A tip the overlay shows by the listening pill (`hintCenter`). Most behave as TipKit tips do: a
@@ -43,7 +43,7 @@ export type TipPart = { words: string } | { key: string };
 
 /** The tip's lines, a few words each, so the tooltip stays not much wider than the pill (owner,
  * 2026-09-26: "should be multi-line instead"), as the config writes them. */
-export function tipLines(tip: DictationTip, hotkey: DictationHotkey, gnomeRecordingKeys = false): TipPart[][] {
+export function tipLines(tip: DictationTip, hotkey: Hotkey, gnomeRecordingKeys = false): TipPart[][] {
   if (hotkey === "F8" || hotkey === "F9") {
     if (tip === "agentAndHistory") return [[{ words: "Agent mode:" }, { key: gnomeRecordingKeys ? "Space" : `Shift+${hotkey}` }], [{ words: "Triple-tap for paste history" }]];
     if (tip === "handsFree") return [[{ words: "Finish:" }, { key: hotkey }], [{ words: "Cancel:" }, { key: gnomeRecordingKeys ? "Esc" : `Ctrl+Shift+${hotkey}` }]];
@@ -52,7 +52,7 @@ export function tipLines(tip: DictationTip, hotkey: DictationHotkey, gnomeRecord
 }
 
 /** A configured line's words and keycaps: `[space]` is a keycap, `[hotkey]` the dictation key's. */
-export function tipParts(line: string, hotkey: DictationHotkey): TipPart[] {
+export function tipParts(line: string, hotkey: Hotkey): TipPart[] {
   const parts: TipPart[] = [];
   const addWords = (words: string) => {
     const trimmed = words.trim();
@@ -65,7 +65,7 @@ export function tipParts(line: string, hotkey: DictationHotkey): TipPart[] {
     if (close < 0) break;
     addWords(rest.slice(0, open));
     const key = rest.slice(open + 1, close);
-    parts.push({ key: key === "hotkey" ? hotkeyNames[hotkey].keycap : key });
+    parts.push({ key: key === "hotkey" ? hotkeyName(hotkey).keycap : key });
     rest = rest.slice(close + 1);
   }
   addWords(rest);
@@ -73,7 +73,7 @@ export function tipParts(line: string, hotkey: DictationHotkey): TipPart[] {
 }
 
 /** The key a tip names. */
-export function tipKeycap(tip: DictationTip, hotkey: DictationHotkey): string | null {
+export function tipKeycap(tip: DictationTip, hotkey: Hotkey): string | null {
   for (const part of tipLines(tip, hotkey).flat()) if ("key" in part) return part.key;
   return null;
 }

@@ -12,6 +12,7 @@ import { connectorIDs } from "../../src/core/agent/connectors/index.js";
 import { mailtoURL } from "../../src/core/agent/connectors/email.js";
 import type { AudioCapture } from "../../src/core/audio/recorder.js";
 import * as config from "../../src/core/config.js";
+import type { DictationHotkey } from "../../src/core/hotkey/bindings.js";
 import { acknowledgements, sourceLine } from "../../src/core/ui/acknowledgements.js";
 import { aiOffLine, resetCopyPath, unsavedBecauseOf } from "../../src/core/ui/fileProblems.js";
 import { optedOutOfAILine, optedOutOfAIMemoryLine } from "../../src/core/settings.js";
@@ -1144,23 +1145,212 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     vi.stubEnv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
     try {
     await launch("linux");
-    const state = () => app.handlers.get(channels.getState)?.({}, "settings") as { hotkeyUnavailable?: boolean };
-    expect(state().hotkeyUnavailable).toBeUndefined();
+    const state = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
+    expect(state().hotkeyProblem).toBeUndefined();
     const pushed: unknown[] = [];
-    app.listeners.set("voice:state", [(_event, name, pushedState) => { if (name === "settings") pushed.push((pushedState as { hotkeyUnavailable?: boolean }).hotkeyUnavailable); }]);
+    app.listeners.set("voice:state", [(_event, name, pushedState) => { if (name === "settings") pushed.push((pushedState as SettingsState).hotkeyProblem); }]);
     const hotkey = app.helpers.get("voice-hotkey")!;
     await send({ type: "setHotkey", hotkey: "rightAlt" });
     pushed.length = 0;
     expect(hotkey.requests.filter(({ method }) => method === "configure").at(-1)?.params).toMatchObject({ hotkey: "rightAlt" });
     hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "rightAlt", held: false, reason: "altGr" });
-    expect(pushed).toEqual([true]);
-    expect(state().hotkeyUnavailable).toBe(true);
-    // Another reason, or an answer about another key, is not this one.
+    expect(pushed).toEqual([config.hotkeyHoldLines.altGr]);
+    expect(state().hotkeyProblem).toBe(config.hotkeyHoldLines.altGr);
+    // Another reason is that reason's line; an answer about another key is not this one's.
     hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "rightAlt", held: false, reason: "needsGnomeIntegration" });
-    expect(state().hotkeyUnavailable).toBeUndefined();
+    expect(state().hotkeyProblem).toBe(config.hotkeyHoldLines.needsGnomeIntegration);
     hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "F8", held: false, reason: "altGr" });
-    expect(state().hotkeyUnavailable).toBeUndefined();
+    expect(state().hotkeyProblem).toBe(config.hotkeyHoldLines.needsGnomeIntegration);
+    hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "rightAlt", held: true });
+    expect(state().hotkeyProblem).toBeUndefined();
     } finally { vi.unstubAllEnvs(); }
+  });
+
+  test("Settings offers recording a key only once the helper says it can, and says why a key isn't held", async () => {
+    await launch("darwin");
+    const hotkey = app.helpers.get("voice-hotkey")!;
+    const state = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
+    expect(state().canRecordHotkey, "no answer yet").toBe(false);
+    hotkey.events.get("hotkeyState")!({ hotkey: "rightOption", held: false, reason: "needsAccessibility", canRecord: true });
+    expect(state().canRecordHotkey).toBe(true);
+    expect(state().hotkeyProblem).toBe(config.hotkeyHoldLines.needsAccessibility);
+    hotkey.events.get("hotkeyState")!({ hotkey: "rightOption", held: true, canRecord: true });
+    expect(state().hotkeyProblem).toBeUndefined();
+    hotkey.events.get("hotkeyState")!({ hotkey: "rightOption", held: true, canRecord: false });
+    expect(state().canRecordHotkey).toBe(false);
+    await send({ type: "recordHotkey" });
+    expect(hotkey.requests.some(({ method }) => method === "captureKey"), "a helper that can't record isn't asked to").toBe(false);
+  });
+
+  test("on a Linux desktop the Shell doesn't hold keys on, nothing is recorded", async () => {
+    vi.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
+    try {
+      await launch("linux");
+      const hotkey = app.helpers.get("voice-hotkey")!;
+      // Even a helper that says it could: only GNOME's Shell records (ADR-DESK-069).
+      hotkey.events.get("hotkeyState")!({ hotkey: "F8", held: true, canRecord: true });
+      expect((app.handlers.get(channels.getState)?.({}, "settings") as SettingsState).canRecordHotkey).toBe(false);
+      await send({ type: "recordHotkey" });
+      expect(hotkey.requests.some(({ method }) => method === "captureKey")).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  describe("recording the dictation key (ADR-DESK-069)", () => {
+    const state = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
+    const configured = () => app.helpers.get("voice-hotkey")!.requests.filter(({ method }) => method === "configure").map(({ params }) => (params as { hotkey: string }).hotkey);
+    const asked = (method: string) => app.helpers.get("voice-hotkey")!.requests.filter((request) => request.method === method);
+    /** Launches with Settings open and a helper that holds the default key and can record. */
+    async function recordable(platform: NodeJS.Platform = "darwin") {
+      await launch(platform);
+      app.openWindows.push("settings");
+      const hotkey = app.helpers.get("voice-hotkey")!;
+      hotkey.events.get("hotkeyState")!({ hotkey: configured().at(-1), held: true, canRecord: true });
+      return hotkey;
+    }
+    /** The next `captureKey` waits for the reply the test gives. */
+    function nextReply(hotkey: NonNullable<ReturnType<typeof app.helpers.get>>) {
+      const reply = deferred<unknown>();
+      hotkey.replies.set("captureKey", () => reply.promise);
+      return reply.resolve;
+    }
+    /** Lets a reply the test just gave reach main. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const shiftD = { ended: "key", hotkey: "macos:2:4", keyCode: 2, modifiers: 4, modifierKey: false, held: true, loses: ["shiftAgent"], label: "d", types: "D" };
+
+    test("a key recorded and saved is held by its binding, named in the picker, and kept", async () => {
+      const hotkey = await recordable();
+      const reply = nextReply(hotkey);
+      await send({ type: "recordHotkey" });
+      expect(asked("captureKey").map(({ params }) => params)).toEqual([{ deadline: config.hotkeyCaptureDeadline / 1000 }]);
+      expect(state().hotkeyRecorder).toEqual({ phase: "listening" });
+      reply(shiftD);
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "key")).toBe(true);
+      expect(state().hotkeyRecorder).toEqual({ phase: "key", name: "Shift+D", lines: [config.recordedKeyTypesLine("Shift+D", "D"), config.hotkeyLossLines.shiftAgent], canSave: true });
+      expect(configured().at(-1), "nothing is held but the old key until Save").toBe("rightOption");
+      await send({ type: "saveRecordedHotkey" });
+      expect(state().hotkeyRecorder).toBeNull();
+      expect(configured().at(-1)).toBe("macos:2:4");
+      expect(state().hotkey).toBe("macos:2:4");
+      expect(state().hotkeys).toEqual([{ id: "rightOption", name: "Right Option (⌥)" }, { id: "function", name: "Fn / Globe (🌐)" }, { id: "macos:2:4", name: "Shift+D" }]);
+      expect(state().hotkeyLoses).toEqual(["shiftAgent"]);
+      expect(app.stored.get("dictationHotkey")).toEqual({ holder: "macos", binding: "macos:2:4", name: "Shift+D", loses: ["shiftAgent"] });
+      // The helper's answers are about the binding it was sent.
+      hotkey.events.get("hotkeyState")!({ hotkey: "macos:2:4", held: false, reason: "needsAccessibility", canRecord: true });
+      expect(state().hotkeyProblem).toBe(config.hotkeyHoldLines.needsAccessibility);
+      // A built-in key picked again leaves the recorded one out of the picker.
+      await send({ type: "setHotkey", hotkey: "rightOption" });
+      expect(state().hotkeys.map(({ id }) => id)).toEqual(["rightOption", "function"]);
+    });
+
+    test("a key the recorder refuses can't be saved; Record Again asks for another", async () => {
+      const hotkey = await recordable();
+      nextReply(hotkey)({ ended: "key", hotkey: "macos:48:8", keyCode: 48, modifiers: 8, modifierKey: false, held: true, loses: [] });
+      await send({ type: "recordHotkey" });
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "key")).toBe(true);
+      expect(state().hotkeyRecorder).toMatchObject({ name: "Command+Tab", canSave: false });
+      await send({ type: "saveRecordedHotkey" });
+      expect(configured().at(-1)).toBe("rightOption");
+      expect(app.stored.has("dictationHotkey")).toBe(false);
+      nextReply(hotkey)({ ended: "refused", refusal: "gestureKey" });
+      await send({ type: "recordHotkey" });
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "ended")).toBe(true);
+      expect(state().hotkeyRecorder).toEqual({ phase: "ended", line: config.captureRefusalLines.gestureKey });
+      expect(asked("captureKey")).toHaveLength(2);
+      expect(asked("captureCancel"), "a recording that ended needs no cancel").toHaveLength(0);
+    });
+
+    test("Escape (the helper's cancel) closes the recorder; the deadline and the focus say why it stopped", async () => {
+      const hotkey = await recordable("win32");
+      for (const [ended, shown] of [["cancel", null], ["deadline", { phase: "ended", line: config.captureStopLines.deadline }], ["focusLost", { phase: "ended", line: config.captureStopLines.focusLost }]] as const) {
+        nextReply(hotkey)({ ended });
+        await send({ type: "recordHotkey" });
+        expect(await eventually(() => state().hotkeyRecorder?.phase !== "listening")).toBe(true);
+        expect(state().hotkeyRecorder).toEqual(shown);
+      }
+    });
+
+    test("closing the recorder while the helper listens ends the recording, and its late reply shows nothing", async () => {
+      const hotkey = await recordable();
+      const reply = nextReply(hotkey);
+      await send({ type: "recordHotkey" });
+      await send({ type: "closeHotkeyRecorder" });
+      expect(state().hotkeyRecorder).toBeNull();
+      expect(asked("captureCancel")).toHaveLength(1);
+      reply(shiftD);
+      await settle();
+      expect(state().hotkeyRecorder).toBeNull();
+      await send({ type: "saveRecordedHotkey" });
+      expect(configured().at(-1)).toBe("rightOption");
+      // Closing a recorder with a result asks the helper nothing.
+      nextReply(hotkey)({ ended: "deadline" });
+      await send({ type: "recordHotkey" });
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "ended")).toBe(true);
+      await send({ type: "closeHotkeyRecorder" });
+      expect(asked("captureCancel")).toHaveLength(1);
+    });
+
+    test("a newer recording's reply is the one shown: the one it ended replies late and is dropped", async () => {
+      const hotkey = await recordable();
+      const first = nextReply(hotkey);
+      await send({ type: "recordHotkey" });
+      const second = nextReply(hotkey);
+      await send({ type: "recordHotkey" });
+      second({ ended: "deadline" });
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "ended")).toBe(true);
+      first(shiftD);
+      await settle();
+      expect(state().hotkeyRecorder).toEqual({ phase: "ended", line: config.captureStopLines.deadline });
+    });
+
+    test("a recording that fails, or replies malformed, closes the recorder", async () => {
+      const hotkey = await recordable();
+      hotkey.replies.set("captureKey", () => Promise.reject(new Error("voice-hotkey exited")));
+      await send({ type: "recordHotkey" });
+      expect(await eventually(() => state().hotkeyRecorder === null)).toBe(true);
+      nextReply(hotkey)({ ended: "key", hotkey: "windows:68:32:0:4", keyCode: 68, modifiers: 4, held: true, loses: [] });
+      await send({ type: "recordHotkey" });
+      expect(state().hotkeyRecorder).toEqual({ phase: "listening" });
+      expect(await eventually(() => state().hotkeyRecorder === null), "another holder's binding").toBe(true);
+    });
+
+    test("a Settings window opened afresh has no recorder up, and a reply after it closed shows none", async () => {
+      const hotkey = await recordable();
+      app.helpers.get("voice-macos")!.replies.set("emailApps", { systemDefault: null, installed: [] });
+      nextReply(hotkey)({ ended: "deadline" });
+      await send({ type: "recordHotkey" });
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "ended")).toBe(true);
+      app.openWindows = [];
+      app.trayActions?.showSettings();
+      expect(state().hotkeyRecorder).toBeNull();
+      // Settings closed while the helper listened.
+      const reply = nextReply(hotkey);
+      app.openWindows = ["settings"];
+      await send({ type: "recordHotkey" });
+      app.openWindows = [];
+      reply({ ended: "focusLost" });
+      await settle();
+      expect(state().hotkeyRecorder).toBeNull();
+      // Opening Settings while it is open leaves its recorder up.
+      app.openWindows = ["settings"];
+      nextReply(hotkey)({ ended: "deadline" });
+      await send({ type: "recordHotkey" });
+      expect(await eventually(() => state().hotkeyRecorder?.phase === "ended")).toBe(true);
+      app.trayActions?.showSettings();
+      expect(state().hotkeyRecorder?.phase).toBe("ended");
+    });
+
+    test("on GNOME a key is recorded by the Shell, and held there once saved", async () => {
+      vi.stubEnv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+      try {
+        const hotkey = await recordable("linux");
+        nextReply(hotkey)({ ended: "key", hotkey: "gnome:40:1:0", keyCode: 40, modifiers: 1, modifierKey: false, held: true, loses: [] });
+        await send({ type: "recordHotkey" });
+        expect(await eventually(() => state().hotkeyRecorder?.phase === "key")).toBe(true);
+        expect(state().hotkeyRecorder).toMatchObject({ name: "Ctrl+D", canSave: true });
+        await send({ type: "saveRecordedHotkey" });
+        expect(configured().at(-1)).toBe("gnome:40:1:0");
+      } finally { vi.unstubAllEnvs(); }
+    });
   });
 
   test("Linux placement prefers the focused element's caret over compositor geometry, both asked for the captured window; the screen is read elsewhere", async () => {
@@ -3422,7 +3612,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     // Changes this session made, held until quit only.
     await send({ type: "setReadsScreen", value: false });
     const state = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
-    const [defaultHotkey, otherHotkey] = state().availableHotkeys;
+    const [defaultHotkey, otherHotkey] = state().hotkeys.map(({ id }) => id) as DictationHotkey[];
     await send({ type: "setHotkey", hotkey: otherHotkey });
     expect(state().hotkey).toBe(otherHotkey);
     const configured = () => app.helpers.get("voice-hotkey")!.requests.filter((request) => request.method === "configure");
@@ -4408,8 +4598,8 @@ test("outside GNOME, Linux offers F8 and F9, with Shift for agent mode", async (
   vi.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
   try {
     await launch("linux");
-    const settings = app.handlers.get(channels.getState)?.({}, "settings") as { hotkey: string; availableHotkeys: string[]; keyboardPermission: { agentShortcut?: string; instructions: string } };
-    expect(settings.availableHotkeys).toEqual(["F8", "F9"]);
+    const settings = app.handlers.get(channels.getState)?.({}, "settings") as { hotkey: string; hotkeys: { id: string }[]; keyboardPermission: { agentShortcut?: string; instructions: string } };
+    expect(settings.hotkeys.map(({ id }) => id)).toEqual(["F8", "F9"]);
     expect(settings.hotkey).toBe("F8");
     expect(settings.keyboardPermission.agentShortcut).toBe("Shift+F8");
     expect(settings.keyboardPermission.instructions).toBe("Approve the dictation shortcut, then allow keyboard interaction in the next system prompt.");
@@ -4439,7 +4629,7 @@ test("on a GNOME the integration doesn't support, the dictation key is F8 and Ri
     const state = (name: string) => app.handlers.get(channels.getState)?.({}, name);
     const configured = () => app.helpers.get("voice-hotkey")!.requests.filter((request) => request.method === "configure");
     await vi.waitFor(() => expect(state("settings")).toMatchObject({ gnomeIntegration: "unsupported" }));
-    expect(state("settings")).toMatchObject({ hotkey: "F8", availableHotkeys: ["F8", "F9"] });
+    expect(state("settings")).toMatchObject({ hotkey: "F8", hotkeys: [{ id: "F8", name: expect.any(String) }, { id: "F9", name: expect.any(String) }] });
     expect(configured().at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "F8" }) });
     // The welcome guide says what holds here: no GNOME integration to turn on, Shift for agent mode.
     expect((state("welcome") as { keyboardPermission: unknown }).keyboardPermission).toMatchObject({
@@ -4453,7 +4643,7 @@ test("on a GNOME the integration doesn't support, the dictation key is F8 and Ri
     // Once GNOME integration is supported, the stored Right Alt is the key again.
     shell = "GNOME Shell 50.1";
     app.appEvents.get("second-instance")?.();
-    await vi.waitFor(() => expect(state("settings")).toMatchObject({ hotkey: "rightAlt", availableHotkeys: ["rightAlt", "F8", "F9"] }));
+    await vi.waitFor(() => expect(state("settings")).toMatchObject({ hotkey: "rightAlt", hotkeys: [{ id: "rightAlt", name: expect.any(String) }, { id: "F8", name: expect.any(String) }, { id: "F9", name: expect.any(String) }] }));
     expect(configured().at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "rightAlt" }) });
   } finally {
     vi.unstubAllEnvs();
@@ -4481,7 +4671,7 @@ test("GNOME activation, readiness hints and recording ownership are wired to the
     await vi.waitFor(() => expect(state("settings")).toMatchObject({ gnomeIntegration: "available" }));
     expect(state("overlay")).toMatchObject({ gnomeRecordingKeys: false });
     // Right Alt is GNOME's default, held by the integration; Space switches modes, so no Shift shortcut.
-    expect(state("settings")).toMatchObject({ hotkey: "rightAlt", availableHotkeys: ["rightAlt", "F8", "F9"] });
+    expect(state("settings")).toMatchObject({ hotkey: "rightAlt", hotkeys: [{ id: "rightAlt", name: "Right Alt (Alt)" }, { id: "F8", name: "F8" }, { id: "F9", name: "F9" }] });
     const hotkey = app.helpers.get("voice-hotkey")!;
     expect(hotkey.requests).toContainEqual(expect.objectContaining({ method: "configure", params: expect.objectContaining({ hotkey: "rightAlt" }) }));
     const keyboard = () => (state("welcome") as { keyboardPermission: { agentShortcut?: string; description: string; instructions: string } }).keyboardPermission;
@@ -4509,7 +4699,7 @@ test("GNOME activation, readiness hints and recording ownership are wired to the
     expect(keyboard().instructions).toBe("Log out of Ubuntu and back in to finish turning on GNOME integration, then allow keyboard control here.");
     // Right Alt stays offered and in use whatever state a supported GNOME's integration is in.
     const rightAltKept = () => {
-      expect(state("settings")).toMatchObject({ hotkey: "rightAlt", availableHotkeys: ["rightAlt", "F8", "F9"] });
+      expect(state("settings")).toMatchObject({ hotkey: "rightAlt", hotkeys: [{ id: "rightAlt", name: expect.any(String) }, { id: "F8", name: expect.any(String) }, { id: "F9", name: expect.any(String) }] });
       expect(hotkey.requests.filter(({ method }) => method === "configure").at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "rightAlt" }) });
     };
     rightAltKept();

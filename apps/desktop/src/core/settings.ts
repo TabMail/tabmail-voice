@@ -10,7 +10,7 @@ import * as config from "./config.js";
 import { type ExcludedApp, excludedApp, isBuiltInExcludedApp, isSameApp, storedExcludedApps } from "./dictation/excludedApps.js";
 import { excludedSite, isBuiltInExcludedSite, storedExcludedSites } from "./dictation/excludedSites.js";
 import { type DictionaryEntry, type DictionaryWords, dictionaryWord, dictionaryWords, isSameWord, leastRecentlyUsedLearned, nextUse, storedDictionary } from "./dictionary/entries.js";
-import { type DictationHotkey, defaultHotkey, isDictationHotkey } from "./hotkey/bindings.js";
+import { type DictationHotkey, defaultHotkey, type Hotkey, type HotkeyHolder, isDictationHotkey, isRecordedHotkey, isSameHotkey } from "./hotkey/bindings.js";
 import { log } from "./log.js";
 import { aiOffLine } from "./ui/fileProblems.js";
 import { type KeyValueStore, type StoreProblem, storedBool, storedInteger, storedString } from "./util/keyValueStore.js";
@@ -56,7 +56,7 @@ export interface DictationSettings {
   aiOffLine: string | null;
   hasConsented: boolean;
   /** The key held to dictate, which the double-tap tip names. */
-  hotkey: DictationHotkey;
+  hotkey: Hotkey;
   backendURL: string;
   /** Whether debug mode was on (`isDebugMode`): the dictation's audio is kept for Play Last Recording
    * only then (ADR-DESK-018). */
@@ -123,7 +123,7 @@ export function suggestedUserName(fullName: string, accountName: string): string
 /** User preferences, persisted in the app's store. */
 export class AppSettings extends Observable {
   /** Called when the hotkey changes. */
-  onHotkeyChange: ((hotkey: DictationHotkey) => void) | undefined;
+  onHotkeyChange: ((hotkey: Hotkey) => void) | undefined;
 
   constructor(
     private readonly store: KeyValueStore,
@@ -131,6 +131,8 @@ export class AppSettings extends Observable {
     private readonly hasTabMail: () => boolean,
     private offered: readonly [DictationHotkey, ...DictationHotkey[]] = [defaultHotkey, "function"],
     readonly builtInExcludedApps: readonly ExcludedApp[] = config.builtInExcludedApps,
+    /** The helper that records keys here; null where none does. */
+    private recorder: HotkeyHolder | null = null,
   ) {
     super();
   }
@@ -151,7 +153,7 @@ export class AppSettings extends Observable {
     moveAside();
     this.store.setAll({ ...kept, [Key.memorySizeLimit]: null });
     this.changed();
-    if (this.hotkey !== before) this.onHotkeyChange?.(this.hotkey);
+    if (!isSameHotkey(this.hotkey, before)) this.onHotkeyChange?.(this.hotkey);
   }
 
   /** The keys Settings offers; the first is the default. */
@@ -159,23 +161,34 @@ export class AppSettings extends Observable {
     return this.offered;
   }
 
-  /** Offers other keys, as when GNOME integration turns out not to support this GNOME. The stored
-   * choice is kept: if it isn't offered now, the first key is used until it is offered again. */
-  offerHotkeys(keys: readonly [DictationHotkey, ...DictationHotkey[]]): void {
-    if (keys.length === this.offered.length && keys.every((key, index) => key === this.offered[index])) return;
+  /** The helper that records keys here (`offerHotkeys`), null where none does. */
+  get hotkeyRecorder(): HotkeyHolder | null {
+    return this.recorder;
+  }
+
+  /** Offers other keys, as when GNOME integration turns out not to support this GNOME, where the Shell
+   * then records none (`recorder`). The stored choice is kept: if it isn't offered now, or it is a key
+   * recorded by another holder, the first key is used until it is offered again. */
+  offerHotkeys(keys: readonly [DictationHotkey, ...DictationHotkey[]], recorder: HotkeyHolder | null = this.recorder): void {
+    if (recorder === this.recorder && keys.length === this.offered.length && keys.every((key, index) => key === this.offered[index])) return;
     const before = this.hotkey;
     this.offered = keys;
+    this.recorder = recorder;
     this.changed();
-    if (this.hotkey !== before) this.onHotkeyChange?.(this.hotkey);
+    if (!isSameHotkey(this.hotkey, before)) this.onHotkeyChange?.(this.hotkey);
   }
 
-  get hotkey(): DictationHotkey {
-    const stored = storedString(this.store, Key.hotkey);
-    return isDictationHotkey(stored) && this.availableHotkeys.includes(stored) ? stored : this.availableHotkeys[0];
+  /** The key held to dictate: a built-in key offered here, or a key recorded by this platform's
+   * holder (ADR-DESK-069). */
+  get hotkey(): Hotkey {
+    const stored = this.store.get(Key.hotkey);
+    if (isDictationHotkey(stored) && this.availableHotkeys.includes(stored)) return stored;
+    if (isRecordedHotkey(stored) && stored.holder === this.recorder) return stored;
+    return this.availableHotkeys[0];
   }
 
-  set hotkey(value: DictationHotkey) {
-    if (!this.availableHotkeys.includes(value)) return;
+  set hotkey(value: Hotkey) {
+    if (typeof value === "string" ? !this.availableHotkeys.includes(value) : value.holder !== this.recorder) return;
     this.store.set(Key.hotkey, value);
     this.changed();
     this.onHotkeyChange?.(value);

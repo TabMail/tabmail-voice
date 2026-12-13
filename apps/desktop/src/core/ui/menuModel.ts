@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import type { Phase } from "../dictation/controller.js";
-import { type DictationHotkey, hotkeyNames } from "../hotkey/bindings.js";
+import { type Hotkey, hotkeyName } from "../hotkey/bindings.js";
 import type { StoredFile } from "./fileProblems.js";
 
 /** What the tray menu shows, from the app's state. */
@@ -17,7 +17,7 @@ export interface MenuState {
   fileProblems: readonly StoredFile[];
   /** The user opted out of AI (`AppSettings.optsOutOfAI`): no dictation starts. */
   optsOutOfAI: boolean;
-  hotkey: DictationHotkey;
+  hotkey: Hotkey;
   debugMode: boolean;
   phase: Phase;
   /** Packaged builds only (ADR-DESK-041); null otherwise. */
@@ -41,7 +41,7 @@ export function statusLine(state: MenuState): string {
   if (!state.hasConsented) return "Setup needed";
   if (!state.isSignedIn) return "Sign in to start dictating";
   if (!state.microphoneGranted || !state.accessibilityTrusted) return "Setup needed";
-  return `Hold ${hotkeyNames[state.hotkey].displayName} to dictate`;
+  return `Hold ${hotkeyName(state.hotkey).displayName} to dictate`;
 }
 
 /** Where an update is (ADR-DESK-041, ADR-DESK-050). `ready`: downloaded and proven ours; it installs

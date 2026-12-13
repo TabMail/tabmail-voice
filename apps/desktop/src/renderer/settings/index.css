@@ -515,3 +515,46 @@ textarea.bullet-text {
 .acknowledgements-source {
   margin: -10px 14px 0;
 }
+
+/* The key recorder: a sheet over the whole window, on a scrim that takes every click beside it. */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+}
+
+.sheet {
+  box-sizing: border-box;
+  width: 380px;
+  padding: 18px 20px;
+  border-radius: 10px;
+  background: var(--window);
+  box-shadow:
+    0 0 0 0.5px var(--separator),
+    var(--sheet-shadow);
+}
+
+.sheet h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.sheet .buttons {
+  margin-top: 16px;
+}
+
+.recorded-key {
+  margin: 4px 0 10px;
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* The sheet takes the focus only so Escape reaches it: no ring around the whole sheet. */
+.sheet:focus {
+  outline: none;
+}

@@ -377,7 +377,7 @@ export default class VoiceCaret extends Extension {
                     const [, status] = GLib.file_get_contents(`/proc/${pid}/status`);
                     app = Number(/^PPid:\s*(\d+)$/m.exec(new TextDecoder().decode(status))?.[1] ?? 0);
                 } catch {
-                    app = 0;
+                    // No caller process, or no parent: no app, so no recording.
                 }
                 const started = request === this._captureRequest && app > 0 && this._startCapture(owner, app);
                 invocation.return_value(new GLib.Variant('(b)', [started]));

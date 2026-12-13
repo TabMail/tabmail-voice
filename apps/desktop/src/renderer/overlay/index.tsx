@@ -10,7 +10,7 @@ import { isConnectorID } from "../../core/agent/connectors/index.js";
 import { type AgentToolID, agentTools } from "../../core/agent/tools.js";
 import * as config from "../../core/config.js";
 import { palette } from "../../core/palette.js";
-import type { DictationHotkey } from "../../core/hotkey/bindings.js";
+import type { Hotkey } from "../../core/hotkey/bindings.js";
 import { bubbleRow, bubbleRowOpacity, bubbleTooltipCenter, grownBubble, hintCenter, hintCenterOver, type Point, type Rect, type Size, tipGoesAbove, underBubbles } from "../../core/ui/overlayGeometry.js";
 import { type DictationTip, tipDetails, tipLines } from "../../core/onboarding/tips.js";
 import type { ChatPlacement, OverlayState } from "../../shared/ipc.js";
@@ -419,7 +419,7 @@ function useChatDrag(): {
  * window at its tallest; it reports that height, the part of the window that takes clicks, and the
  * pointer moving over it or off it (`ChatHitTest`). Under the pill's bubbles instead when there is no
  * room over it (`below`). Light in light and dark mode alike, as the pill. */
-function ChatBox({ frameOffset, tip, hotkey, gnomeRecordingKeys, chat, below, maxHeight, width, pillOrigin, closing }: { frameOffset?: ChatPlacement["frameOffset"]; tip: DictationTip | null; hotkey: DictationHotkey; gnomeRecordingKeys: boolean; chat: AgentChat; below: boolean; maxHeight: number; width: number; pillOrigin: string; closing: boolean }) {
+function ChatBox({ frameOffset, tip, hotkey, gnomeRecordingKeys, chat, below, maxHeight, width, pillOrigin, closing }: { frameOffset?: ChatPlacement["frameOffset"]; tip: DictationTip | null; hotkey: Hotkey; gnomeRecordingKeys: boolean; chat: AgentChat; below: boolean; maxHeight: number; width: number; pillOrigin: string; closing: boolean }) {
   const [sizeRef, contentSize] = useSize<HTMLDivElement>();
   const appearRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1328,7 +1328,7 @@ function BubbleTooltip({ name, description, bubble, canvas }: { name: string; de
 /** The tip under the pill, or over it (`tipGoesAbove`), fading in and out; the last one stays while
  * it fades. Hidden until measured: it is placed by its size, so unmeasured it would show for a frame
  * away from the pill. */
-function TipSlot({ tip, hotkey, pill, bubbles, opensUpward, gnomeRecordingKeys }: { gnomeRecordingKeys: boolean; tip: DictationTip | null; hotkey: DictationHotkey; pill: Rect; bubbles: Rect[]; opensUpward: boolean }) {
+function TipSlot({ tip, hotkey, pill, bubbles, opensUpward, gnomeRecordingKeys }: { gnomeRecordingKeys: boolean; tip: DictationTip | null; hotkey: Hotkey; pill: Rect; bubbles: Rect[]; opensUpward: boolean }) {
   const [shown, setShown] = useState<DictationTip | null>(tip);
   useEffect(() => {
     if (tip !== null) setShown(tip);
@@ -1351,7 +1351,7 @@ function TipSlot({ tip, hotkey, pill, bubbles, opensUpward, gnomeRecordingKeys }
 /** A tip in a tooltip by the listening pill, under it or over it (`tipGoesAbove`): a rounded box of
  * the glass, with its rim and glow, with an arrow at the pill (down when `pointsDown`), the tip's words around keycaps. Hidden until
  * measured, as its outline is drawn to its size: never its words for a frame without their box. */
-function TipTooltip({ tip, hotkey, pointsDown, gnomeRecordingKeys }: { gnomeRecordingKeys: boolean; tip: DictationTip; hotkey: DictationHotkey; pointsDown: boolean }) {
+function TipTooltip({ tip, hotkey, pointsDown, gnomeRecordingKeys }: { gnomeRecordingKeys: boolean; tip: DictationTip; hotkey: Hotkey; pointsDown: boolean }) {
   const [ref, size] = useSize<HTMLDivElement>();
   const lines = tipLines(tip, hotkey, gnomeRecordingKeys);
   return (
