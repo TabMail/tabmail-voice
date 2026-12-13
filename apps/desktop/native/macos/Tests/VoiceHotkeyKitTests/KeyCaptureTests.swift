@@ -321,6 +321,32 @@ struct HotkeyMonitorCaptureTests {
         #expect(recorder.actions == [.start, .finish])
     }
 
+    /// A capture ends on a key the user still holds, the built-in key still configured (a first recording; a refusal
+    /// or Escape leaves it so): each repeat stays kept from the app, as its key-down was, and starts nothing.
+    @Test func theRepeatsOfTheKeyACaptureEndedOnAreKept() async {
+        for (keyCode, end) in [(letterD, CaptureEnd.key(keyCode: letterD, modifiers: 0)), (UInt16(kVK_Space), .refused(.gestureKey)),
+                               (UInt16(kVK_Escape), .cancel)] {
+            let (monitor, recorder) = makeMonitor()
+            start(monitor, recorder)
+            #expect(!key(monitor, .keyDown, keyCode))
+            #expect(recorder.ends == [end])
+            #expect(!key(monitor, .keyDown, keyCode, isRepeat: true), "a repeat of \(keyCode) reached the app")
+            #expect(!key(monitor, .keyDown, keyCode, isRepeat: true))
+            #expect(!key(monitor, .keyUp, keyCode))
+            await dispatched()
+            #expect(recorder.actions.isEmpty, "\(keyCode): \(recorder.actions)")
+        }
+    }
+
+    /// A key pressed before the capture began went to the app: its key-up goes there too, and ends nothing.
+    @Test func aKeyUpWhoseKeyDownWentToTheAppPassesACapture() {
+        let (monitor, recorder) = makeMonitor()
+        #expect(key(monitor, .keyDown, letterD))
+        start(monitor, recorder)
+        #expect(key(monitor, .keyUp, letterD), "the key-up was kept")
+        #expect(monitor.isCapturing && recorder.ends.isEmpty)
+    }
+
     /// The app saves the recorded key while it is still held: its repeats start nothing, kept where its key-down went
     /// (kept by the capture; let through when it was typing).
     @Test func aKeyConfiguredWhileHeldStartsNothingOnItsRepeats() async {
@@ -394,6 +420,17 @@ struct HotkeyMonitorCaptureTests {
         #expect(recorder.ends == [.modifierKey(keyCode: UInt16(kVK_Shift))])
     }
 
+    /// fn first, then another modifier, fn let go first: fn was not alone, and the other modifier is the key.
+    @Test func fnWithAnotherModifierIsNotFnAlone() {
+        var capture = KeyCapture()
+        let fn = UInt16(kVK_Function)
+        let shift = CGEventFlags(rawValue: 0x2).union(.maskShift)
+        #expect(capture.flagsChanged(keyCode: fn, flags: .maskSecondaryFn) == nil)
+        #expect(capture.flagsChanged(keyCode: UInt16(kVK_Shift), flags: shift.union(.maskSecondaryFn)) == nil)
+        #expect(capture.flagsChanged(keyCode: fn, flags: shift) == nil, "fn with Shift recorded as fn alone")
+        #expect(capture.flagsChanged(keyCode: UInt16(kVK_Shift), flags: []) == .modifierKey(keyCode: UInt16(kVK_Shift)))
+    }
+
     /// Typing on the recorded key with other modifiers is typing to the gesture: between two taps it breaks the
     /// double tap (ADR-DESK-031).
     @Test func typingOnTheRecordedKeyBreaksADoubleTap() async {
@@ -419,6 +456,31 @@ struct HotkeyMonitorCaptureTests {
     }
 }
 
+/// Each modifier key as the hardware reports it (IOKit's `NX_DEVICE…KEYMASK` side flags, literal here): pressed with
+/// D it is that modifier's bit, and alone it is that key.
+struct ModifierSideTests {
+    @Test func eachModifierKeyIsItsOwnSideAndBit() {
+        let keys: [(Int, UInt64, CGEventFlags, UInt32)] = [
+            (kVK_Control, 0x1, .maskControl, 1), (kVK_RightControl, 0x2000, .maskControl, 1),
+            (kVK_Option, 0x20, .maskAlternate, 2), (kVK_RightOption, 0x40, .maskAlternate, 2),
+            (kVK_Shift, 0x2, .maskShift, 4), (kVK_RightShift, 0x4, .maskShift, 4),
+            (kVK_Command, 0x8, .maskCommand, 8), (kVK_RightCommand, 0x10, .maskCommand, 8),
+        ]
+        for (code, side, mask, bit) in keys {
+            let keyCode = UInt16(code)
+            let flags = CGEventFlags(rawValue: side).union(mask)
+            var withKey = KeyCapture()
+            #expect(withKey.flagsChanged(keyCode: keyCode, flags: flags) == nil)
+            #expect(withKey.keyDown(keyCode: UInt16(kVK_ANSI_D), isRepeat: false) == .key(keyCode: UInt16(kVK_ANSI_D), modifiers: bit), "\(code)")
+            var alone = KeyCapture()
+            _ = alone.flagsChanged(keyCode: keyCode, flags: flags)
+            #expect(alone.flagsChanged(keyCode: keyCode, flags: []) == .modifierKey(keyCode: keyCode), "\(code)")
+            #expect(RecordedKey(keyCode: keyCode, modifiers: 0).isDown(flags), "\(code)")
+            #expect(!RecordedKey(keyCode: keyCode, modifiers: 0).isDown(mask), "\(code) read without its side")
+        }
+    }
+}
+
 /// What the wire takes and gives for a recorded key.
 struct RecordedKeyWireTests {
     @Test func aBindingIsReadBackOnlyAsThisHelperWritesIt() {
@@ -427,7 +489,7 @@ struct RecordedKeyWireTests {
         #expect(HotkeyBinding(wire: "macos:55:0") == .recorded(RecordedKey(keyCode: 55, modifiers: 0)))
         #expect(RecordedKey(keyCode: 2, modifiers: 8).wire == "macos:2:8")
         for refused in ["macos:49:0", "macos:53:1", "macos:57:0", "macos:55:8", "macos:2:16", "macos:128:0", "macos:02:0",
-                        "macos:2:+1", "macos:2", "macos:2:0:0", "windows:2:0", "macos::0", "none", ""] {
+                        "macos:2:+1", "macos:2", "macos:2:0:0", "windows:2:0", "macos::0", "macos:63:0", "none", ""] {
             #expect(HotkeyBinding(wire: refused) == nil, "\(refused)")
         }
     }
@@ -468,6 +530,13 @@ struct RecordedKeyWireTests {
         // A built-in key's code with modifiers is no built-in key.
         #expect(HotkeyService.captureReply(.key(keyCode: UInt16(kVK_RightOption), modifiers: 1), typed: typed)["hotkey"] == "macos:61:1")
         #expect(HotkeyService.captureReply(.refused(.modifiersOnly), typed: typed) == ["ended": "refused", "refusal": "modifiersOnly"])
+        // A modifier key or fn types nothing, whatever the layout says of its code.
+        let typesAnything: (UInt16, UInt32) -> String? = { _, _ in "x" }
+        for keyCode in [UInt16(kVK_Function), UInt16(kVK_Shift), UInt16(kVK_RightOption)] {
+            let reply = HotkeyService.captureReply(.modifierKey(keyCode: keyCode), typed: typesAnything)
+            #expect(reply["label"] == nil && reply["types"] == nil, "\(keyCode)")
+        }
+        #expect(HotkeyService.captureReply(.key(keyCode: 2, modifiers: 0), typed: typesAnything)["label"] == "x")
         #expect(HotkeyService.captureReply(.cancel, typed: typed) == ["ended": "cancel"])
         #expect(HotkeyService.captureReply(.deadline, typed: typed) == ["ended": "deadline"])
         #expect(HotkeyService.captureReply(.focusLost, typed: typed) == ["ended": "focusLost"])

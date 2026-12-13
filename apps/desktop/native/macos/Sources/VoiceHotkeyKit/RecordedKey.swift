@@ -38,12 +38,12 @@ public struct RecordedKey: Equatable, Sendable {
     public var wire: String { "macos:\(keyCode):\(modifiers)" }
 
     /// A binding this helper could have recorded, else nil: a key a keyboard sends that is no gesture key and
-    /// can be held, with known modifier bits, and none with a modifier key.
+    /// can be held, with known modifier bits, and none with a modifier key; never fn, which is the built-in `function`.
     init?(wire: String) {
         let parts = wire.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == "macos", let code = UInt16(parts[1]), let modifiers = UInt32(parts[2]),
               String(code) == parts[1], String(modifiers) == parts[2], code <= Self.maxKeyCode, modifiers & ~Self.modifierMask == 0,
-              Self.refusal(code) == nil, !Self.isSidedModifier(code) || modifiers == 0 else { return nil }
+              Self.refusal(code) == nil, code != UInt16(kVK_Function), !Self.isSidedModifier(code) || modifiers == 0 else { return nil }
         self.init(keyCode: code, modifiers: modifiers)
     }
 

@@ -248,6 +248,11 @@ public final class HotkeyMonitor {
             case .recorded:
                 action = nil
             }
+        case .keyDown where isRepeat && swallowedKeyUps.contains(keyCode):
+            // A repeat goes where its key-down went: kept, as when a capture ended on it or the dictation key's press
+            // kept it, and nothing to the gesture.
+            action = nil
+            passes = false
         case .keyDown:
             if case .recorded(let key) = gesture.binding, !key.isModifierKey, keyCode == key.keyCode {
                 let event = voice_core_press_feed(&press, 1, isRepeat ? 1 : 0, RecordedKey.held(flags))
@@ -261,14 +266,8 @@ public final class HotkeyMonitor {
                     action = nil
                     passes = false
                 default:
-                    if isRepeat && swallowedKeyUps.contains(keyCode) {
-                        // A repeat goes where its key-down went: kept, as when a capture ended on it.
-                        action = nil
-                        passes = false
-                    } else {
-                        // The key with other modifiers: typing, like any other key.
-                        action = gesture.keyPressed(keyCode: keyCode, isRepeat: isRepeat)
-                    }
+                    // The key with other modifiers: typing, like any other key.
+                    action = gesture.keyPressed(keyCode: keyCode, isRepeat: isRepeat)
                 }
                 break
             }
