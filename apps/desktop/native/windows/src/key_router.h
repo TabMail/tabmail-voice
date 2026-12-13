@@ -268,7 +268,9 @@ private:
     Routed captured(const KeyEvent& event) {
         Routed routed;
         const unsigned key = event.key;
-        const bool repeat = event.down && pressed[key];
+        // A key the system holds went to it before the recording (a key the recording keeps never reaches it): its
+        // key-down here is a repeat, even of a Shift the hook passed on unmarked.
+        const bool repeat = event.down && (pressed[key] || event.systemHolds);
         uint32_t outcome = 0;
         if (event.down) {
             routed.owns = true;
