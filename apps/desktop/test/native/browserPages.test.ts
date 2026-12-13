@@ -167,10 +167,10 @@ describe("the browser test pages", () => {
         expect(Number.isInteger(issue) && issue > 0, `${system}: ${name}`).toBe(true);
       }
     }
-    // The issues whose reads fail in some runs only are #390 and #403, reads that run out of their time or budget; each
+    // The issue whose reads fail in some runs only is #390, reads that run out of their time; each such issue
     // has reads recorded under it. Another issue's read that passes is a fix, and fails the run.
     const recorded = new Set(Object.values(knownFailures).flatMap((each) => Object.values(each)));
-    expect([...sometimesFailing]).toEqual([390, 403]);
+    expect([...sometimesFailing]).toEqual([390]);
     for (const issue of sometimesFailing) expect(recorded.has(issue), `#${issue}`).toBe(true);
   });
 
