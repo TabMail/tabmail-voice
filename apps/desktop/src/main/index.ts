@@ -395,7 +395,13 @@ function launch(): void {
     thunderbird: new ThunderbirdRelay(mac.thunderbird),
     capture,
     frontmostApp: () => targetWindows.capture(),
-    keyboardLanguage: () => system.keyboardLanguage(),
+    keyboardLanguage: async () => {
+      // Timed against the helper's own wait for its main actor, to learn whether that hop is slow under load.
+      const asking = performance.now();
+      const code = await system.keyboardLanguage();
+      log.debug(() => `main: keyboard language answered after ${elapsed(asking)}`);
+      return code;
+    },
     inputIsBluetooth: () => inputIsBluetooth,
     systemEmailApp: () => process.platform === "darwin" ? mac.systemEmailApp() : Promise.resolve(null),
     makeTranscriptionClient: (baseURL) => new TranscriptionClient(baseURL, app.getVersion(), aiTransport),
