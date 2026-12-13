@@ -155,8 +155,11 @@ public final class HotkeyMonitor {
     }
 
     /// Feeds one event, at `time` (seconds of system uptime), to the gesture; whether it may go on to
-    /// the app in front. Public for tests.
-    public func handle(_ type: CGEventType, keyCode: UInt16, flags: CGEventFlags, isRepeat: Bool, at time: TimeInterval) -> Bool {
+    /// the app in front. A key the helpers posted themselves (`ours`, `PostedKeys`) goes on untouched and the
+    /// gesture never sees it: the paste of one dictation landing during the next hold does not cancel that hold,
+    /// and a key posted between two taps does not undo the double tap. Public for tests.
+    public func handle(_ type: CGEventType, keyCode: UInt16, flags: CGEventFlags, isRepeat: Bool, at time: TimeInterval, ours: Bool = false) -> Bool {
+        if ours { return true }
         var passes = true
         let action: PushToTalkGesture.Action?
         switch type {
@@ -194,8 +197,8 @@ public final class HotkeyMonitor {
     }
 }
 
-/// The event tap's callback: runs on the main run loop, where the tap's source was added.
-private func hotkeyTapCallback(
+/// The event tap's callback: runs on the main run loop, where the tap's source was added. Internal for tests.
+func hotkeyTapCallback(
     proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, userInfo: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
     guard let userInfo else { return Unmanaged.passUnretained(event) }
@@ -204,7 +207,8 @@ private func hotkeyTapCallback(
     let flags = event.flags
     let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
     let time = ProcessInfo.processInfo.systemUptime
-    let passes = MainActor.assumeIsolated { monitor.handle(type, keyCode: keyCode, flags: flags, isRepeat: isRepeat, at: time) }
+    let ours = PostedKeys.isOurs(event)
+    let passes = MainActor.assumeIsolated { monitor.handle(type, keyCode: keyCode, flags: flags, isRepeat: isRepeat, at: time, ours: ours) }
     return passes ? Unmanaged.passUnretained(event) : nil
 }
 

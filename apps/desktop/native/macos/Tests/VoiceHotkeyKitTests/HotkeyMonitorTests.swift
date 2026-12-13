@@ -5,6 +5,7 @@
 import Carbon.HIToolbox
 import CoreGraphics
 import Testing
+import VoiceHelperSupport
 @testable import VoiceHotkeyKit
 
 /// `HotkeyMonitor` fed events directly, with no event tap: which events reach the app in front, and
@@ -190,6 +191,58 @@ struct HotkeyMonitorTests {
 
         #expect(monitor.handle(type, keyCode: 0, flags: [], isRepeat: false, at: clock.tick()))
         #expect(await dispatched(actions).isEmpty)
+    }
+
+    /// The helpers' own keys (`PostedKeys`): the paste of the last dictation, landing during the next hold, goes on
+    /// to the app and leaves that hold alone; the same key typed by the user cancels it (`aChordCancels…`).
+    @Test func aKeyTheHelpersPostedNeitherCancelsTheHoldNorIsKept() async {
+        let (monitor, actions) = makeMonitor()
+        let letterV = UInt16(kVK_ANSI_V)
+
+        #expect(hotkey(monitor, down: true))
+        #expect(monitor.handle(.keyDown, keyCode: letterV, flags: .maskCommand, isRepeat: false, at: clock.tick(), ours: true))
+        #expect(monitor.handle(.keyUp, keyCode: letterV, flags: .maskCommand, isRepeat: false, at: clock.tick(), ours: true))
+        #expect(monitor.handle(.keyDown, keyCode: space, flags: [], isRepeat: false, at: clock.tick(), ours: true), "a Space of ours is not the gesture's")
+        #expect(monitor.handle(.keyUp, keyCode: space, flags: [], isRepeat: false, at: clock.tick(), ours: true))
+        #expect(hotkey(monitor, down: false))
+
+        #expect(await dispatched(actions) == [.start, .finish])
+    }
+
+    /// A key the helpers posted between the two taps of a double tap leaves it a double tap; a key the user
+    /// typed there does not.
+    @Test func aKeyTheHelpersPostedBetweenTwoTapsKeepsTheDoubleTap() async {
+        for ours in [true, false] {
+            let (monitor, actions) = makeMonitor()
+            #expect(hotkey(monitor, down: true, at: 10))
+            #expect(hotkey(monitor, down: false, at: 10.05))
+            #expect(monitor.handle(.keyDown, keyCode: letterA, flags: [], isRepeat: false, at: 10.1, ours: ours))
+            #expect(monitor.handle(.keyUp, keyCode: letterA, flags: [], isRepeat: false, at: 10.12, ours: ours))
+            #expect(hotkey(monitor, down: true, at: 10.2))
+            #expect(hotkey(monitor, down: false, at: 10.25))
+            let handsFree = await dispatched(actions).contains(.startHandsFree)
+            #expect(handsFree == ours, "ours: \(ours)")
+        }
+    }
+
+    /// The tap itself reads the mark: a marked Cmd+V key-down made as `TextInserter.keystroke` makes it (never
+    /// posted), handed to the tap's callback during a hold, goes on to the app and leaves the hold alone; the same
+    /// event unmarked cancels it.
+    @Test func theTapPassesAMarkedKeyOnAndLeavesTheHold() async throws {
+        for marked in [true, false] {
+            let (monitor, actions) = makeMonitor()
+            let paste = try #require(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true))
+            paste.flags = .maskCommand
+            if marked { PostedKeys.mark(paste) }
+            let proxy = try #require(OpaquePointer(bitPattern: 1))
+            let userInfo = Unmanaged.passUnretained(monitor).toOpaque()
+
+            #expect(hotkey(monitor, down: true))
+            let passed = hotkeyTapCallback(proxy: proxy, type: .keyDown, event: paste, userInfo: userInfo)
+            #expect(passed?.takeUnretainedValue() === paste, "the paste kept from the app")
+            #expect(hotkey(monitor, down: false))
+            #expect(await dispatched(actions) == (marked ? [.start, .finish] : [.start, .cancel]), "marked: \(marked)")
+        }
     }
 
     /// Uninstalling forgets the kept key-downs: their key-ups, delivered later, reach the app.
