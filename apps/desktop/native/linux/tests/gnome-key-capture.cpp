@@ -320,6 +320,20 @@ void reply() {
     CaptureEnd rightAltKey = modifier; rightAltKey.key = {rightAlt.code, 0, alt}; rightAltKey.symbol = keysym::altR;
     check(captureReply(rightAltKey, true).at("hotkey") == "rightAlt", "Right Alt alone");
     check(builtInName(rightAltKey) && builtInName(keyEnd(0, keysym::f8, 0, f8.code)), "built-ins");
+    {
+        // Right Alt with Shift held before the recording types Meta_R: still Right Alt alone, whose binding the wire
+        // would refuse as a recorded key. Meta_R on another key is a recorded Alt key the wire reads back.
+        KeyCapture shifted;
+        check(!feed(shifted, Physical{rightAlt.code, keysym::metaR}, true), "Meta_R down");
+        const auto end = feed(shifted, Physical{rightAlt.code, keysym::metaR}, false);
+        check(end && captureReply(*end, true).at("hotkey") == "rightAlt", "Meta_R on Right Alt's key is Right Alt");
+        check(!RecordedKey::parse(end->key.wire()), "a binding the wire refuses");
+        KeyCapture elsewhere;
+        feed(elsewhere, Physical{135, keysym::metaR}, true);
+        const auto other = feed(elsewhere, Physical{135, keysym::metaR}, false);
+        const auto otherReply = captureReply(*other, true);
+        check(otherReply.at("hotkey") == "gnome:135:0:2" && RecordedKey::parse(otherReply.at("hotkey").get<std::string>()), "Meta_R elsewhere: " + otherReply.dump());
+    }
     CaptureEnd leftAltKey = modifier; leftAltKey.key = {leftAlt.code, 0, alt}; leftAltKey.symbol = keysym::altL;
     check(!builtInName(leftAltKey) && !builtInName(modifier) && !builtInName(keyEnd(0, 'd', 'd')), "no other built-in");
     CaptureEnd refusedEnd; refusedEnd.kind = Kind::refused; refusedEnd.refusal = CaptureRefusal::systemKey;

@@ -570,8 +570,9 @@ export default class VoiceCaret extends Extension {
         for (const grab of this._grabs ?? [])
             this._ungrab(grab);
         this._grabs = [];
+        // The key set stays: every request for the hotkey names its own (SetHotkey, SetKey), and a refusal read after
+        // this release still knows which key was refused.
         this._wanted = {recording: false, chat: false, hotkey: false};
-        this._hotkeyKeys = RIGHT_ALT_KEYS;
         this._followChat();
         if (this._ownerWatch) Gio.bus_unwatch_name(this._ownerWatch);
         this._ownerWatch = 0;

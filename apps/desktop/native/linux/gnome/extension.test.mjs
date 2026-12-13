@@ -760,6 +760,16 @@ test('a recorded key the helper could not have sent, or another client\'s, is re
         assert.equal(f.setKey(code, dictation, agent), false, `${code} ${dictation} ${agent}`);
     assert.equal(f.setKey(D, [0], [], ':1.99'), false, 'another client');
     assert.deepEqual([...f.grabs.values()], held);
+    // Another client's key changes nothing either: not the hold under way, not the keys the helper asks for next.
+    f.pressing(KEY.a, D);
+    f.display.emit('accelerator-activated', grabOf(f, '<Control>0x28'));
+    f.actions.length = 0;
+    assert.equal(f.setKey(D + 1, [0], [], ':1.99'), false);
+    assert.equal(f.modals.length, 1, 'the hold goes on');
+    assert.deepEqual(sent(f), [], 'and is not ended');
+    f.key('release', KEY.a, false, D);
+    assert.equal(f.recording(true), true);
+    assert.deepEqual([...f.grabs.values()].filter(key => key.includes('0x')), held, 'the helper\'s own key, still');
     f.extension.disable();
 });
 
@@ -770,6 +780,25 @@ test('a recorded key the Shell cannot hold is refused without the AltGr signal, 
     assert.equal(f.setKey(D, [1]), false);
     assert.deepEqual([...f.grabs.values()], ['space', 'Escape']);
     assert.deepEqual(sent(f), [], 'its refusal is the answer; hotkeyUnavailable is Right Alt\'s AltGr');
+    f.extension.disable();
+});
+
+test('a recorded key the Shell cannot hold, with nothing else held, is refused without the AltGr signal too', async () => {
+    const f = await fixture();
+    // Right Alt first, let go: the next key set is the recorded key's own.
+    assert.equal(f.hotkey(true), true);
+    assert.equal(f.hotkey(false), true);
+    for (const ask of [() => f.setKey(D, [1]), () => f.setKey(D, [1])]) {
+        f.failGrab('<Control>0x28');
+        f.actions.length = 0;
+        assert.equal(ask(), false);
+        assert.equal(f.grabs.size, 0);
+        assert.deepEqual(sent(f), [], 'a recorded key is no AltGr');
+    }
+    // Right Alt itself still says AltGr when the Shell can't hold it.
+    f.failGrab('Alt_R');
+    assert.equal(f.hotkey(true), false);
+    assert.deepEqual(sent(f), [':1.42 hotkeyUnavailable']);
     f.extension.disable();
 });
 

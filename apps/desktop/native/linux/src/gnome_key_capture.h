@@ -47,7 +47,8 @@ inline bool isShiftKey(unsigned symbol) { return symbol == keysym::shiftL || sym
 // A recorded key: the key code the Shell saw and the modifiers held with it; a modifier key is recorded alone, with
 // its own modifier bit, as the Shell may also report that modifier held at its press (Sticky Keys).
 struct RecordedKey {
-    // The X key codes there are (evdev codes + 8); Mutter names a key code in one byte (`0xNN`).
+    // The X key codes there are (evdev codes + 8; the X protocol's run 8 to 255). Mutter parses a longer `0x` code too,
+    // but whether it can hold one is unmeasured, so a binding stays in the X range.
     static constexpr unsigned minCode = 8, maxCode = 255;
     unsigned code = 0;
     uint32_t modifiers = 0;
@@ -148,7 +149,7 @@ public:
         if (event.down && !event.repeat) {
             // Decided at the press: the overlay key's release never comes, and AltGr and the lock keys can't be held
             // (AltGr types characters; Mutter toggles a lock even for a key it grabs), nor a key beyond the X key codes
-            // a binding names (Mutter's accelerators name one byte).
+            // a binding names (`RecordedKey::maxCode`).
             if (event.system) return end(refused(CaptureRefusal::systemKey));
             if (event.code > RecordedKey::maxCode) return end(refused(CaptureRefusal::notHoldable));
             switch (event.symbol) {
@@ -216,7 +217,9 @@ inline std::optional<std::string> printable(uint32_t point) {
 // The built-in key a recorded key is, else nothing: F8 or F9 alone, or Right Alt (`Alt_R`) alone. One physical key has
 // one name, and a built-in is held as built-ins are.
 inline const char* builtInName(const CaptureEnd& end) {
-    if (end.kind == CaptureEnd::Kind::modifierKey) return end.symbol == keysym::altR ? "rightAlt" : nullptr;
+    // Right Alt alone, also as the Meta_R it types with Shift held before the recording (the US layout).
+    if (end.kind == CaptureEnd::Kind::modifierKey)
+        return end.symbol == keysym::altR || (end.symbol == keysym::metaR && end.key.code == rightAltCode) ? "rightAlt" : nullptr;
     if (end.kind != CaptureEnd::Kind::key || end.key.modifiers != 0) return nullptr;
     return end.symbol == keysym::f8 ? "F8" : end.symbol == keysym::f9 ? "F9" : nullptr;
 }

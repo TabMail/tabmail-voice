@@ -49,7 +49,8 @@ about it. The app asks and shows; it predicts nothing.
 - The Win key on Windows (`systemKey`) and GNOME's overlay key (Mutter's `overlay-key`, refused at its press: its
   release never reaches a recording) are refused, as is a key typed with AltGr (`altGr`: it types a character there;
   on GNOME AltGr itself, `ISO_Level3_Shift`, refused at its press). On GNOME the lock keys are `notHoldable` (Mutter
-  toggles a lock even for a key it holds), as is a key code beyond one byte, which an accelerator can't name. A
+  toggles a lock even for a key it holds), as is a key code beyond the X range (8 to 255: the binding names an X key code, and whether Mutter can hold a
+  longer one is unmeasured). A
   recording takes one key; "Record again" tries another.
 - GNOME records in the Shell extension (version 6): a modal grab with no action allowed, so every key reaches the
   recording and nothing else acts on it, while a window of the app has the focus (the extension derives the
