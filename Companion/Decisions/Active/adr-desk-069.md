@@ -12,6 +12,13 @@ about it. The app asks and shows; it predicts nothing.
 - A recording is one request to the hotkey helper, which captures one key while Voice's own window is in front and
   replies once: the key, a refusal with its reason, what the key types and loses, and whether it can be held (a trial
   hold). The helper decides what a key is; the app stores the helper's binding without reading it.
+- The contract, the same for every helper: `captureKey {deadline}` replies once, as the capture ends: `{ended: "key",
+  hotkey, keyCode, modifiers, modifierKey, held, loses, label?, types?}`, where `hotkey` is a built-in id when the key
+  is one and otherwise the helper's binding (macOS: `macos:<key code>:<modifiers>`), which `configure` takes back
+  unchanged; `{ended: "refused", refusal}`; or `{ended: "cancel" | "deadline" | "focusLost" | "unavailable"}`.
+  `captureCancel` ends one, as does a newer `captureKey`. `configure`'s answer says `canRecord`. Modifiers are the
+  shared core's bits (Control 1, Alt 2, Shift 4, Meta 8); `label` and `types` are what the key types alone and with
+  them, on the current layout, only when printable.
 - The rules that do not depend on the OS are the shared core's (ADR-DESK-054, `native/shared/rust/src/capture.rs`):
   when a recording ends and what it ends as, the gestures a key loses, what the modifiers held at a recorded key's
   press make of it, and that its repeats and release stay the hotkey's. Each helper runs the shared cases.
@@ -28,7 +35,7 @@ about it. The app asks and shows; it predicts nothing.
   another.
 
 **Status:** built in steps. The shared rule comes first; then the app's own keystrokes, the hold state as a reply,
-each helper's recording, and the app's recorder.
+each helper's recording (macOS first), and the app's recorder.
 
 **Trade-offs:**
 - More native work in three helpers and the GNOME extension, less TypeScript.

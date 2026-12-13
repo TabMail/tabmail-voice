@@ -65,7 +65,12 @@ public struct PushToTalkGesture: Sendable {
     public static let toggleKeyCode = UInt16(kVK_Space)
     public static let cancelKeyCode = UInt16(kVK_Escape)
 
-    public let hotkey: DictationHotkey
+    public let binding: HotkeyBinding
+    /// The built-in key held, when that is what is held.
+    public var hotkey: DictationHotkey? {
+        if case .builtIn(let hotkey) = binding { return hotkey }
+        return nil
+    }
     public let tapMaxDuration: TimeInterval
     public let doubleTapWindow: TimeInterval
     private var state = VoiceGestureState()
@@ -78,7 +83,11 @@ public struct PushToTalkGesture: Sendable {
     }
 
     public init(hotkey: DictationHotkey, tapMaxDuration: TimeInterval, doubleTapWindow: TimeInterval) {
-        self.hotkey = hotkey
+        self.init(binding: .builtIn(hotkey), tapMaxDuration: tapMaxDuration, doubleTapWindow: doubleTapWindow)
+    }
+
+    public init(binding: HotkeyBinding, tapMaxDuration: TimeInterval, doubleTapWindow: TimeInterval) {
+        self.binding = binding
         self.tapMaxDuration = tapMaxDuration
         self.doubleTapWindow = doubleTapWindow
         state.tapMaxDuration = tapMaxDuration
@@ -86,8 +95,13 @@ public struct PushToTalkGesture: Sendable {
     }
 
     public mutating func modifierChanged(keyCode: UInt16, isDown: Bool, at time: TimeInterval, agent: Bool = false) -> Action? {
-        guard keyCode == hotkey.keyCode else { return nil }
-        return Self.action(voice_core_gesture_modifier(&state, isDown ? 1 : 0, time, agent ? 1 : 0))
+        guard let hotkey, keyCode == hotkey.keyCode else { return nil }
+        return hotkeyChanged(isDown: isDown, at: time, agent: agent)
+    }
+
+    /// The dictation key went down or up, whichever key it is: the monitor tells which events are it.
+    public mutating func hotkeyChanged(isDown: Bool, at time: TimeInterval, agent: Bool = false) -> Action? {
+        Self.action(voice_core_gesture_modifier(&state, isDown ? 1 : 0, time, agent ? 1 : 0))
     }
 
     public func owns(keyCode: UInt16) -> Bool {
