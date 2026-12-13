@@ -11,9 +11,9 @@
 #include "output.h"
 
 namespace voice {
-// The portal owns F8 and F9. The Shell extension owns Right Alt or a recorded key, when that is the
-// dictation key, the temporary recording keys and a recording of the dictation key, and releases them
-// all when this bus client disappears.
+// The Shell extension owns the dictation key where the app says it holds it (Right Alt, F8 or F9 by key code, or a
+// recorded key; the portal holds F8 or F9 elsewhere), the temporary recording keys and a recording of the dictation
+// key, and releases them all when this bus client disappears.
 class GnomeControls {
     Object<GDBusConnection> bus;
     Object<GCancellable> cancel = own(g_cancellable_new());
@@ -21,9 +21,11 @@ class GnomeControls {
     Gesture& gesture;
     guint signal = 0, captureSignal = 0;
     bool recording = false, chat = false;
-    // The dictation key the Shell holds (Right Alt, or `recorded`): wanted, held by the Shell for this helper, and down.
+    // The dictation key the Shell holds (Right Alt, or `recorded`: F8, F9 or a recorded key by key code): wanted, held
+    // by the Shell for this helper, and down; `name` is the app's name for it, which every answer gives back.
     bool hotkey = false, hotkeyInstalled = false, hotkeyDown = false;
     std::optional<gnome::RecordedKey> recorded;
+    std::string name = "rightAlt";
     // Why the Shell last let Right Alt go, when it said: "altGr". Cleared by each new request.
     const char* refused = nullptr;
     uint64_t hotkeyGeneration = 0;
@@ -133,11 +135,13 @@ public:
         chat = open;
         call("SetChatOpen", open);
     }
-    /** Right Alt, or a recorded key (`key`), as the dictation key, held by the Shell instead of the portal.
-     * Answers whether the Shell holds it, and reports each change (`hold`). Let go, it is no longer this
-     * helper's to report: the key the app asks for next answers for itself. */
-    void setHotkey(bool wanted, Channel::Reply reply = {}, std::optional<gnome::RecordedKey> key = std::nullopt) {
-        const bool other = key.has_value() != recorded.has_value() || (key && recorded && key->wire() != recorded->wire());
+    /** Right Alt, or a key held by its key code (`key`: F8, F9 or a recorded key), as the dictation key, held by the
+     * Shell instead of the portal; `keyName` is the app's name for it (a recorded key's is its binding). Answers
+     * whether the Shell holds it, and reports each change (`hold`). Let go, it is no longer this helper's to report:
+     * the key the app asks for next answers for itself. */
+    void setHotkey(bool wanted, Channel::Reply reply = {}, std::optional<gnome::RecordedKey> key = std::nullopt, std::optional<std::string> keyName = std::nullopt) {
+        std::string nextName = keyName ? *keyName : key ? key->wire() : "rightAlt";
+        const bool other = nextName != name || key.has_value() != recorded.has_value() || (key && recorded && key->wire() != recorded->wire());
         if (hotkey && (!wanted || other)) {
             hotkey = false; ++hotkeyGeneration;
             call("SetHotkey", false);
@@ -145,7 +149,7 @@ public:
             hotkeyInstalled = false;
         }
         hotkey = wanted;
-        if (wanted) recorded = key;
+        if (wanted) { recorded = key; name = std::move(nextName); }
         if (wanted) requestHotkey(std::move(reply));
     }
     bool wantsHotkey() const { return hotkey; }
@@ -154,7 +158,7 @@ public:
         auto pending = new Pending{this, ++hotkeyGeneration, std::move(reply)};
         refused = nullptr;
         if (!bus) { answer(false, "needsGnomeIntegration", std::move(pending->reply)); delete pending; return; }
-        // A recorded key is held by its key code with the masks the core makes it, for dictation and agent mode.
+        // A key held by its key code (F8, F9, a recorded key) has the masks the core makes it, for dictation and agent mode.
         GVariant* arguments = nullptr;
         if (recorded) {
             const auto masks = recorded->masks();
@@ -198,7 +202,7 @@ public:
     }
     /** The Shell's key's hold as the app reads it (ADR-DESK-069): `reason` when not held. */
     nlohmann::json hotkeyAnswer(bool held, const char* reason) const {
-        nlohmann::json value = {{"hotkey", recorded ? recorded->wire() : "rightAlt"}, {"held", held},
+        nlohmann::json value = {{"hotkey", name}, {"held", held},
                                 {"canRecord", gnome::canRecord(g_getenv("XDG_CURRENT_DESKTOP"))}};
         if (!held) value["reason"] = reason;
         return value;

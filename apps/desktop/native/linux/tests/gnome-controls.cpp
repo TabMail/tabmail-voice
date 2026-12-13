@@ -239,6 +239,33 @@ int main() {
     }
     drain();
     {
+        // F8 and F9 where the Shell holds them (the app's `shell`, ADR-DESK-069): by key code, as a recording of the key
+        // alone would be, and answered by name. Another key lets the old one go first; a recorded chord on the same key
+        // is held by this same holder, and a recorded key on F8's key code is another key, named by its binding.
+        Output output; Gesture gesture; GnomeControls controls(output, gesture);
+        std::optional<JSON> replied;
+        const auto reply = [&](JSON value, bool success) { require(success); replied = value; };
+        calls.log.clear();
+        const auto hotkeys = calls.hotkey.size();
+        controls.setHotkey(true, reply, gnome::builtInKey("F8"), "F8"); drain();
+        require(calls.log == std::vector<std::string>{"SetKey 74 [0] [4]"} && calls.hotkey.size() == hotkeys);
+        require(replied && *replied == JSON({{"hotkey", "F8"}, {"held", true}, {"canRecord", true}}));
+        action("ready"); drain();
+        require(calls.log.size() == 2 && calls.log.back() == "SetKey 74 [0] [4]");
+        controls.setHotkey(true, reply, gnome::builtInKey("F9"), "F9"); drain();
+        require(calls.hotkey.size() == hotkeys + 1 && !calls.hotkey.back() && calls.log.back() == "SetKey 75 [0] [4]");
+        require(*replied == JSON({{"hotkey", "F9"}, {"held", true}, {"canRecord", true}}));
+        controls.setHotkey(true, reply, gnome::RecordedKey{75, 4, 0}); drain();
+        require(calls.hotkey.size() == hotkeys + 2 && calls.log.back().starts_with("SetKey 75 [4]"));
+        require(*replied == JSON({{"hotkey", "gnome:75:4:0"}, {"held", true}, {"canRecord", true}}));
+        controls.setHotkey(true, reply, gnome::builtInKey("F8"), "F8"); drain();
+        controls.setHotkey(true, reply, gnome::RecordedKey{74, 0, 0}); drain();
+        require(calls.hotkey.size() == hotkeys + 4 && calls.log.back() == "SetKey 74 [0] [4]");
+        require(*replied == JSON({{"hotkey", "gnome:74:0:0"}, {"held", true}, {"canRecord", true}}));
+        controls.setHotkey(false); drain();
+    }
+    drain();
+    {
         // captureKey: the Shell captures while the app's window (the helper's parent) has the focus and streams each key;
         // the core decides; a key is tried in the Shell before the reply; the Shell gives the keyboard back.
         Output output; Gesture gesture; GnomeControls controls(output, gesture);

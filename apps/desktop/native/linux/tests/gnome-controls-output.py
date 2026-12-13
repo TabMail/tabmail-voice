@@ -33,7 +33,10 @@ assert all('reason' not in line for line in states if line['held']), result.stdo
 # A recorded key's hold (ADR-DESK-069), by its binding: held, asked again on "ready", asked again as the same key; a
 # modifier key; refused as taken.
 recorded = [(line['hotkey'], line['held'], line.get('reason')) for line in states if line['hotkey'] != 'rightAlt']
-assert recorded == [('gnome:40:1:0', True, None)] * 3 + [('gnome:105:0:1', True, None), ('gnome:40:4:0', False, 'taken')], result.stdout
+assert recorded[:5] == [('gnome:40:1:0', True, None)] * 3 + [('gnome:105:0:1', True, None), ('gnome:40:4:0', False, 'taken')], result.stdout
+# F8 and F9 held by the Shell by key code, answered by name (asked again on "ready"); a recorded chord on F9's key;
+# F8 again, then a recorded key on F8's key code, named by its binding.
+assert recorded[5:] == [('F8', True, None)] * 2 + [('F9', True, None), ('gnome:75:4:0', True, None), ('F8', True, None), ('gnome:74:0:0', True, None)], result.stdout
 assert not [line for line in lines if line['event'] in ('hotkeyInstallationChanged', 'hotkeyUnavailable')], result.stdout
 # Another window taking the focus, and a click elsewhere, reach the app once each, while the chat
 # window is open: before its Escape closes it, and never before it opened or after it closed.

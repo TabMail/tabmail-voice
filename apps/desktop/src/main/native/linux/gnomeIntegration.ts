@@ -18,6 +18,10 @@ export class GnomeIntegration {
   private busy = false;
   constructor(private readonly helper: HelperClient, private readonly command: Run = run) {}
 
+  /** Whether the extension holds the dictation key, whichever it is (F8 and F9 too, by key code): on every GNOME it
+   * supports, before it is turned on as well, so the portal never binds there (ADR-DESK-069). */
+  get holdsKeys(): boolean { return this.state !== "unsupported"; }
+
   async refresh(): Promise<void> {
     if (this.busy) return;
     this.busy = true;

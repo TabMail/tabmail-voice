@@ -24,6 +24,9 @@ constexpr unsigned v = 0x76, upperV = 0x56;
 }
 // The X key codes (evdev + 8) of Escape and Space: never a binding, whatever the layout calls them.
 constexpr unsigned escapeCode = 9, spaceCode = 65, rightAltCode = 108;
+// The X key codes of F8 and F9 (evdev KEY_F8, KEY_F9 + 8): the built-in keys the extension holds on GNOME, by key code
+// as a recorded key is, so a recorded chord on the same key meets only bindings of this one holder (ADR-DESK-069).
+constexpr unsigned f8Code = 74, f9Code = 75;
 // The core's modifier bits.
 constexpr uint32_t control = 1, alt = 2, shift = 4, meta = 8;
 
@@ -94,6 +97,13 @@ struct RecordedKey {
         return result;
     }
 };
+
+// F8 or F9 as the extension holds it: the key alone, as a recording of it would be.
+inline std::optional<RecordedKey> builtInKey(const std::string& name) {
+    if (name == "F8") return RecordedKey{f8Code, 0, 0};
+    if (name == "F9") return RecordedKey{f9Code, 0, 0};
+    return std::nullopt;
+}
 
 enum class CaptureRefusal { gestureKey, modifiersOnly, systemKey, altGr, notHoldable };
 inline const char* refusalName(CaptureRefusal refusal) {

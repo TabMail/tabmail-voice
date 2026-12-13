@@ -4629,6 +4629,10 @@ test("outside GNOME, Linux offers F8 and F9, with Shift for agent mode", async (
     expect(settings.keyboardPermission.instructions).toBe("Approve the dictation shortcut, then allow keyboard interaction in the next system prompt.");
     expect(settings.keyboardPermission).toMatchObject({ description: "Allows the dictation shortcut and pasting." });
     expect(app.helpers.get("voice-hotkey")!.requests).toContainEqual(expect.objectContaining({ method: "configure", params: expect.objectContaining({ hotkey: "F8" }) }));
+    // No GNOME Shell to hold it here: `configure` names no holder, so the helper's portal holds F8 (ADR-DESK-069).
+    const configures = app.helpers.get("voice-hotkey")!.requests.filter(({ method }) => method === "configure");
+    expect(configures.length).toBeGreaterThan(0);
+    for (const { params } of configures) expect(params).not.toHaveProperty("shell");
   } finally {
     vi.unstubAllEnvs();
   }
@@ -4654,7 +4658,8 @@ test("on a GNOME the integration doesn't support, the dictation key is F8 and Ri
     const configured = () => app.helpers.get("voice-hotkey")!.requests.filter((request) => request.method === "configure");
     await vi.waitFor(() => expect(state("settings")).toMatchObject({ gnomeIntegration: "unsupported" }));
     expect(state("settings")).toMatchObject({ hotkey: "F8", hotkeys: [{ id: "F8", name: expect.any(String) }, { id: "F9", name: expect.any(String) }] });
-    expect(configured().at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "F8" }) });
+    // There the portal holds it.
+    expect(configured().at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "F8", shell: false }) });
     // The welcome guide says what holds here: no GNOME integration to turn on, Shift for agent mode.
     expect((state("welcome") as { keyboardPermission: unknown }).keyboardPermission).toMatchObject({
       agentShortcut: "Shift+F8",
@@ -4668,7 +4673,49 @@ test("on a GNOME the integration doesn't support, the dictation key is F8 and Ri
     shell = "GNOME Shell 50.1";
     app.appEvents.get("second-instance")?.();
     await vi.waitFor(() => expect(state("settings")).toMatchObject({ hotkey: "rightAlt", hotkeys: [{ id: "rightAlt", name: expect.any(String) }, { id: "F8", name: expect.any(String) }, { id: "F9", name: expect.any(String) }] }));
-    expect(configured().at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "rightAlt" }) });
+    expect(configured().at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "rightAlt", shell: true }) });
+  } finally {
+    vi.unstubAllEnvs();
+    vi.doUnmock("../../src/main/native/linux/gnomeIntegration.js");
+  }
+});
+
+/** F8 kept as the key while the holder changes (ADR-DESK-069): the integration holds it on a GNOME it supports (and while
+ * that is being checked), the portal on one it doesn't, so the key is configured again when the holder changes. */
+test("F8 is configured again when GNOME integration's support decides who holds it", async () => {
+  vi.stubEnv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+  let shell = "GNOME Shell 49.2";
+  // Each GNOME integration check asks for the Shell's version once.
+  let asked = 0;
+  vi.doMock("../../src/main/native/linux/gnomeIntegration.js", async (original) => {
+    const { GnomeIntegration } = await original<typeof import("../../src/main/native/linux/gnomeIntegration.js")>();
+    return { GnomeIntegration: class extends GnomeIntegration {
+      constructor(helper: ConstructorParameters<typeof GnomeIntegration>[0]) {
+        super(helper, async () => { asked += 1; return shell; });
+      }
+    } };
+  });
+  try {
+    app.stored.set("dictationHotkey", "F8");
+    await launch("linux");
+    const state = (name: string) => app.handlers.get(channels.getState)?.({}, name);
+    const holders = () => app.helpers.get("voice-hotkey")!.requests.filter((request) => request.method === "configure")
+      .map(({ params }) => [(params as { hotkey: string }).hotkey, (params as { shell?: boolean }).shell]);
+    await vi.waitFor(() => expect(state("settings")).toMatchObject({ gnomeIntegration: "unsupported" }));
+    expect(holders()[0]).toEqual(["F8", true]);
+    expect(holders().at(-1)).toEqual(["F8", false]);
+    const count = holders().length;
+    shell = "GNOME Shell 50.1";
+    app.appEvents.get("second-instance")?.();
+    await vi.waitFor(() => expect(state("settings")).toMatchObject({ gnomeIntegration: "available" }));
+    // Configured once more, for the new holder; the key stays F8.
+    expect(holders().slice(count)).toEqual([["F8", true]]);
+    expect(state("settings")).toMatchObject({ hotkey: "F8" });
+    // Checked again with the holder unchanged (as each Settings opening does): not configured again.
+    const askedBefore = asked;
+    app.appEvents.get("second-instance")?.();
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(askedBefore));
+    expect(holders().slice(count)).toEqual([["F8", true]]);
   } finally {
     vi.unstubAllEnvs();
     vi.doUnmock("../../src/main/native/linux/gnomeIntegration.js");
@@ -4697,14 +4744,15 @@ test("GNOME activation, readiness hints and recording ownership are wired to the
     // Right Alt is GNOME's default, held by the integration; Space switches modes, so no Shift shortcut.
     expect(state("settings")).toMatchObject({ hotkey: "rightAlt", hotkeys: [{ id: "rightAlt", name: "Right Alt (Alt)" }, { id: "F8", name: "F8" }, { id: "F9", name: "F9" }] });
     const hotkey = app.helpers.get("voice-hotkey")!;
-    expect(hotkey.requests).toContainEqual(expect.objectContaining({ method: "configure", params: expect.objectContaining({ hotkey: "rightAlt" }) }));
+    expect(hotkey.requests).toContainEqual(expect.objectContaining({ method: "configure", params: expect.objectContaining({ hotkey: "rightAlt", shell: true }) }));
     const keyboard = () => (state("welcome") as { keyboardPermission: { agentShortcut?: string; description: string; instructions: string } }).keyboardPermission;
     expect(keyboard().agentShortcut).toBeUndefined();
     expect(keyboard().description).toBe("Turns on GNOME integration and allows the dictation key and pasting.");
     expect(keyboard().instructions).toBe("This turns on GNOME integration; then allow keyboard interaction in the next system prompt.");
-    // F8 or F9 on GNOME is the portal's shortcut, which has its own approval.
+    // F8 or F9 on a supported GNOME is held by the integration too, never the portal: no shortcut to approve (ADR-DESK-069).
     await send({ type: "setHotkey", hotkey: "F8" });
-    expect(keyboard().instructions).toBe("This turns on GNOME integration; then approve the dictation shortcut, then allow keyboard interaction in the next system prompt.");
+    expect(hotkey.requests.filter(({ method }) => method === "configure").at(-1)).toMatchObject({ params: expect.objectContaining({ hotkey: "F8", shell: true }) });
+    expect(keyboard().instructions).toBe("This turns on GNOME integration; then allow keyboard interaction in the next system prompt.");
     await send({ type: "setHotkey", hotkey: "rightAlt" });
     // GNOME integration is part of the keyboard permission.
     hotkey.events.get("hotkeyState")!({ hotkey: "rightAlt", held: true });

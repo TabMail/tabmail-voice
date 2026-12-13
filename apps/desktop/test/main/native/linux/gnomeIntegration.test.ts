@@ -49,3 +49,18 @@ test("recording notification crosses the hotkey helper without shell commands", 
   expect(f.request).toHaveBeenCalledExactlyOnceWith("setRecording", { active: true });
   expect(f.command).not.toHaveBeenCalled();
 });
+
+/** ADR-DESK-069: the extension holds the dictation key, F8 and F9 too, on every GNOME it supports, before it is turned on
+ * as well; only a GNOME it doesn't support leaves F8 and F9 to the portal. */
+test("holds the keys on every GNOME it supports, whatever its state, and only there", async () => {
+  const f = fixture();
+  expect(f.integration.state).toBe("checking"); expect(f.integration.holdsKeys).toBe(true);
+  await f.integration.refresh(); expect(f.integration.state).toBe("available"); expect(f.integration.holdsKeys).toBe(true);
+  await f.integration.enable(); expect(f.integration.state).toBe("restart"); expect(f.integration.holdsKeys).toBe(true);
+  f.request.mockResolvedValue(true);
+  await f.integration.refresh(); expect(f.integration.state).toBe("ready"); expect(f.integration.holdsKeys).toBe(true);
+  f.request.mockResolvedValue(false); f.command.mockRejectedValue(new Error("missing"));
+  await f.integration.refresh(); expect(f.integration.state).toBe("unavailable"); expect(f.integration.holdsKeys).toBe(true);
+  f.command.mockResolvedValue("GNOME Shell 49.4\n");
+  await f.integration.refresh(); expect(f.integration.state).toBe("unsupported"); expect(f.integration.holdsKeys).toBe(false);
+});

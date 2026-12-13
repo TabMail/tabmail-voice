@@ -178,16 +178,18 @@ function AccountPane({ state }: { state: SettingsState }) {
 }
 
 function DictationPane({ state }: { state: SettingsState }) {
+  // Ubuntu: the portal binds F8 or F9, with its own agent-mode and cancel shortcuts, only where GNOME integration is not
+  // supported; where it is, the Shell holds every key, F8 and F9 too (ADR-DESK-069).
+  const portalKey = (state.hotkey === "F8" || state.hotkey === "F9") && (state.gnomeIntegration === undefined || state.gnomeIntegration === "unsupported");
   return (
     <>
       <Group
         captions={[
           state.hotkey === "function" && "While fn is the hotkey, the 🌐 key’s own action in Keyboard settings is set to “Do Nothing”. Your choice comes back when you pick another key or quit.",
-          (state.hotkey === "F8" || state.hotkey === "F9") && `Hold ${state.hotkey} to dictate, or double-tap for hands-free. Shift+${state.hotkey} starts agent mode; Ctrl+Shift+${state.hotkey} cancels.`,
-          state.hotkey !== "F8" && state.hotkey !== "F9" && (state.hotkeyLoses.includes("shiftAgent") ? config.hotkeyLossLines.shiftAgent : "Hold Shift with your dictation key to start agent mode directly. Press Space while dictating to switch modes."),
-          // Ubuntu: the portal cannot bind a lone modifier, so GNOME integration holds Right Alt and every
-          // recorded key. The helper's own answer, once it gives one, says it instead.
-          state.hotkey !== "F8" && state.hotkey !== "F9" && state.hotkeyProblem === undefined && state.gnomeIntegration !== undefined && state.gnomeIntegration !== "ready" && "Your dictation key works once GNOME integration is enabled in Permissions.",
+          portalKey && `Hold ${state.hotkey} to dictate, or double-tap for hands-free. Shift+${state.hotkey} starts agent mode; Ctrl+Shift+${state.hotkey} cancels.`,
+          !portalKey && (state.hotkeyLoses.includes("shiftAgent") ? config.hotkeyLossLines.shiftAgent : "Hold Shift with your dictation key to start agent mode directly. Press Space while dictating to switch modes."),
+          // The Shell's key waits for GNOME integration. The helper's own answer, once it gives one, says it instead.
+          !portalKey && state.hotkeyProblem === undefined && state.gnomeIntegration !== undefined && state.gnomeIntegration !== "ready" && "Your dictation key works once GNOME integration is enabled in Permissions.",
           state.hotkeyProblem ?? false,
           "Your recording is used only to transcribe it, and is never stored.",
         ]}

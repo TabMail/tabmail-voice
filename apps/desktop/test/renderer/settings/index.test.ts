@@ -1949,12 +1949,13 @@ describe("GNOME integration", () => {
     expect(asked).toBe(state === "available" || state === "restart");
   });
 
-  // A recorded key is held by the Shell too, so it waits for the integration as Right Alt does; F8 and F9 don't.
-  test.each(["gnome:40:1:0", "F9"])("a recorded key asks for the integration while it is not enabled, F8 and F9 never (%s)", async (hotkey) => {
+  // Where the integration is supported the Shell holds every key, a recorded one and F8 and F9 too (ADR-DESK-069), so each
+  // waits for it as Right Alt does.
+  test.each(["gnome:40:1:0", "F9"])("a recorded key, F8 and F9 ask for the integration while it is not enabled (%s)", async (hotkey) => {
     const shown: SettingsState = { ...signedIn, hotkey, hotkeys: [...hotkeyChoices("F8", "F9", "rightAlt"), { id: "gnome:40:1:0", name: "Ctrl+D" }], hotkeyRecorder: null, gnomeIntegration: "available" };
     await settingsPage({ error: null }, shown, shown);
     await act(async () => button("Dictation").click());
-    expect(visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.")).toBe(hotkey !== "F9");
+    expect(visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.")).toBe(true);
   });
 
   // The helper's reason is about the key it was asked to hold, so main gives one only for the current key.
@@ -1966,12 +1967,16 @@ describe("GNOME integration", () => {
     expect(visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.")).toBe(!unheld);
   });
 
-  test("F8 never asks for the integration", async () => {
-    const shown: SettingsState = { ...signedIn, hotkey: "F8", hotkeys: hotkeyChoices("F8", "F9", "rightAlt"), gnomeIntegration: "available" };
+  // The portal's shortcuts are F8's only where the portal holds it: a GNOME the integration doesn't support, or another
+  // desktop; there it asks for no integration. Where the Shell holds it, Escape cancels and Space switches modes.
+  test.each([["available", true], ["restart", true], ["ready", false], ["unsupported", false], [undefined, false]] as const)("F8 asks for the integration where the Shell holds it (%s)", async (state, asked) => {
+    const portal = state === "unsupported" || state === undefined;
+    const shown: SettingsState = { ...signedIn, hotkey: "F8", hotkeys: portal ? hotkeyChoices("F8", "F9") : hotkeyChoices("F8", "F9", "rightAlt"), gnomeIntegration: state };
     await settingsPage({ error: null }, shown, shown);
     await act(async () => button("Dictation").click());
-    expect(visibleText()).toContain("Hold F8 to dictate");
-    expect(visibleText()).not.toContain("works once GNOME integration");
+    expect(visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.")).toBe(asked);
+    expect(visibleText().includes("Hold F8 to dictate, or double-tap for hands-free. Shift+F8 starts agent mode; Ctrl+Shift+F8 cancels.")).toBe(portal);
+    expect(visibleText().includes("Press Space while dictating to switch modes.")).toBe(!portal);
   });
 
   test.each(["restart", "unavailable", "unsupported", "checking"] as const)("%s does not report the integration enabled", async (state) => {
