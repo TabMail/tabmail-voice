@@ -16,6 +16,7 @@
 #include "capture_reply.h"
 #include "key_router.h"
 #include "output.h"
+#include "typed_text.h"
 
 using JSON = nlohmann::json;
 namespace {
@@ -33,11 +34,12 @@ voice::KeyRouter router;
 std::string boundHotkey; // what `configure` last bound
 // The app's main process, which owns every window of the app: a recording takes keys only while one is in front.
 DWORD appProcess = 0;
-// The recording under way: its `captureKey` request, answered when it ends, and its deadline's thread timer.
+// The recording under way: its `captureKey` request, answered when it ends, and its deadline's thread timer, started
+// at `captureStarted` (GetTickCount64) for `captureMilliseconds`.
 std::optional<JSON> captureRequest;
 UINT_PTR captureTimer = 0;
-// A recording the hook ended, answered on the loop's next turn (no JSON in the hook).
-std::optional<voice::CaptureEnd> hookEnd;
+ULONGLONG captureStarted = 0;
+double captureMilliseconds = 0;
 // An unassigned virtual key, which apps normally ignore: after it Windows counts the Alt release as
 // Alt used with another key, not a lone Alt press (which opens the menu bar). Best effort.
 constexpr WORD menuMaskKey = 0xE8;
@@ -71,24 +73,9 @@ bool appInFront() {
     return process != 0 && process == appProcess;
 }
 
-// What the key types in the layout of the window in front (the app's, as a recording takes keys only then), with
-// these modifiers held. The 0x4 flag leaves the keyboard state alone, so a dead key typed before stays pending.
-std::optional<std::string> typedText(const voice::RecordedKey& key, uint32_t modifiers) {
-    BYTE state[256]{};
-    if (modifiers & 1) state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
-    if (modifiers & 2) state[VK_MENU] = state[VK_LMENU] = 0x80;
-    if (modifiers & 4) state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
-    const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
-    wchar_t text[8]{};
-    const int count = ToUnicodeEx(key.key, key.scan & 0xff, state, text, 8, 0x4, layout);
-    if (count <= 0) return std::nullopt; // nothing, or a dead key
-    for (int index = 0; index < count; ++index) {
-        if (text[index] < 0x20 || (text[index] >= 0x7f && text[index] < 0xa0)) return std::nullopt;
-    }
-    char bytes[32]{};
-    const int length = WideCharToMultiByte(CP_UTF8, 0, text, count, bytes, static_cast<int>(sizeof(bytes)), nullptr, nullptr);
-    if (length <= 0) return std::nullopt;
-    return std::string(bytes, static_cast<size_t>(length));
+// What the key types in the layout of the window in front: the app's, as a recording takes keys only then.
+std::optional<std::string> typedInFront(const voice::RecordedKey& key, uint32_t modifiers) {
+    return voice::typedText(GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)), key, modifiers);
 }
 
 LRESULT CALLBACK keyboard(int code, WPARAM message, LPARAM data) {
@@ -108,6 +95,10 @@ LRESULT CALLBACK keyboard(int code, WPARAM message, LPARAM data) {
     // GetAsyncKeyState, which in a callback answered in time gives the state from before this
     // event, says whether the system holds the key.
     key.systemHolds = (GetAsyncKeyState(static_cast<int>(event.vkCode)) & 0x8000) != 0;
+    constexpr int sidedModifiers[8] = {VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN};
+    for (uint32_t slot = 0; slot < 8; ++slot) {
+        if (GetAsyncKeyState(sidedModifiers[slot]) & 0x8000) key.heldSlots |= 1u << slot;
+    }
     key.now = monotonicSeconds();
     const auto routed = router.route(key);
     if (routed.maskAlt) {
@@ -120,10 +111,7 @@ LRESULT CALLBACK keyboard(int code, WPARAM message, LPARAM data) {
         if (SendInput(2, mask, sizeof(INPUT)) == 2) router.altMaskSent(); // Injected keys pass this hook.
     }
     if (routed.action) emit(*routed.action);
-    if (routed.end) {
-        hookEnd = routed.end;
-        post(hookThread, captureEndMessage);
-    }
+    if (routed.end) post(hookThread, captureEndMessage); // the router keeps the end
     // No JSON encoding, heap allocation or pipe I/O occurs in this callback.
     return routed.owns ? 1 : CallNextHookEx(hook, code, message, data);
 }
@@ -132,19 +120,16 @@ LRESULT CALLBACK keyboard(int code, WPARAM message, LPARAM data) {
 void answerCapture(const voice::CaptureEnd& end) {
     if (captureTimer) KillTimer(nullptr, captureTimer);
     captureTimer = 0;
-    hookEnd.reset();
     if (!captureRequest) return;
-    reply({{"id", *captureRequest}, {"result", voice::captureReply(end, typedText)}});
+    reply({{"id", *captureRequest}, {"result", voice::captureReply(end, typedInFront)}});
     captureRequest.reset();
 }
-// Ends the recording under way from outside the keyboard (the deadline, a cancel, a newer recording). One the hook
-// ended already, not yet answered, answers with the hook's end.
+// Ends the recording under way from outside the keyboard (the deadline, a cancel, a newer recording); one a key
+// ended already, not yet answered, keeps the key's end.
 void endCapture(voice::CaptureEnd::Kind kind) {
     if (!captureRequest) return;
-    voice::CaptureEnd outside;
-    outside.kind = kind;
     const auto end = router.endCapture(kind);
-    answerCapture(end ? *end : hookEnd ? *hookEnd : outside);
+    answerCapture(end ? *end : voice::CaptureEnd{kind, {}, {}});
 }
 
 // Only observes: every click goes on. No JSON encoding, heap allocation or pipe I/O here either.
@@ -217,9 +202,10 @@ std::optional<JSON> handle(const JSON& id, const std::string& method, const JSON
         endCapture(voice::CaptureEnd::Kind::cancel);
         if (auto cancel = router.startCapture()) emit(*cancel);
         captureRequest = id;
-        // A thread timer: its WM_TIMER comes through this loop. KillTimer leaves no WM_TIMER of an ended recording.
-        const double milliseconds = std::min(std::ceil(deadline * 1000), static_cast<double>(USER_TIMER_MAXIMUM));
-        captureTimer = SetTimer(nullptr, 0, static_cast<UINT>(milliseconds), nullptr);
+        // A thread timer: its WM_TIMER comes through this loop, again each period until it is killed.
+        captureMilliseconds = std::min(std::ceil(deadline * 1000), static_cast<double>(USER_TIMER_MAXIMUM));
+        captureStarted = GetTickCount64();
+        captureTimer = SetTimer(nullptr, 0, static_cast<UINT>(captureMilliseconds), nullptr);
         if (!captureTimer) ExitProcess(1);
         return std::nullopt;
     }
@@ -291,9 +277,13 @@ int main() {
             queuedRequests.fetch_sub(1);
             request(*input);
         } else if (message.message == captureEndMessage) {
-            if (hookEnd) answerCapture(*hookEnd);
+            if (auto end = router.takeEnd()) answerCapture(*end);
         } else if (message.message == WM_TIMER && captureTimer && message.wParam == captureTimer) {
-            endCapture(voice::CaptureEnd::Kind::deadline);
+            // KillTimer leaves a WM_TIMER already posted, and SetTimer can give the next recording the same ID: a
+            // tick before half its time has passed is an ended recording's, and its own comes a period later.
+            if (static_cast<double>(GetTickCount64() - captureStarted) >= captureMilliseconds / 2) {
+                endCapture(voice::CaptureEnd::Kind::deadline);
+            }
         }
     }
     if (hook) UnhookWindowsHookEx(hook);

@@ -103,11 +103,6 @@ struct CaptureEnd {
     enum class Kind { key, modifierKey, refused, cancel, deadline, focusLost } kind = Kind::cancel;
     RecordedKey key{};      // key: the key and its modifiers; modifierKey: the modifier key alone
     CaptureRefusal refusal{};
-    bool operator==(const CaptureEnd& other) const {
-        return kind == other.kind && key.key == other.key.key && key.scan == other.key.scan &&
-               key.extended == other.key.extended && key.modifiers == other.key.modifiers &&
-               (kind != Kind::refused || refusal == other.refusal);
-    }
 };
 
 struct KeyEvent {
@@ -116,8 +111,11 @@ struct KeyEvent {
     bool extended = false;
     bool injected = false;
     bool down = false;
-    // GetAsyncKeyState inside the callback: the system holds the key from before this event.
+    // GetAsyncKeyState inside the callback, which gives the state from before this event: whether the system holds
+    // the key, and the sided modifiers it holds (bit = modifier slot; AltGr's Control shows as Left Control). Read
+    // afresh at each event, never kept: a release the hook never sees (Win+L, Ctrl+Alt+Del) leaves nothing stale.
     bool systemHolds = false;
+    uint32_t heldSlots = 0;
     double now = 0;
 };
 
@@ -136,7 +134,6 @@ public:
     std::function<bool()> isVoiceInFront = [] { return true; };
 
     bool capturing() const { return isCapturing; }
-    const std::optional<RecordedKey>& recordedKey() const { return recorded; }
 
     // The dictation key: a built-in one (Right Control or Right Alt) or a recorded one, a recorded modifier key held as
     // the built-in ones are. The press latch starts over: a key held now finishes nothing, and its repeats start
@@ -170,14 +167,22 @@ public:
         isCapturing = true;
         capture = VoiceCaptureState{};
         altGrSeen = false;
+        pending.reset();
         return restart(gesture.tapMaxDuration, gesture.doubleTapWindow);
     }
-    // Ends a recording that is going on, from outside the keyboard (the deadline, a cancel request).
+    // Ends the recording from outside the keyboard (the deadline, a cancel request, a newer recording): one going on
+    // ends as `kind`; one a key already ended, not yet answered, keeps the key's end.
     std::optional<CaptureEnd> endCapture(CaptureEnd::Kind kind) {
-        if (!isCapturing) return std::nullopt;
-        isCapturing = false;
-        CaptureEnd end;
-        end.kind = kind;
+        if (isCapturing) {
+            isCapturing = false;
+            return CaptureEnd{kind, {}, {}};
+        }
+        return takeEnd();
+    }
+    // How a key ended the recording, once: the hook only posts, and the loop answers with this.
+    std::optional<CaptureEnd> takeEnd() {
+        auto end = pending;
+        pending.reset();
         return end;
     }
 
@@ -188,13 +193,16 @@ public:
         Routed routed;
         const unsigned key = event.key;
         if (key >= pressed.size()) return routed;
-        if (!event.injected) track(event);
+        // AltGr's Control, injected on some layouts: what follows is typed with AltGr.
+        if (isAltGrControl(event)) {
+            altGrHeld = event.down;
+            if (event.down && isCapturing) altGrSeen = true;
+        }
         if (isCapturing && !event.injected) {
             if (isVoiceInFront()) return captured(event);
             // A key aimed at another app ends the recording and goes on as any key does.
             isCapturing = false;
-            routed.end = CaptureEnd{};
-            routed.end->kind = CaptureEnd::Kind::focusLost;
+            routed.end = pending = CaptureEnd{CaptureEnd::Kind::focusLost, {}, {}};
         }
         hold(event, routed);
         return routed;
@@ -207,26 +215,24 @@ private:
     VoicePressState press{};
     bool isCapturing = false;
     VoiceCaptureState capture{};
-    bool altGrSeen = false;
-    uint32_t heldSlots = 0; // physical sided modifiers down now, AltGr's Control left out
+    bool altGrSeen = false; // AltGr went down during the recording
+    bool altGrHeld = false; // AltGr's Control is down
+    std::optional<CaptureEnd> pending; // how a key ended the recording, not yet answered
     bool altMasked = false; // the menu mask key was sent since the last physical release of the selected Alt
 
     void resetPress() {
         press = VoicePressState{};
         press.modifiers = recorded ? recorded->modifiers : 0;
     }
-    // AltGr's Control: no key of the user's, so never the dictation key, and never a held Control.
+    // AltGr's Control: no key of the user's, so never the dictation key.
     static bool isAltGrControl(const KeyEvent& event) { return event.key == vk::leftControl && event.scan == altGrControlScan; }
-    void track(const KeyEvent& event) {
-        const int slot = modifierSlot(event.key);
-        if (slot < 0 || isAltGrControl(event)) return;
-        if (event.down) heldSlots |= 1u << slot;
-        else heldSlots &= ~(1u << slot);
-    }
-    uint32_t heldMask() const {
-        uint32_t mask = 0;
+    // The modifiers held at a recorded key's press. With AltGr held the key types a character: a bit the core never
+    // matches makes it typing.
+    uint32_t heldMask(const KeyEvent& event) const {
+        constexpr uint32_t typedWithAltGr = 16;
+        uint32_t mask = altGrHeld ? typedWithAltGr : 0;
         for (uint32_t bit = 0; bit < 4; ++bit) {
-            if (heldSlots & (0b11u << (2 * bit))) mask |= 1u << bit;
+            if (event.heldSlots & (0b11u << (2 * bit))) mask |= 1u << bit;
         }
         return mask;
     }
@@ -247,9 +253,11 @@ private:
             swallowed[key] = false;
         }
         pressed[key] = event.down;
+        // The modifier choice keeps following its keys (only its tracking is wanted), so none is stale after.
+        modifier.bypass(key, event.down, false);
         const int slot = modifierSlot(key);
         if (isAltGrControl(event)) {
-            if (event.down) altGrSeen = true;
+            // Never fed: route marked AltGr.
         } else if (key == vk::leftWin || key == vk::rightWin) {
             if (event.down) return ended(routed, refused(CaptureRefusal::systemKey));
         } else if (slot >= 0) {
@@ -262,13 +270,15 @@ private:
         switch (outcome) {
         case VoiceCaptureKey: {
             // With AltGr's Right Alt held, the key types a character.
-            if (altGrSeen && (heldSlots & (1u << 3))) return ended(routed, refused(CaptureRefusal::altGr));
+            if (altGrSeen && pressed[vk::rightAlt]) return ended(routed, refused(CaptureRefusal::altGr));
             CaptureEnd end;
             end.kind = CaptureEnd::Kind::key;
             end.key = RecordedKey{key, event.scan, event.extended, voice_core_capture_mask(&capture)};
             return ended(routed, end);
         }
         case VoiceCaptureLoneModifier: {
+            // Where Right Alt is AltGr the hook passes it on for typing: it can't be held.
+            if (key == vk::rightAlt && altGrSeen) return ended(routed, refused(CaptureRefusal::altGr));
             CaptureEnd end;
             end.kind = CaptureEnd::Kind::modifierKey;
             end.key = RecordedKey{key, event.scan, event.extended, 0};
@@ -292,7 +302,7 @@ private:
     }
     Routed ended(Routed routed, const CaptureEnd& end) {
         isCapturing = false;
-        routed.end = end;
+        routed.end = pending = end;
         return routed;
     }
 
@@ -328,7 +338,7 @@ private:
             routed.action = gesture.modifier(down, event.now, agent);
         } else if (matchesRecorded(event)) {
             const bool repeat = down && pressed[key];
-            const uint32_t outcome = voice_core_press_feed(&press, down, repeat, heldMask());
+            const uint32_t outcome = voice_core_press_feed(&press, down, repeat, heldMask(event));
             switch (outcome) {
             case VoicePress:
             case VoicePressAgent:

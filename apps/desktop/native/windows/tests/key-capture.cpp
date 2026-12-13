@@ -32,7 +32,7 @@ struct Physical { unsigned key, scan; bool extended; };
 const Physical slotKeys[8] = {{0xa2, 0x1d, false}, {0xa3, 0x1d, true}, {0xa4, 0x38, false}, {0xa5, 0x38, true},
                               {0xa0, 0x2a, false}, {0xa1, 0x36, false}, {0x5b, 0x5b, true}, {0x5c, 0x5c, true}};
 constexpr Physical letterD{0x44, 0x20, false}, letterE{0x45, 0x12, false}, space{0x20, 0x39, false},
-    escape{0x1b, 0x01, false}, fakeControl{0xa2, 0x21d, false};
+    escape{0x1b, 0x01, false}, fakeControl{0xa2, 0x21d, false}, f13{0x7c, 0x64, false};
 const Physical& leftControl = slotKeys[0];
 const Physical& rightControl = slotKeys[1];
 const Physical& leftAlt = slotKeys[2];
@@ -41,9 +41,13 @@ const Physical& leftShift = slotKeys[4];
 const Physical& rightShift = slotKeys[5];
 const Physical& leftWin = slotKeys[6];
 
+// The hook's side: the router, and the system's key state as the hook reads it (a key the router keeps never
+// reaches the system).
 struct Harness {
     KeyRouter router;
     double time = 0;
+    double step = 1; // seconds between events
+    uint32_t system = 0; // the sided modifiers the system holds
     std::vector<Action> actions;
     Harness() { router.restart(0.2, 0.3); }
     Routed feed(const Physical& key, bool down, bool systemHolds = false, bool injected = false) {
@@ -54,12 +58,17 @@ struct Harness {
         event.injected = injected;
         event.down = down;
         event.systemHolds = systemHolds;
-        time += 1;
+        event.heldSlots = system;
+        time += step;
         event.now = time;
         const Routed routed = router.route(event);
         if (routed.action) actions.push_back(*routed.action);
+        const int slot = voice::modifierSlot(key.key);
+        if (slot >= 0 && !routed.owns) system = down ? system | 1u << slot : system & ~(1u << slot);
         return routed;
     }
+    // A release the hook never sees (Win+L or Ctrl+Alt+Del: it happens on the secure desktop).
+    void unseenRelease(const Physical& key) { system &= ~(1u << voice::modifierSlot(key.key)); }
 };
 
 const char* name(const std::optional<CaptureEnd>& end) {
@@ -195,14 +204,25 @@ void windowsOnlyCaptures() {
         check(name(routed.end) == std::string("altGr") && routed.owns, "a key typed with AltGr is refused");
     }
     {
-        // AltGr alone is the Right Alt key alone.
+        // AltGr alone can't be held (the hook passes it on for typing); Right Alt alone where it is no AltGr can.
         Harness harness;
         harness.router.startCapture();
         harness.feed(fakeControl, true);
         harness.feed(rightAlt, true);
         harness.feed(fakeControl, false);
+        check(name(harness.feed(rightAlt, false).end) == std::string("altGr"), "AltGr alone is refused");
+        harness.router.startCapture();
+        harness.feed(rightAlt, true);
         const Routed routed = harness.feed(rightAlt, false);
-        check(routed.end && routed.end->kind == Kind::modifierKey && sameKey(routed.end->key, rightAlt, 0), "AltGr alone is Right Alt");
+        check(routed.end && routed.end->kind == Kind::modifierKey && sameKey(routed.end->key, rightAlt, 0), "Right Alt alone");
+    }
+    {
+        // AltGr's Control injected (as some layouts send it) still marks AltGr.
+        Harness harness;
+        harness.router.startCapture();
+        harness.feed(fakeControl, true, false, true);
+        harness.feed(rightAlt, true);
+        check(name(harness.feed(letterE, true).end) == std::string("altGr"), "AltGr+E with an injected Control is refused");
     }
     {
         // Left Control and Right Alt pressed by hand are Control+Alt, not AltGr.
@@ -232,6 +252,37 @@ void windowsOnlyCaptures() {
         harness.feed(rightControl, true);
         harness.feed(rightControl, false);
         check(harness.actions == std::vector<Action>{Action::start, Action::finish}, "the dictation key holds again");
+    }
+    {
+        // How a key ended a recording is kept for the loop, once: a cancel or a newer recording handled before the
+        // loop's turn answers with the key, not as cancelled.
+        Harness harness;
+        harness.router.startCapture();
+        check(harness.feed(letterD, true).end.has_value(), "D ends it");
+        check(name(harness.router.endCapture(Kind::cancel)) == std::string("key"), "a cancel after the key keeps the key");
+        check(!harness.router.takeEnd() && !harness.router.endCapture(Kind::cancel), "it is answered once");
+        harness.router.startCapture();
+        harness.feed(letterE, true);
+        check(name(harness.router.takeEnd()) == std::string("key") && !harness.router.takeEnd(), "the loop takes it once");
+        harness.router.isVoiceInFront = [] { return false; };
+        harness.router.startCapture();
+        harness.feed(space, true);
+        check(name(harness.router.takeEnd()) == std::string("focusLost"), "focus lost is kept too");
+        harness.router.isVoiceInFront = [] { return true; };
+        harness.router.startCapture();
+        check(name(harness.router.endCapture(Kind::deadline)) == std::string("deadline") && !harness.router.takeEnd(), "an outside end leaves nothing");
+    }
+    {
+        // A modifier held as a recording starts and released during it is not stale after: here Left Control, which
+        // would make the built-in Right Alt pass as AltGr.
+        Harness harness;
+        harness.router.bind(voice::vk::rightAlt);
+        harness.feed(leftControl, true);
+        harness.router.startCapture();
+        harness.feed(leftControl, false);
+        harness.router.endCapture(Kind::cancel);
+        harness.feed(rightAlt, true);
+        check(harness.actions == std::vector<Action>{Action::start}, "Right Alt holds after the recording");
     }
     {
         // A recording during a dictation cancels it; one ended from outside answers once.
@@ -283,12 +334,71 @@ void recordedKeys() {
         check(harness.actions == std::vector<Action>{Action::start}, "Left Control does");
     }
     {
+        // A recorded Alt+E is not AltGr+E, which types a character (plain or with AltGr's Control injected); Left Alt+E
+        // is the key.
+        Harness harness;
+        harness.router.bind(RecordedKey{letterE.key, letterE.scan, false, 2});
+        for (const bool injected : {false, true}) {
+            harness.feed(fakeControl, true, false, injected);
+            harness.feed(rightAlt, true);
+            check(!harness.feed(letterE, true).owns && harness.actions.empty(), "AltGr+E is typed");
+            harness.feed(letterE, false);
+            harness.feed(rightAlt, false);
+            harness.feed(fakeControl, false, false, injected);
+        }
+        harness.feed(leftAlt, true);
+        check(harness.feed(letterE, true).owns && harness.actions == std::vector<Action>{Action::start}, "Left Alt+E is");
+    }
+    {
+        // After a modifier release the hook never saw, the recorded key works: the held modifiers are the system's.
+        Harness harness;
+        harness.router.bind(RecordedKey{f13.key, f13.scan, f13.extended, 0});
+        harness.feed(leftWin, true);
+        harness.unseenRelease(leftWin);
+        check(harness.feed(f13, true).owns && harness.actions == std::vector<Action>{Action::start}, "F13 after Win+L");
+    }
+    {
         // Right Alt, the built-in key, still masks a leaked press; Right Control holds as before.
         Harness harness;
         harness.router.bind(voice::vk::rightAlt);
         check(harness.feed(rightAlt, true, true).maskAlt, "a leaked Right Alt asks for the mask");
         harness.router.bind(voice::vk::rightControl);
         check(!harness.feed(rightControl, true, true).maskAlt, "Control needs none");
+    }
+}
+
+// The built-in keys through the router, as the hook held them before recording existed.
+void builtInKeys() {
+    {
+        Harness harness;
+        harness.router.bind(voice::vk::rightControl);
+        harness.feed(leftShift, true);
+        check(harness.feed(rightControl, true).owns && harness.actions == std::vector<Action>{Action::startAgent}, "Shift with Right Control is agent mode");
+    }
+    {
+        Harness harness;
+        harness.router.bind(voice::vk::rightControl);
+        harness.feed(rightControl, true);
+        check(harness.feed(space, true).owns && harness.feed(space, false).owns, "Space in a hold is kept");
+        check(harness.feed(space, true).owns && !harness.feed(space, false, true).owns, "a leaked key-up goes to the system");
+        check(harness.actions == std::vector<Action>{Action::start, Action::toggleMode, Action::toggleMode}, "Space toggles the mode");
+        check(!harness.feed(letterD, true).owns && harness.actions.back() == Action::cancel, "another key cancels and goes on");
+    }
+    {
+        Harness harness;
+        harness.router.bind(voice::vk::rightAlt);
+        check(!harness.feed(fakeControl, true).owns && !harness.feed(rightAlt, true).owns && harness.actions.empty(), "AltGr passes the built-in Right Alt");
+    }
+    {
+        Harness harness;
+        harness.step = 0.05;
+        harness.router.bind(voice::vk::rightControl);
+        for (const bool down : {true, false, true, false}) check(harness.feed(rightControl, down).owns, "the key is kept");
+        check(harness.actions == std::vector<Action>{Action::start, Action::finish, Action::startHandsFree, Action::listenHandsFree}, "a double tap listens hands-free");
+        check(harness.feed(escape, true).owns && harness.actions.back() == Action::cancel, "Escape ends hands-free, kept");
+        check(harness.feed(escape, false).owns, "and its release");
+        harness.router.gesture.chatOpen = true;
+        check(harness.feed(escape, true).owns && harness.actions.back() == Action::closeChat, "Escape closes the chat, kept");
     }
 }
 
@@ -356,6 +466,7 @@ int main(int argc, char** argv) {
         sharedPressCases(cases.at("press"));
         windowsOnlyCaptures();
         recordedKeys();
+        builtInKeys();
         wire();
         replies();
     } catch (const std::exception& error) {
