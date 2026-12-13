@@ -9,6 +9,7 @@ removed at cutover; its last source is in git history.
 ```
 tabmail-voice/
 ├── .github/workflows/build-unsigned.yml  The release build: from a vX.Y.Z tag, the unsigned apps and packages for every platform, checked, attested and attached to the tag's pre-release (ADR-DESK-068)
+├── .github/workflows/pr-checks.yml  Every pull request to main: the desktop app's type check and lint (no native build)
 ├── Scripts/stt-compare/      Speech-to-text model comparison (platform-free; see README)
 ├── THIRD_PARTY_LICENSES.md   What the app ships from others, each with its licence (Settings › Acknowledgements lists the same); shipped in every package
 ├── THIRD_PARTY_NOTICES.md    GENERATED (`apps/desktop/scripts/third-party-notices.mts`): the licence texts of the native code compiled in (the core's and keyring's Rust crates, libdbus, nlohmann/json, Rust std; the memory helper's ship from its own repository); shipped in every package
