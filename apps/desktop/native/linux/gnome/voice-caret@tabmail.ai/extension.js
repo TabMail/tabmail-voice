@@ -20,7 +20,7 @@ const IFACE = `<node><interface name="ai.tabmail.Voice.Caret">
 <method name="SetHotkey"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="SetKey"><arg type="u" direction="in"/><arg type="au" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/></method>
 <method name="TryKey"><arg type="u" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/></method>
-<method name="Capture"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
+<method name="Capture"><arg type="b" direction="out"/></method>
 <method name="EndCapture"><arg type="b" direction="out"/></method>
 <method name="Holding"><arg type="b" direction="out"/></method>
 <method name="Target"><arg type="u" direction="in"/><arg type="t" direction="out"/><arg type="u" direction="out"/></method>
@@ -60,8 +60,11 @@ export default class VoiceCaret extends Extension {
         this._hold = null;
         // The dictation key's accelerators: Right Alt's, or a recorded key's (`SetKey`).
         this._hotkeyKeys = RIGHT_ALT_KEYS;
-        // A recording of the dictation key under way (`Capture`).
+        // A recording of the dictation key under way (`Capture`), and the latest asked for while its app is looked up:
+        // a later request, `EndCapture` from its asker or disabling the extension makes that one start nothing.
         this._capture = null;
+        this._captureRequest = 0;
+        this._captureAsker = null;
         this._clickFilter = 0;
         const listen = (object, signal, callback) => {
             this._signals.push([object, object.connect(signal, callback)]);
@@ -298,14 +301,9 @@ export default class VoiceCaret extends Extension {
 
     /** A key recorded as the dictation key (ADR-DESK-069), held as Right Alt is, the whole keyboard until its
      * release: by its key code, so it is the same key on every layout, with each of `dictation`'s modifier masks for
-     * dictation and `agent`'s for agent mode. The helper gives the masks (the shared core decides what Shift means);
-     * no masks lets the key go. */
+     * dictation and `agent`'s for agent mode. The helper gives the masks (the shared core decides what Shift means). */
     SetKeyAsync([code, dictation, agent], invocation) {
         const owner = invocation.get_sender();
-        if (!dictation.length && !agent.length) {
-            invocation.return_value(new GLib.Variant('(b)', [this._want(owner, 'hotkey', false)]));
-            return;
-        }
         const down = dictation.length ? this._accelerators(code, dictation) : null;
         const agentDown = agent.length ? this._accelerators(code, agent) : [];
         if (!down || !agentDown) {
@@ -360,14 +358,30 @@ export default class VoiceCaret extends Extension {
         this._hotkeyKeys = keys;
     }
 
-    /** Records one key for the helper (ADR-DESK-069) while a window of the app's process `pid` has the focus: under a
+    /** Records one key for the helper (ADR-DESK-069) while a window of its app has the focus: under a
      * modal grab with no action allowed, every key comes here and nothing else acts on it (not the overlay key, not
      * an accelerator). Each key event goes to the helper as `CaptureKey` (key code, keysym, press, repeat, whether
      * it is the overlay key, what it types), which decides how the recording ends and ends it (`EndCapture`). It
      * ends here as `CaptureEnded`: `focusLost` when the focus window changes, a Shell dialog takes the keyboard or
      * the screen locks; `cancel` at a click, which no window gets under the grab. A newer capture replaces it. */
-    CaptureAsync([pid], invocation) {
-        invocation.return_value(new GLib.Variant('(b)', [this._startCapture(invocation.get_sender(), pid)]));
+    CaptureAsync(_parameters, invocation) {
+        const owner = invocation.get_sender();
+        const request = ++this._captureRequest;
+        this._captureAsker = owner;
+        // The app is the process that started the caller (the helper's parent), found here from the caller's connection.
+        Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetConnectionUnixProcessID',
+            new GLib.Variant('(s)', [owner]), new GLib.VariantType('(u)'), Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
+                let app = 0;
+                try {
+                    const [pid] = bus.call_finish(result).deepUnpack();
+                    const [, status] = GLib.file_get_contents(`/proc/${pid}/status`);
+                    app = Number(/^PPid:\s*(\d+)$/m.exec(new TextDecoder().decode(status))?.[1] ?? 0);
+                } catch {
+                    app = 0;
+                }
+                const started = request === this._captureRequest && app > 0 && this._startCapture(owner, app);
+                invocation.return_value(new GLib.Variant('(b)', [started]));
+            });
     }
 
     _startCapture(owner, pid) {
@@ -408,7 +422,9 @@ export default class VoiceCaret extends Extension {
 
     /** The helper ends its recording. */
     EndCaptureAsync(_parameters, invocation) {
-        if (invocation.get_sender() === this._owner) this._endCapture();
+        const sender = invocation.get_sender();
+        if (sender === this._captureAsker) this._captureRequest++;
+        if (sender === this._owner) this._endCapture();
         invocation.return_value(new GLib.Variant('(b)', [true]));
     }
 
@@ -563,6 +579,7 @@ export default class VoiceCaret extends Extension {
     }
 
     disable() {
+        this._captureRequest++;
         this._releaseRecording();
         this._export?.unexport();
         this._export = null;

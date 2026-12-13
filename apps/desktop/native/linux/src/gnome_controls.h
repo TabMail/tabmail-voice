@@ -2,7 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #pragma once
-#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include "accessibility.h"
@@ -155,10 +154,12 @@ public:
         refused = nullptr;
         if (!bus) { answer(false, "needsGnomeIntegration", std::move(pending->reply)); delete pending; return; }
         // A recorded key is held by its key code with the masks the core makes it, for dictation and agent mode.
-        GVariant* arguments = g_variant_new("(b)", true);
+        GVariant* arguments = nullptr;
         if (recorded) {
             const auto masks = recorded->masks();
             arguments = g_variant_new("(u@au@au)", recorded->code, maskArray(masks.dictation), maskArray(masks.agent));
+        } else {
+            arguments = g_variant_new("(b)", true);
         }
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, recorded ? "SetKey" : "SetHotkey",
             arguments, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
@@ -224,9 +225,9 @@ public:
             return G_SOURCE_REMOVE;
         }, this);
         struct Ask { GnomeControls* self; uint64_t visit; };
-        // The app's window: the helper's parent process owns it.
+        // The Shell finds the app itself: the process that started this helper, which must own the focused window.
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, "Capture",
-            g_variant_new("(u)", static_cast<guint32>(getppid())), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            nullptr, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
             250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
                 std::unique_ptr<Ask> ask(static_cast<Ask*>(data));
                 Error error;
@@ -236,9 +237,10 @@ public:
                 if (g_error_matches(error.value, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
                 auto self = ask->self;
                 if (!self->capturing || self->capturing->visit != ask->visit) return;
-                // No answer: no extension, or one older than recording. Refused: Voice's window is not in front (or the
-                // screen is locked, or a dictation holds the keyboard).
-                if (!reply) self->finishUnavailable();
+                // No answer: no extension, or one older than recording, or a Shell too slow to answer in time, which may
+                // still start it, so it is ended (sent after Capture, it arrives after it). Refused: Voice's window is not
+                // in front (or the screen is locked, or a dictation holds the keyboard).
+                if (!reply) { self->call("EndCapture"); self->finishUnavailable(); }
                 else if (!started) { gnome::CaptureEnd end; end.kind = gnome::CaptureEnd::Kind::focusLost; self->finishCapture(gnome::captureReply(end, false)); }
             }, new Ask{this, visit});
     }

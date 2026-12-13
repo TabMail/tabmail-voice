@@ -54,9 +54,30 @@ async function fixture(failExport = false) {
     // The live windows (`global.get_window_actors`) and the app the Shell's window tracker names for each.
     const actors = [{meta_window: window}];
     const apps = new Map();
-    const context = vm.createContext({global: {display, stage: {}, get_window_actors: () => actors}});
+    // Each bus connection's process and that process's parent (`GetConnectionUnixProcessID`, `/proc/<pid>/status`);
+    // a test may hold the lookups (`holdLookups`) and answer them later.
+    const processes = new Map();
+    const lookups = [];
+    let holdLookups = false;
+    const session = {emit_signal: (...args) => actions.push(args),
+        call(name, path, iface, method, parameters, type, _flags, _timeout, _cancellable, done) {
+            assert.deepEqual([name, path, iface, method, type.type], ['org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetConnectionUnixProcessID', '(u)']);
+            const answer = () => done(session, parameters.value[0]);
+            if (holdLookups) lookups.push(answer); else answer();
+        },
+        call_finish(sender) {
+            if (!processes.has(sender)) throw new Error('synthetic: no such connection');
+            return {deepUnpack: () => [processes.get(sender)[0]]};
+        }};
+    const procStatus = path => {
+        const entry = [...processes.values()].find(([pid]) => path === `/proc/${pid}/status`);
+        if (!entry) throw new Error('synthetic: no such process');
+        return [true, new TextEncoder().encode(`Name:\tvoice-hotkey\nPPid:\t${entry[1]}\nUid:\t1000\n`)];
+    };
+    const context = vm.createContext({global: {display, stage: {}, get_window_actors: () => actors}, TextDecoder});
     const dependencies = {
-        'gi://GLib': {default: {Variant: class {constructor(type, value) {this.type = type; this.value = value;}}}},
+        'gi://GLib': {default: {Variant: class {constructor(type, value) {this.type = type; this.value = value;}},
+            VariantType: class {constructor(type) {this.type = type;}}, file_get_contents: procStatus}},
         'gi://Clutter': {default: {Actor, EventFlags: {FLAG_REPEATED}, EVENT_STOP: true, EVENT_PROPAGATE: false,
             EventType: {MOTION: 3, BUTTON_PRESS: 6, BUTTON_RELEASE: 7, TOUCH_BEGIN: 9},
             Event: {add_filter: (stage, filter) => { assert.equal(stage, context.global.stage); filters.set(++nextFilter, filter); return nextFilter; },
@@ -67,14 +88,14 @@ async function fixture(failExport = false) {
         'gi://Meta': {default: {KeyBindingFlags: {IGNORE_AUTOREPEAT: 1}, external_binding_name_for_action: id => String(id)}},
         'gi://Shell': {default: {ActionMode: {NORMAL: 1, NONE: 0}, WindowTracker: {get_default: () => ({get_window_app: each => apps.get(each) ?? null})}}},
         'gi://St': {default: {ThemeContext: {get_for_stage: () => theme}}},
-        'gi://Gio': {default: {BusNameWatcherFlags: {NONE: 0},
+        'gi://Gio': {default: {BusNameWatcherFlags: {NONE: 0}, DBusCallFlags: {NONE: 0},
             Settings: class {
                 constructor({schema_id: schema}) { assert.equal(schema, 'org.gnome.mutter'); }
                 get_string(key) { assert.equal(key, 'overlay-key'); return overlayKey; }
             },
             bus_watch_name_on_connection(_bus, _name, _flags, _appeared, vanished) {lostOwner = vanished; return 1;},
             bus_unwatch_name() {lostOwner = null;},
-            DBus: {session: {emit_signal: (...args) => actions.push(args)}}, DBusExportedObject: {wrapJSObject: xml => { exportXML = xml; return ({
+            DBus: {session}, DBusExportedObject: {wrapJSObject: xml => { exportXML = xml; return ({
             export(_bus, path) { exportPath = path; if (failExport) throw new Error("synthetic export failure"); exported = true; }, unexport() { exported = false; },
         }); }}}},
         'resource:///org/gnome/shell/extensions/extension.js': {Extension: class {}},
@@ -136,14 +157,18 @@ async function fixture(failExport = false) {
         return result;
     };
     const setKey = (code, dictation, agent = [], owner) => call('SetKey', [code, dictation, agent], owner);
-    const capture = (pid = 4242, owner) => call('Capture', [pid], owner);
+    // A capture asked by `owner`, a process (pid 5000 on) started by `app`.
+    const capture = (app = 4242, owner = ':1.42') => {
+        processes.set(owner, [processes.get(owner)?.[0] ?? 5000 + processes.size, app]);
+        return call('Capture', [], owner);
+    };
     const endCapture = owner => call('EndCapture', [], owner);
     // A key event to the capture: `typed` is what it types.
     const captured = (type, symbol, code, {repeated = false, typed = ''} = {}) =>
         modals.at(-1).actor.emit(`key-${type}-event`,
             {get_key_symbol: () => symbol, get_key_code: () => code, get_flags: () => (repeated ? FLAG_REPEATED : 0), get_key_unicode: () => typed});
     const overlay = name => { overlayKey = name; };
-    return {setKey, capture, endCapture, captured, overlay, filters, theme, recording, chat, hotkey, key, pressing, modals, shellModal, added, grabs, allowed, actions, disconnectOwner: () => lostOwner(), failGrab: key => {failKey = key;}, extension, display, window, actors, apps, inputMethod, overview, sessionMode, ibus, caret, exported: () => exported, protocol: () => ({xml: exportXML, path: exportPath})};
+    return {call, setKey, capture, endCapture, processes, lookups, holdLookups: value => {holdLookups = value;}, captured, overlay, filters, theme, recording, chat, hotkey, key, pressing, modals, shellModal, added, grabs, allowed, actions, disconnectOwner: () => lostOwner(), failGrab: key => {failKey = key;}, extension, display, window, actors, apps, inputMethod, overview, sessionMode, ibus, caret, exported: () => exported, protocol: () => ({xml: exportXML, path: exportPath})};
 }
 
 test('Wayland caret survives delayed IBus focus-out and follows the new field', async () => {
@@ -399,7 +424,7 @@ test('exported protocol matches the native GNOME peer and unicast Action envelop
     assert.match(xml, /<method name="App"><arg type="t" direction="in"\/><arg type="s" direction="out"\/><arg type="s" direction="out"\/><\/method>/);
     assert.match(xml, /<method name="SetKey"><arg type="u" direction="in"\/><arg type="au" direction="in"\/><arg type="au" direction="in"\/><arg type="b" direction="out"\/><\/method>/);
     assert.match(xml, /<method name="TryKey"><arg type="u" direction="in"\/><arg type="au" direction="in"\/><arg type="b" direction="out"\/><\/method>/);
-    assert.match(xml, /<method name="Capture"><arg type="u" direction="in"\/><arg type="b" direction="out"\/><\/method>/);
+    assert.match(xml, /<method name="Capture"><arg type="b" direction="out"\/><\/method>/);
     assert.match(xml, /<method name="EndCapture"><arg type="b" direction="out"\/><\/method>/);
     assert.match(xml, /<signal name="CaptureKey"><arg type="u"\/><arg type="u"\/><arg type="b"\/><arg type="b"\/><arg type="b"\/><arg type="u"\/><\/signal>/);
     assert.match(xml, /<signal name="CaptureEnded"><arg type="s"\/><\/signal>/);
@@ -715,9 +740,12 @@ test('a recorded key is held by its key code with the helper\'s masks, for dicta
     // Right Alt again, by its keysym.
     assert.equal(f.hotkey(true), true);
     assert.deepEqual([...f.grabs.values()], RIGHT_ALT);
-    // No masks lets the key go.
+    // No masks is no key: refused, and the key held stays held (the helper lets a key go with SetHotkey(false)).
     assert.equal(f.setKey(D, [1]), true);
-    assert.equal(f.setKey(D, [], []), true);
+    const held = [...f.grabs.values()];
+    assert.equal(f.setKey(D, [], []), false);
+    assert.deepEqual([...f.grabs.values()], held);
+    assert.equal(f.hotkey(false), true);
     assert.equal(f.grabs.size, 0);
     f.extension.disable();
 });
@@ -805,6 +833,70 @@ test('a capture streams every key to its helper under a modal grab while the app
     assert.equal(f.capture(), true);
     f.captured('press', KEY.Super_L, 133);
     assert.deepEqual(signals(f), [`:1.42 CaptureKey [133,${KEY.Super_L},true,false,false,0]`]);
+    f.extension.disable();
+});
+
+test('a capture starts only for the app that started its caller, and a start still being looked up can be called off', async () => {
+    const f = await fixture();
+    // A capture whose answer comes later: its result, once answered.
+    const later = (owner = ':1.42') => {
+        const answer = {};
+        f.extension.CaptureAsync([], {get_sender: () => owner, return_value: value => {answer.started = value.value[0];}});
+        return answer;
+    };
+    // A caller started by another process than the focused window's: refused, no grab.
+    assert.equal(f.capture(4243), false);
+    assert.equal(f.modals.length, 0);
+    // A caller the bus can't name a process for: refused.
+    assert.equal(f.call('Capture', [], ':1.77'), false);
+    assert.equal(f.modals.length, 0);
+    // The app's own helper: started.
+    assert.equal(f.capture(), true);
+    assert.equal(f.modals.length, 1);
+    f.endCapture();
+    assert.equal(f.modals.length, 0);
+    // EndCapture while the app is still being looked up: the start does not happen.
+    f.holdLookups(true);
+    const ended = later();
+    f.endCapture();
+    f.lookups.shift()();
+    assert.equal(ended.started, false);
+    assert.equal(f.modals.length, 0);
+    // Another client's EndCapture calls nothing off.
+    const kept = later();
+    f.endCapture(':1.99');
+    f.lookups.shift()();
+    assert.equal(kept.started, true);
+    assert.equal(f.modals.length, 1);
+    f.endCapture();
+    // A newer request: the older one starts nothing, the newer does.
+    const older = later(), newer = later();
+    f.lookups.shift()();
+    f.lookups.shift()();
+    assert.deepEqual([older.started, newer.started], [false, true]);
+    assert.equal(f.modals.length, 1);
+    f.endCapture();
+    // Disabling the extension: a start still being looked up starts nothing.
+    const disabled = later();
+    f.extension.disable();
+    f.lookups.shift()();
+    assert.equal(disabled.started, false);
+    assert.equal(f.modals.length, 0);
+});
+
+test('a chat or a dictation let go during a capture leaves the capture and the session as they are', async () => {
+    const f = await fixture();
+    for (const [want, release] of [[() => f.chat(true), () => f.chat(false)], [() => f.recording(true), () => f.recording(false)]]) {
+        assert.equal(want(), true);
+        assert.equal(f.capture(), true);
+        f.actions.length = 0;
+        assert.equal(release(), true);
+        assert.equal(f.modals.length, 1, 'the capture keeps the keyboard');
+        assert.deepEqual(signals(f).filter(each => each.includes('CaptureEnded')), [], 'and does not end');
+        assert.equal(f.capture(4242, ':1.99'), false, 'the session is still the helper\'s');
+        f.endCapture();
+        assert.equal(f.modals.length, 0);
+    }
     f.extension.disable();
 });
 

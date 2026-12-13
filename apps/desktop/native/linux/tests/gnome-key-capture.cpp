@@ -85,6 +85,7 @@ void sharedCaptureCases(const JSON& cases) {
                 }
             }
             const JSON actual = end ? JSON(name(end)) : JSON(nullptr);
+            // (No shared case ends on Left Control alone, which GNOME refuses: gnomeRefusals.)
             check(actual == step.at("outcome"), at + ": outcome " + actual.dump());
             ended = ended || end;
             check(capture.ended() == ended, at + ": a recording ends once");
@@ -186,6 +187,30 @@ void gnomeRefusals() {
         KeyCapture other;
         feed(other, leftControl, true);
         check(named(feed(other, letterD, true)) == "key", "Control+D");
+        // Nor its first press: Left Control alone. Right Control alone, Left Shift alone (the terminal paste presses it
+        // with Control held) and Left Control as a modifier still record.
+        KeyCapture leftAlone;
+        check(!feed(leftAlone, leftControl, true), "Left Control down");
+        check(named(feed(leftAlone, leftControl, false)) == "notHoldable", "Left Control alone");
+        check(leftAlone.ended(), "it ends there");
+        KeyCapture rightAlone;
+        feed(rightAlone, rightControl, true);
+        check(named(feed(rightAlone, rightControl, false)) == "loneModifier", "Right Control alone");
+        KeyCapture shiftAlone;
+        feed(shiftAlone, leftShift, true);
+        check(named(feed(shiftAlone, leftShift, false)) == "loneModifier", "Left Shift alone");
+        // Left Control as Right Control's own key code (a remapped layout): the paste presses the keysym, so it is refused.
+        KeyCapture remapped;
+        feed(remapped, Physical{105, keysym::controlL}, true);
+        check(named(feed(remapped, Physical{105, keysym::controlL}, false)) == "notHoldable", "Control_L on another key");
+    }
+    {
+        // A key code a binding can't name (beyond one byte) is refused at its press; the last one records.
+        KeyCapture beyond;
+        check(named(feed(beyond, Physical{RecordedKey::maxCode + 1, 0x1008ffb2}, true)) == "notHoldable", "a key code above 255");
+        KeyCapture last;
+        check(named(feed(last, Physical{RecordedKey::maxCode, 0x1008ff12}, true)) == "key", "key code 255");
+        check(!RecordedKey::parse("gnome:256:0:0") && RecordedKey::parse("gnome:255:0:0"), "the wire's range is the capture's");
     }
 }
 

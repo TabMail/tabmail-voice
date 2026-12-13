@@ -47,6 +47,8 @@ inline bool isShiftKey(unsigned symbol) { return symbol == keysym::shiftL || sym
 // A recorded key: the key code the Shell saw and the modifiers held with it; a modifier key is recorded alone, with
 // its own modifier bit, as the Shell may also report that modifier held at its press (Sticky Keys).
 struct RecordedKey {
+    // The X key codes there are (evdev codes + 8); Mutter names a key code in one byte (`0xNN`).
+    static constexpr unsigned minCode = 8, maxCode = 255;
     unsigned code = 0;
     uint32_t modifiers = 0;
     uint32_t own = 0;
@@ -73,7 +75,7 @@ struct RecordedKey {
             at = end + 1;
         }
         const RecordedKey key{static_cast<unsigned>(parts[0]), static_cast<uint32_t>(parts[1]), static_cast<uint32_t>(parts[2])};
-        if (key.code < 8 || key.code > 255 || key.code == escapeCode || key.code == spaceCode || key.modifiers > 0xf) return std::nullopt;
+        if (key.code < minCode || key.code > maxCode || key.code == escapeCode || key.code == spaceCode || key.modifiers > 0xf) return std::nullopt;
         if (key.own != 0 && key.own != control && key.own != alt && key.own != shift && key.own != meta) return std::nullopt;
         if (key.own != 0 && (key.modifiers != 0 || (key.code == rightAltCode && key.own == alt))) return std::nullopt;
         return key;
@@ -145,8 +147,10 @@ public:
         if (done) return std::nullopt;
         if (event.down && !event.repeat) {
             // Decided at the press: the overlay key's release never comes, and AltGr and the lock keys can't be held
-            // (AltGr types characters; Mutter toggles a lock even for a key it grabs).
+            // (AltGr types characters; Mutter toggles a lock even for a key it grabs), nor a key beyond the X key codes
+            // a binding names (Mutter's accelerators name one byte).
             if (event.system) return end(refused(CaptureRefusal::systemKey));
+            if (event.code > RecordedKey::maxCode) return end(refused(CaptureRefusal::notHoldable));
             switch (event.symbol) {
             case keysym::level3Shift: case keysym::level5Shift: case keysym::modeSwitch:
                 return end(refused(CaptureRefusal::altGr));
@@ -162,6 +166,8 @@ public:
             if (event.down) { slotCode[slot] = event.code; slotSymbol[slot] = event.symbol; }
             outcome = voice_core_capture_modifier(&state, static_cast<uint32_t>(slot), event.down ? 1 : 0);
             if (outcome == VoiceCaptureLoneModifier) {
+                // Left Control alone is the first press of Voice's own paste (below), so holding it would take the paste.
+                if (slotSymbol[slot] == keysym::controlL) return end(refused(CaptureRefusal::notHoldable));
                 CaptureEnd lone; lone.kind = CaptureEnd::Kind::modifierKey; lone.symbol = slotSymbol[slot];
                 lone.key = {slotCode[slot], 0, 1u << (slot / 2)};
                 return end(lone);

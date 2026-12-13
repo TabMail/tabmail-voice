@@ -14,16 +14,17 @@ int main() {
     auto bus = own(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error.value)); require(bus && !error.value);
     auto name = g_dbus_connection_call_sync(bus.get(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", g_variant_new("(su)", "org.gnome.Shell", 0u), nullptr, G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, &error.value);
     require(name && !error.value); g_variant_unref(name);
-    auto info = g_dbus_node_info_new_for_xml(R"(<node><interface name="ai.tabmail.Voice.Caret"><method name="SetRecording"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetChatOpen"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetHotkey"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetKey"><arg type="u" direction="in"/><arg type="au" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/></method><method name="TryKey"><arg type="u" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/></method><method name="Capture"><arg type="u" direction="in"/><arg type="b" direction="out"/></method><method name="EndCapture"><arg type="b" direction="out"/></method><signal name="Action"><arg type="s"/></signal><signal name="CaptureKey"><arg type="u"/><arg type="u"/><arg type="b"/><arg type="b"/><arg type="b"/><arg type="u"/></signal><signal name="CaptureEnded"><arg type="s"/></signal></interface></node>)", &error.value); require(info);
+    auto info = g_dbus_node_info_new_for_xml(R"(<node><interface name="ai.tabmail.Voice.Caret"><method name="SetRecording"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetChatOpen"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetHotkey"><arg type="b" direction="in"/><arg type="b" direction="out"/></method><method name="SetKey"><arg type="u" direction="in"/><arg type="au" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/></method><method name="TryKey"><arg type="u" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/></method><method name="Capture"><arg type="b" direction="out"/></method><method name="EndCapture"><arg type="b" direction="out"/></method><signal name="Action"><arg type="s"/></signal><signal name="CaptureKey"><arg type="u"/><arg type="u"/><arg type="b"/><arg type="b"/><arg type="b"/><arg type="u"/></signal><signal name="CaptureEnded"><arg type="s"/></signal></interface></node>)", &error.value); require(info);
     // SetRecording's states; SetChatOpen's and SetHotkey's, separately.
     // `refuse`: how the Shell answers a request for Right Alt: 0 holds it; 1 says AltGr (its signal,
     // then false, as the extension does); 2 refuses with no word (another helper's keys, a lock).
     // `log`: the recording and recorded-key calls, as text. `keyRefused`: SetKey answers false; `tried`: TryKey's answer;
-    // `starts`: Capture's; `held`: a TryKey kept unanswered, answered by the test.
+    // `starts`: Capture's; `held`: a TryKey kept unanswered, answered by the test; `heldStart`: a Capture kept unanswered
+    // (`holdStart`), past the helper's wait.
     struct Calls {
         std::vector<bool> recording, chat, hotkey; int refuse = 0;
         std::vector<std::string> log; bool keyRefused = false, tried = true, starts = true, holdTrial = false;
-        GDBusMethodInvocation* held = nullptr;
+        GDBusMethodInvocation* held = nullptr; bool holdStart = false; GDBusMethodInvocation* heldStart = nullptr;
     } calls;
     auto& states = calls.recording;
     const GDBusInterfaceVTable table{[](GDBusConnection* connection, const gchar*, const gchar*, const gchar*, const gchar* method, GVariant* args, GDBusMethodInvocation* call, gpointer data) {
@@ -46,8 +47,10 @@ int main() {
             return;
         }
         if (name == "Capture") {
-            guint32 pid; g_variant_get(args, "(u)", &pid);
-            calls->log.push_back("Capture " + std::to_string(pid));
+            // No argument: the Shell finds the app itself.
+            require(g_variant_n_children(args) == 0);
+            calls->log.push_back("Capture");
+            if (calls->holdStart) { calls->heldStart = call; return; }
             g_dbus_method_invocation_return_value(call, g_variant_new("(b)", calls->starts));
             return;
         }
@@ -251,7 +254,11 @@ int main() {
             require(g_dbus_connection_emit_signal(bus.get(), nullptr, "/ai/tabmail/Voice/Caret", "ai.tabmail.Voice.Caret", "CaptureEnded",
                 g_variant_new("(s)", reason), &error.value)); drain();
         };
-        const std::string start = "Capture " + std::to_string(getppid());
+        const std::string start = "Capture";
+        const auto wait = [](gint64 microseconds) {
+            const auto until = g_get_monotonic_time() + microseconds;
+            while (g_get_monotonic_time() < until) { g_main_context_iteration(nullptr, false); g_usleep(1000); }
+        };
         calls.log.clear();
         key(40, 'd', true, 'd'); ended("cancel");
         require(calls.log.empty() && replies.empty());
@@ -273,6 +280,16 @@ int main() {
         calls.log.clear();
         controls.capture(10, reply); drain(); key(74, 0xffc5, true);
         require(calls.log == std::vector<std::string>({start, "EndCapture"}) && replies.back().at("hotkey") == "F8" && replies.back().at("held") == true);
+        // A modifier key is tried with its own side's masks (the key alone, and with Control and Shift for agent mode);
+        // Right Alt alone is built in, with no trial.
+        calls.log.clear();
+        controls.capture(10, reply); drain(); key(105, 0xffe4, true); key(105, 0xffe4, false);
+        require(calls.log == std::vector<std::string>({start, "EndCapture", "TryKey 105 [0,1,4,5]"}));
+        require(replies.back() == JSON({{"ended", "key"}, {"hotkey", "gnome:105:0:1"}, {"keyCode", 105}, {"modifiers", 0},
+            {"modifierKey", true}, {"held", true}, {"loses", JSON::array()}}));
+        calls.log.clear();
+        controls.capture(10, reply); drain(); key(108, 0xffea, true); key(108, 0xffea, false);
+        require(calls.log == std::vector<std::string>({start, "EndCapture"}) && replies.back().at("hotkey") == "rightAlt" && replies.back().at("held") == true);
         // A refusal, and Escape, end it with no trial.
         calls.log.clear();
         controls.capture(10, reply); drain(); key(133, 0xffeb, true, 0, true);
@@ -314,15 +331,34 @@ int main() {
         require(replies.size() == before + 4 && replies.back() == JSON({{"ended", "cancel"}}));
         g_dbus_method_invocation_return_value(calls.held, g_variant_new("(b)", true)); calls.held = nullptr; calls.holdTrial = false; drain();
         require(replies.size() == before + 4);
-        // The deadline ends it, and the Shell gives the keyboard back. A dictation under way is canceled first, and the
-        // gesture starts afresh.
+        // The Shell too slow to answer: unavailable, and it is told to end the capture it may still start.
         calls.log.clear();
-        gesture.tapMaxDuration = 0.3;
+        calls.holdStart = true;
+        controls.capture(10, reply); drain();
+        while (replies.size() < before + 5) g_main_context_iteration(nullptr, true);
+        drain();
+        require(replies.back() == JSON({{"ended", "unavailable"}, {"reason", "needsGnomeIntegration"}}));
+        require(calls.log == std::vector<std::string>({start, "EndCapture"}));
+        g_dbus_method_invocation_return_value(calls.heldStart, g_variant_new("(b)", true)); calls.heldStart = nullptr; calls.holdStart = false; drain();
+        require(replies.size() == before + 5);
+        // An ended capture's deadline never ends a newer one.
+        calls.log.clear();
+        controls.capture(0.05, reply); drain();
+        controls.cancelCapture(); drain();
+        controls.capture(10, reply); drain();
+        wait(150000); drain();
+        require(replies.size() == before + 6 && calls.log == std::vector<std::string>({start, "EndCapture", start}));
+        controls.cancelCapture(); drain();
+        require(replies.size() == before + 7);
+        // The deadline ends it, and the Shell gives the keyboard back. A dictation under way is canceled first, and the
+        // gesture starts afresh, with the chat still open and the same timing.
+        calls.log.clear();
+        gesture.tapMaxDuration = 0.3; gesture.doubleTapWindow = 0.45; gesture.chatOpen = true;
         controls.emit(*gesture.modifier(true, 20)); drain();
         require(gesture.active());
         controls.capture(0.05, reply); drain();
-        require(!gesture.active() && gesture.tapMaxDuration == 0.3 && !states.back());
-        while (replies.size() < before + 5) g_main_context_iteration(nullptr, true);
+        require(!gesture.active() && gesture.tapMaxDuration == 0.3 && gesture.doubleTapWindow == 0.45 && gesture.chatOpen && !states.back());
+        while (replies.size() < before + 8) g_main_context_iteration(nullptr, true);
         drain();
         require(replies.back() == JSON({{"ended", "deadline"}}) && calls.log == std::vector<std::string>({start, "EndCapture"}));
         // Its key's release, after, starts nothing.

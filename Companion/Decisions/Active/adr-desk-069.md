@@ -33,9 +33,13 @@ about it. The app asks and shows; it predicts nothing.
   injected-input flag and a stamp on the events the macOS helper posts, which then pass the hook or tap untouched.
   **GNOME differs (master ruling, 2026-12-13):** a key the Shell holds is a Mutter accelerator, which takes the press
   from every device, so no check of the device could let Voice's own paste through. Instead a recording refuses the
-  paste chords themselves (Control+V and Control+Shift+V, by keysym, as the paste sends them) as `notHoldable`, so no
-  recorded key is ever the paste, and the Shell checks no device: the on-screen keyboard and a remote-desktop session
-  press the dictation key too. A virtual keyboard has no device node, which is how it would have been told apart.
+  paste chords themselves (Control+V and Control+Shift+V, by keysym, as the paste sends them) and the chord's first
+  press, Left Control alone, as `notHoldable`, so no recorded key is ever the paste, and the Shell checks no device:
+  the on-screen keyboard and a remote-desktop session press the dictation key too. A virtual keyboard has no device
+  node, which is how it would have been told apart. The limit: the refusal reads the layout of the recording, so on a
+  second layout a recorded Control chord whose key types `v` there is the paste (Control+period recorded on US,
+  pasting on Dvorak); Record again on that layout. Refusing every key that types `v` in any layout would need the
+  whole keymap, which the Shell does not give.
 - Whether the helper holds the key is its answer too: `{hotkey, held, reason}` for every `configure` (and Ubuntu's
   `requestHotkey`), sent first as a `hotkeyState` event and then as the reply, and again as an event whenever the
   helper sees it change. The reason is what the OS said (`needsAccessibility`, `hookFailed`, `needsShortcutPermission`,
@@ -45,13 +49,16 @@ about it. The app asks and shows; it predicts nothing.
 - The Win key on Windows (`systemKey`) and GNOME's overlay key (Mutter's `overlay-key`, refused at its press: its
   release never reaches a recording) are refused, as is a key typed with AltGr (`altGr`: it types a character there;
   on GNOME AltGr itself, `ISO_Level3_Shift`, refused at its press). On GNOME the lock keys are `notHoldable` (Mutter
-  toggles a lock even for a key it holds). A recording takes one key; "Record again" tries another.
+  toggles a lock even for a key it holds), as is a key code beyond one byte, which an accelerator can't name. A
+  recording takes one key; "Record again" tries another.
 - GNOME records in the Shell extension (version 6): a modal grab with no action allowed, so every key reaches the
-  recording and nothing else acts on it, while a window of the app's process has the focus; each key event goes to
+  recording and nothing else acts on it, while a window of the app has the focus (the extension derives the
+  requesting app itself, from the process that started the helper asking); each key event goes to
   `voice-hotkey`, which runs the core and ends it. A click ends it as `cancel` (no window gets a click under the grab);
   the focus changing, a Shell dialog or a lock as `focusLost`. The trial hold takes the key's accelerators and lets
   them go. `canRecord` is true on GNOME; other Linux desktops do not record, and an extension older than version 6
-  answers a recording `unavailable` with `needsGnomeIntegration`.
+  answers a recording `unavailable` with `needsGnomeIntegration`. A recorded modifier key is held as Right Alt is
+  (ADR-DESK-052): while it is down the Shell holds the whole keyboard, so it no longer acts as a modifier for typing.
 
 **Status:** built in steps. The shared rule comes first; then the app's own keystrokes, the hold state as a reply,
 each helper's recording (macOS first), and the app's recorder.

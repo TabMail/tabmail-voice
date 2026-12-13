@@ -35,13 +35,13 @@ unlocks, it broadcasts `ready` and the helper asks for the key again.
 
 A key the user records (ADR-DESK-069) is held the same way, by its X key code (`SetKey`: one accelerator such as
 `<Control>0x28` per modifier mask the helper gives, for dictation and for agent mode), so it stays the key whatever
-the layout calls it. Recording happens here too: `Capture(pid)` starts one while a window of the app's process has the
-focus, under a modal grab with no action allowed, so every key comes to it (the overlay key and accelerators do
+the layout calls it. Recording happens here too: `Capture` starts one while a window of the app has the focus (the
+extension derives the requesting app itself: the process that started the helper asking), under a modal grab with no action allowed, so every key comes to it (the overlay key and accelerators do
 nothing); each key event goes to the helper as `CaptureKey` (key code, keysym, press, repeat, whether it is the overlay
 key, what it types), which decides and ends it (`EndCapture`). A click ends it as `cancel`, the focus changing, a Shell
 dialog, a lock or the helper leaving as `focusLost` (`CaptureEnded`). `TryKey` is the trial hold: it takes a key's
 accelerators and lets them go at once. No device is told apart: the helper refuses recording Voice's own paste chord
-instead, since an accelerator takes the press from every device.
+(and Left Control alone, its first press) instead, since an accelerator takes the press from every device.
 
 ## Installation and activation
 
