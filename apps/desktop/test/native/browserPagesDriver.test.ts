@@ -352,6 +352,17 @@ describe("the browser-page driver", () => {
     expect(output.some((line) => line.startsWith("FAIL edge codemirror line-start caretAnchor: anchor"))).toBe(true);
   });
 
+  test("on Windows, a capture that names no window asks no caret, as the app asks none", async () => {
+    const { run, requests, output } = world({ platform: "win32", capture: null });
+    const { results } = await run("edge");
+    expect(requests.filter(({ method }) => method === "captureTarget").length).toBeGreaterThan(0);
+    expect(requests.filter(({ method }) => method === "caretAnchor")).toEqual([]);
+    const anchors = results.filter(({ key }) => key.endsWith(" caretAnchor"));
+    expect(anchors.length).toBeGreaterThan(0);
+    expect(anchors.every(({ outcome }) => outcome !== "pass")).toBe(true);
+    expect(output).toContain(`FAIL edge codemirror ${cases("codemirror")[0]!.name} caretAnchor: no caret anchor\n`);
+  });
+
   test("on Linux, a capture that names no window asks no caret of either helper, as the app asks none", async () => {
     const { run, requests, output } = world({ capture: null, shellAnchor: { x: 1, y: 2, height: 16 } });
     const { results } = await run();

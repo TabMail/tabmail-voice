@@ -266,11 +266,14 @@ names the window; none, another window, a failed or slow `Focus` or `Read`, or t
 give none) and `gnome-protocol.py` (the same over `voice-hotkey`; a missing or malformed `window`
 refused), `accessibility.mjs` and `foreground-lifecycle.py` (another window's caret is not read, by
 token, by the Shell's id and during the Shell's hold; a missing `window` and `frontmostApp` refused).
-On Windows the same holds (amended 2026-12-13): `voice-windows` answers `caretAnchor` and `insert`
-only for the window named in the request and refuses one with none (it used to take the window in
-front when the request was queued), and its `frontmostApp` is gone; its native tests and the
+On Windows the same holds (amended 2026-12-13): `voice-windows` answers `caretAnchor` only
+for the window named in the request and refuses one with none (it used to take the window in front
+when the request was queued; `insert` already needed one), and its `frontmostApp` is gone; its native tests and the
 browser-page driver ask `captureTarget`, as a key-down does. The Electron fixture test, whose helper
 is its own child (so a capture never names the fixture's window, as it never names Voice's), uses its
 window's handle and Electron's focus state instead. Tests: Windows `accessibility.mjs` and
-`system-protocol.mjs` (a missing `window` and `frontmostApp` refused), `native/browserPagesDriver.test.ts`
-(the Windows run asks `captureTarget` once per case).
+`system-protocol.mjs` (a missing `window` and `frontmostApp` refused), `accessibility-worker.cpp.in`
+(a caret for no window refused before any provider; queued, stale and canceled lookups by window),
+`main/native/windows/system.test.ts` (`WindowsSystem.caretAnchor` takes the window, required),
+`native/browserPagesDriver.test.ts` (the Windows run asks `captureTarget` once per case, and no caret
+for a capture naming no window).
