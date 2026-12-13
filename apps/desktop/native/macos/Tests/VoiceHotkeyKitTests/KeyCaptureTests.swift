@@ -24,7 +24,13 @@ struct SharedCaptureCaseTests {
             enum CodingKeys: String, CodingKey { case event, slot, key, down, outcome, mask, repeat_ = "repeat" }
         }
         struct Capture: Decodable { let name: String; let steps: [Step] }
-        struct PressStep: Decodable { let down: Bool; let held: UInt32; let event: String }
+        struct PressStep: Decodable {
+            let down: Bool
+            let repeat_: Bool?
+            let held: UInt32
+            let event: String
+            enum CodingKeys: String, CodingKey { case down, held, event, repeat_ = "repeat" }
+        }
         struct Press: Decodable { let name: String; let modifiers: UInt32; let steps: [PressStep] }
         let capture: [Capture]
         let press: [Press]
@@ -87,7 +93,9 @@ struct SharedCaptureCaseTests {
     @MainActor
     @Test func eachSharedPressCaseHoldsTheRecordedKey() async throws {
         let letterD = UInt16(kVK_ANSI_D)
-        for test in try Self.cases().press {
+        let cases = try Self.cases().press
+        #expect(cases.count >= 9)
+        for test in cases {
             var actions: [PushToTalkGesture.Action] = []
             let binding = try #require(HotkeyBinding(wire: "macos:\(letterD):\(test.modifiers)"))
             let monitor = HotkeyMonitor(gesture: PushToTalkGesture(binding: binding, tapMaxDuration: tapMaxDuration, doubleTapWindow: doubleTapWindow)) { actions.append($0) }
@@ -95,7 +103,7 @@ struct SharedCaptureCaseTests {
             var expected: [PushToTalkGesture.Action] = []
             for (index, step) in test.steps.enumerated() {
                 let flags = Self.flags(Set((0..<4).filter { step.held & (1 << $0) != 0 }.map { UInt32($0 * 2) }))
-                let passes = monitor.handle(step.down ? .keyDown : .keyUp, keyCode: letterD, flags: flags, isRepeat: false, at: clock.tick())
+                let passes = monitor.handle(step.down ? .keyDown : .keyUp, keyCode: letterD, flags: flags, isRepeat: step.repeat_ ?? false, at: clock.tick())
                 #expect(passes == (step.event == "typing"), "\(test.name) step \(index)")
                 switch step.event {
                 case "press": expected.append(.start)
@@ -147,8 +155,13 @@ struct HotkeyMonitorCaptureTests {
         monitor.handle(.flagsChanged, keyCode: keyCode, flags: flags(keyCode, down: down), isRepeat: false, at: clock.tick())
     }
 
-    private func key(_ monitor: HotkeyMonitor, _ type: CGEventType, _ keyCode: UInt16, flags: CGEventFlags = [], ours: Bool = false) -> Bool {
-        monitor.handle(type, keyCode: keyCode, flags: flags, isRepeat: false, at: clock.tick(), ours: ours)
+    private func key(_ monitor: HotkeyMonitor, _ type: CGEventType, _ keyCode: UInt16, flags: CGEventFlags = [], ours: Bool = false,
+                     isRepeat: Bool = false) -> Bool {
+        monitor.handle(type, keyCode: keyCode, flags: flags, isRepeat: isRepeat, at: clock.tick(), ours: ours)
+    }
+
+    private func recorded(_ keyCode: UInt16, _ modifiers: UInt32) -> PushToTalkGesture {
+        PushToTalkGesture(binding: .recorded(RecordedKey(keyCode: keyCode, modifiers: modifiers)), tapMaxDuration: tapMaxDuration, doubleTapWindow: doubleTapWindow)
     }
 
     private func dispatched() async {
@@ -287,6 +300,111 @@ struct HotkeyMonitorCaptureTests {
         await dispatched()
         #expect(recorder.actions == [.startAgent, .finish])
         #expect(shiftRecorder.actions == [.start, .finish])
+    }
+
+    /// A key held as a capture ends on it, still held as it becomes the dictation key: its auto-repeat is no press
+    /// (the shared core's press latch: a repeat with no press seen) and stays kept from the app, as its key-down was.
+    @Test func aKeyHeldAsItIsRecordedStartsNothingOnItsRepeats() async {
+        let (monitor, recorder) = makeMonitor(.recorded(RecordedKey(keyCode: letterD, modifiers: 0)))
+        start(monitor, recorder)
+        #expect(!key(monitor, .keyDown, letterD))
+        #expect(recorder.ends == [.key(keyCode: letterD, modifiers: 0)])
+        #expect(!key(monitor, .keyDown, letterD, isRepeat: true), "the repeat reached the app")
+        #expect(!key(monitor, .keyDown, letterD, isRepeat: true))
+        #expect(!key(monitor, .keyUp, letterD))
+        await dispatched()
+        #expect(recorder.actions.isEmpty, "the repeat started a dictation")
+        // The next press is a press.
+        #expect(!key(monitor, .keyDown, letterD))
+        #expect(!key(monitor, .keyUp, letterD))
+        await dispatched()
+        #expect(recorder.actions == [.start, .finish])
+    }
+
+    /// The app saves the recorded key while it is still held: its repeats start nothing, kept where its key-down went
+    /// (kept by the capture; let through when it was typing).
+    @Test func aKeyConfiguredWhileHeldStartsNothingOnItsRepeats() async {
+        let (monitor, recorder) = makeMonitor()
+        start(monitor, recorder)
+        #expect(!key(monitor, .keyDown, letterD))
+        monitor.configure(recorded(letterD, 0))
+        #expect(!key(monitor, .keyDown, letterD, isRepeat: true), "the repeat reached the app")
+        #expect(!key(monitor, .keyUp, letterD))
+        let letterF = UInt16(kVK_ANSI_F)
+        #expect(key(monitor, .keyDown, letterF), "typing was kept")
+        monitor.configure(recorded(letterF, 0))
+        #expect(key(monitor, .keyDown, letterF, isRepeat: true), "a typed key's repeat was kept")
+        #expect(key(monitor, .keyUp, letterF))
+        await dispatched()
+        #expect(recorder.actions.isEmpty, "a repeat started a dictation")
+    }
+
+    /// A dictation on the recorded key, a capture started and called off with Escape while the key is still down: its
+    /// repeats start nothing and stay kept, and its release finishes nothing.
+    @Test func aKeyStillDownAfterAnEscapedCaptureStartsNothing() async {
+        let (monitor, recorder) = makeMonitor(.recorded(RecordedKey(keyCode: letterD, modifiers: 0)))
+        #expect(!key(monitor, .keyDown, letterD))
+        await dispatched()
+        start(monitor, recorder)
+        _ = key(monitor, .keyDown, UInt16(kVK_Escape))
+        _ = key(monitor, .keyUp, UInt16(kVK_Escape))
+        #expect(recorder.ends == [.cancel])
+        #expect(!key(monitor, .keyDown, letterD, isRepeat: true))
+        #expect(!key(monitor, .keyUp, letterD))
+        await dispatched()
+        #expect(recorder.actions == [.start, .cancel])
+    }
+
+    /// One recorded key after another: the new modifiers are the ones held, Command among them.
+    @Test func aSecondRecordedKeyTakesOver() async {
+        let (monitor, recorder) = makeMonitor(.recorded(RecordedKey(keyCode: letterD, modifiers: 0)))
+        monitor.configure(recorded(letterD, 8))
+        #expect(monitor.binding == .recorded(RecordedKey(keyCode: letterD, modifiers: 8)))
+        #expect(key(monitor, .keyDown, letterD), "D alone is typing now")
+        #expect(key(monitor, .keyUp, letterD))
+        #expect(!key(monitor, .keyDown, letterD, flags: .maskCommand))
+        #expect(!key(monitor, .keyUp, letterD, flags: .maskCommand))
+        await dispatched()
+        #expect(recorder.actions == [.start, .finish])
+    }
+
+    /// A recorded left Command is let go while the right one is still held: the hold finishes.
+    @Test func aRecordedModifierKeyIsLetGoByItsOwnSide() async {
+        let (monitor, recorder) = makeMonitor(.recorded(RecordedKey(keyCode: command, modifiers: 0)))
+        let right = UInt16(kVK_RightCommand)
+        _ = modifier(monitor, right, down: true)
+        _ = monitor.handle(.flagsChanged, keyCode: command, flags: SharedCaptureCaseTests.flags([6, 7]), isRepeat: false, at: clock.tick())
+        _ = monitor.handle(.flagsChanged, keyCode: command, flags: SharedCaptureCaseTests.flags([7]), isRepeat: false, at: clock.tick())
+        await dispatched()
+        #expect(recorder.actions == [.start, .finish])
+    }
+
+    /// fn goes down after another key and comes up, and the Globe key's own key-down follows: neither ends the capture.
+    @Test func fnAfterAnotherKeyAndTheGlobeKeyAreNoKey() {
+        let (monitor, recorder) = makeMonitor()
+        start(monitor, recorder)
+        let fn = UInt16(kVK_Function)
+        _ = monitor.handle(.flagsChanged, keyCode: UInt16(kVK_Shift), flags: SharedCaptureCaseTests.flags([4]), isRepeat: false, at: clock.tick())
+        _ = monitor.handle(.flagsChanged, keyCode: fn, flags: SharedCaptureCaseTests.flags([4]).union(.maskSecondaryFn), isRepeat: false, at: clock.tick())
+        _ = monitor.handle(.flagsChanged, keyCode: fn, flags: SharedCaptureCaseTests.flags([4]), isRepeat: false, at: clock.tick())
+        #expect(recorder.ends.isEmpty, "fn after Shift ended the capture")
+        #expect(!key(monitor, .keyDown, DictationHotkey.globeKeyCode, flags: .maskShift))
+        #expect(recorder.ends.isEmpty, "the Globe key ended the capture")
+        _ = monitor.handle(.flagsChanged, keyCode: UInt16(kVK_Shift), flags: [], isRepeat: false, at: clock.tick())
+        #expect(recorder.ends == [.modifierKey(keyCode: UInt16(kVK_Shift))])
+    }
+
+    /// Typing on the recorded key with other modifiers is typing to the gesture: between two taps it breaks the
+    /// double tap (ADR-DESK-031).
+    @Test func typingOnTheRecordedKeyBreaksADoubleTap() async {
+        let (monitor, recorder) = makeMonitor(.recorded(RecordedKey(keyCode: letterD, modifiers: 0)))
+        for (type, flags, time) in [(CGEventType.keyDown, CGEventFlags(), 0.0), (.keyUp, [], 0.05), (.keyDown, .maskControl, 0.1),
+                                    (.keyUp, .maskControl, 0.12), (.keyDown, [], 0.15)] {
+            _ = monitor.handle(type, keyCode: letterD, flags: flags, isRepeat: false, at: time)
+        }
+        await dispatched()
+        #expect(!recorder.actions.contains(.startHandsFree), "\(recorder.actions)")
+        #expect(recorder.actions.last == .start)
     }
 
     /// A new key carries the chat window's state over: Escape still closes it.

@@ -566,7 +566,8 @@
         {
           "down": true,
           "held": 0,
-          "event": "repeat"
+          "event": "repeat",
+          "repeat": true
         },
         {
           "down": false,
@@ -619,7 +620,8 @@
         {
           "down": true,
           "held": 0,
-          "event": "repeat"
+          "event": "repeat",
+          "repeat": true
         },
         {
           "down": false,
@@ -672,12 +674,14 @@
         {
           "down": true,
           "held": 1,
-          "event": "typing"
+          "event": "typing",
+          "repeat": true
         },
         {
           "down": true,
           "held": 0,
-          "event": "typing"
+          "event": "typing",
+          "repeat": true
         },
         {
           "down": false,
@@ -708,7 +712,8 @@
         {
           "down": true,
           "held": 4,
-          "event": "typing"
+          "event": "typing",
+          "repeat": true
         },
         {
           "down": false,
@@ -719,6 +724,39 @@
           "down": true,
           "held": 4,
           "event": "pressAgent"
+        }
+      ]
+    },
+    {
+      "name": "a repeat with no press seen is typing, as are its later repeats and release (the key was down as the latch started)",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "repeat": true,
+          "held": 0,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "repeat": true,
+          "held": 0,
+          "event": "typing"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 0,
+          "event": "press"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "release"
         }
       ]
     }

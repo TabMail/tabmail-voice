@@ -63,7 +63,8 @@ struct KeyCapture {
     }
 
     mutating func keyDown(keyCode: UInt16, isRepeat: Bool) -> CaptureEnd? {
-        // The Globe key's own key-down follows an fn release; no keyboard key has a code this high.
+        // Above the keys a binding can name: the Globe key's own key-down after an fn release, and Apple keyboards'
+        // Mission Control and Launchpad keys. Kept from the app like every key, never recorded.
         guard keyCode <= RecordedKey.maxKeyCode else { return nil }
         fedAny = true
         fnAlone = false

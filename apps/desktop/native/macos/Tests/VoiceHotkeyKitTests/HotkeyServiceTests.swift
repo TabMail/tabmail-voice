@@ -130,6 +130,11 @@ struct HotkeyServiceTests {
         }
         await channel.handle(line: Data(#"{"id":6,"method":"captureCancel"}"#.utf8))
         #expect(lines.all.contains(["id": 6, "result": [:]]))
+        // A capture under way (started on the monitor: over the wire it needs a tap) ends on the request.
+        var ends: [CaptureEnd] = []
+        monitor.capture(deadline: 60) { ends.append($0) }
+        await channel.handle(line: Data(#"{"id":8,"method":"captureCancel"}"#.utf8))
+        #expect(ends == [.cancel])
         await channel.handle(line: Data(#"{"id":7,"method":"configure","params":{"hotkey":"macos:49:0","tapMaxDuration":0.25,"doubleTapWindow":0.4}}"#.utf8))
         #expect(lines.all.contains { $0["id"] == 7 && $0["error"] != nil })
         #expect(!monitor.isInstalled && monitor.binding == .builtIn(.rightOption))

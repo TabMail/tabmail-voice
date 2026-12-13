@@ -120,7 +120,6 @@ public final class HotkeyMonitor {
         guard let ended = captureEnded else { return }
         capture = nil
         captureEnded = nil
-        captureNumber += 1
         ended(end)
     }
 
@@ -251,7 +250,7 @@ public final class HotkeyMonitor {
             }
         case .keyDown:
             if case .recorded(let key) = gesture.binding, !key.isModifierKey, keyCode == key.keyCode {
-                let event = voice_core_press_feed(&press, 1, RecordedKey.held(flags))
+                let event = voice_core_press_feed(&press, 1, isRepeat ? 1 : 0, RecordedKey.held(flags))
                 switch event {
                 case UInt32(VoicePress.rawValue), UInt32(VoicePressAgent.rawValue):
                     // The dictation key: kept from the app, as its key-up will be.
@@ -262,8 +261,14 @@ public final class HotkeyMonitor {
                     action = nil
                     passes = false
                 default:
-                    // The key with other modifiers: typing, like any other key.
-                    action = gesture.keyPressed(keyCode: keyCode, isRepeat: isRepeat)
+                    if isRepeat && swallowedKeyUps.contains(keyCode) {
+                        // A repeat goes where its key-down went: kept, as when a capture ended on it.
+                        action = nil
+                        passes = false
+                    } else {
+                        // The key with other modifiers: typing, like any other key.
+                        action = gesture.keyPressed(keyCode: keyCode, isRepeat: isRepeat)
+                    }
                 }
                 break
             }
@@ -275,7 +280,7 @@ public final class HotkeyMonitor {
         case .keyUp:
             passes = swallowedKeyUps.remove(keyCode) == nil
             if case .recorded(let key) = gesture.binding, !key.isModifierKey, keyCode == key.keyCode,
-               voice_core_press_feed(&press, 0, RecordedKey.held(flags)) == UInt32(VoicePressRelease.rawValue) {
+               voice_core_press_feed(&press, 0, 0, RecordedKey.held(flags)) == UInt32(VoicePressRelease.rawValue) {
                 action = gesture.hotkeyChanged(isDown: false, at: time)
             } else {
                 action = nil
