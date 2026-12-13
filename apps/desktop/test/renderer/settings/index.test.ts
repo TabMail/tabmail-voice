@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as config from "../../../src/core/config.js";
+import { type DictationHotkey, hotkeyNames } from "../../../src/core/hotkey/bindings.js";
 import { palette } from "../../../src/core/palette.js";
 import { brandBlue, brandTextGradient } from "../../../src/renderer/shared/brand.js";
 import { type PersonalizationState, personalizationState } from "../../../src/core/personalization/page.js";
@@ -41,10 +42,18 @@ const shownPersonalization: PersonalizationState = {
   history: [],
 };
 
+/** The picker's choices for built-in keys, named as main names them. */
+function hotkeyChoices(...keys: DictationHotkey[]): SettingsState["hotkeys"] {
+  return keys.map((key) => ({ id: key, name: hotkeyNames[key].displayName }));
+}
+
 const signedIn: SettingsState = {
   email: "person@example.com",
   hotkey: "rightOption",
-  availableHotkeys: ["rightOption", "function"],
+  hotkeys: hotkeyChoices("rightOption", "function"),
+  canRecordHotkey: false,
+  hotkeyRecorder: null,
+  hotkeyLoses: [],
   readsScreen: true,
   enabledTools: ["edit", "compose"],
   connectors: [],
@@ -1558,7 +1567,7 @@ describe("Settings page", () => {
   });
 
   test("the hotkey menu contains only the keys supported on this platform", async () => {
-    const shown: SettingsState = { ...signedIn, hotkey: "rightControl", availableHotkeys: ["rightControl"] };
+    const shown: SettingsState = { ...signedIn, hotkey: "rightControl", hotkeys: hotkeyChoices("rightControl") };
     await settingsPage({ error: null }, shown, shown);
     const choices = [...menu("Hold to dictate").options].map((option) => option.value);
     expect(choices).toEqual(["rightControl"]);
@@ -1933,27 +1942,36 @@ describe("GNOME integration", () => {
   });
 
   test.each(["available", "restart", "ready", undefined] as const)("Right Alt asks for the integration only while it is not enabled (%s)", async (state) => {
-    const shown: SettingsState = { ...signedIn, hotkey: "rightAlt", availableHotkeys: ["F8", "F9", "rightAlt"], gnomeIntegration: state };
+    const shown: SettingsState = { ...signedIn, hotkey: "rightAlt", hotkeys: hotkeyChoices("F8", "F9", "rightAlt"), gnomeIntegration: state };
     await settingsPage({ error: null }, shown, shown);
     await act(async () => button("Dictation").click());
-    const asked = visibleText().includes("Right Alt works once GNOME integration is enabled in Permissions.");
+    const asked = visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.");
     expect(asked).toBe(state === "available" || state === "restart");
   });
 
-  // Once F8 is chosen, Right Alt being unavailable no longer matters.
-  test.each([["rightAlt", true, true], ["rightAlt", undefined, false], ["F8", true, false]] as const)("Right Alt the Shell can't hold says to choose F8 or F9 (%s, %s)", async (hotkey, unavailable, said) => {
-    const shown: SettingsState = { ...signedIn, hotkey, availableHotkeys: ["F8", "F9", "rightAlt"], gnomeIntegration: "ready", ...(unavailable ? { hotkeyUnavailable: true } : {}) };
+  // A recorded key is held by the Shell too, so it waits for the integration as Right Alt does; F8 and F9 don't.
+  test.each(["gnome:40:1:0", "F9"])("a recorded key asks for the integration while it is not enabled, F8 and F9 never (%s)", async (hotkey) => {
+    const shown: SettingsState = { ...signedIn, hotkey, hotkeys: [...hotkeyChoices("F8", "F9", "rightAlt"), { id: "gnome:40:1:0", name: "Ctrl+D" }], hotkeyRecorder: null, gnomeIntegration: "available" };
     await settingsPage({ error: null }, shown, shown);
     await act(async () => button("Dictation").click());
-    expect(visibleText().includes("Right Alt types characters with this keyboard layout (AltGr), so it can’t be the dictation key. Choose F8 or F9.")).toBe(said);
+    expect(visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.")).toBe(hotkey !== "F9");
+  });
+
+  // The helper's reason is about the key it was asked to hold, so main gives one only for the current key.
+  test.each([true, false])("the helper's reason for not holding the key is said under it (%s), in place of the integration's line", async (unheld) => {
+    const shown: SettingsState = { ...signedIn, hotkey: "rightAlt", hotkeys: hotkeyChoices("F8", "F9", "rightAlt"), gnomeIntegration: "available", ...(unheld ? { hotkeyProblem: config.hotkeyHoldLines.altGr } : {}) };
+    await settingsPage({ error: null }, shown, shown);
+    await act(async () => button("Dictation").click());
+    expect(visibleText().includes(config.hotkeyHoldLines.altGr)).toBe(unheld);
+    expect(visibleText().includes("Your dictation key works once GNOME integration is enabled in Permissions.")).toBe(!unheld);
   });
 
   test("F8 never asks for the integration", async () => {
-    const shown: SettingsState = { ...signedIn, hotkey: "F8", availableHotkeys: ["F8", "F9", "rightAlt"], gnomeIntegration: "available" };
+    const shown: SettingsState = { ...signedIn, hotkey: "F8", hotkeys: hotkeyChoices("F8", "F9", "rightAlt"), gnomeIntegration: "available" };
     await settingsPage({ error: null }, shown, shown);
     await act(async () => button("Dictation").click());
     expect(visibleText()).toContain("Hold F8 to dictate");
-    expect(visibleText()).not.toContain("Right Alt works once");
+    expect(visibleText()).not.toContain("works once GNOME integration");
   });
 
   test.each(["restart", "unavailable", "unsupported", "checking"] as const)("%s does not report the integration enabled", async (state) => {
@@ -2036,5 +2054,100 @@ describe("personalization and the dictionary while signed out", () => {
     expect(commands).toContainEqual({ type: "addDictionaryWord", word: "Nebulaforge" });
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove Kaelthorne"]')?.click());
     expect(commands).toContainEqual({ type: "removeDictionaryWord", word: "Kaelthorne" });
+  });
+});
+
+/** The dictation key's recorder (ADR-DESK-069): a sheet over the whole window, the helper's answer
+ * shown in it, and Save only for a key it lets be saved. */
+describe("recording the dictation key", () => {
+  const recordable: SettingsState = { ...signedIn, canRecordHotkey: true };
+  const sheet = () => document.querySelector<HTMLElement>('.scrim [role="dialog"]');
+
+  test("Record a Key… shows where the helper can record, and Restore Default off the default key", async () => {
+    const page = await settingsPage({ error: null }, { ...recordable, hotkey: "function" }, signedIn);
+    await act(async () => button("Dictation").click());
+    expect(() => button("Record a Key…")).toThrow();
+    expect(() => button("Restore Default")).toThrow();
+    await page.push({ ...recordable, hotkey: "function" });
+    await act(async () => button("Record a Key…").click());
+    await act(async () => button("Restore Default").click());
+    expect(page.commands).toEqual([{ type: "recordHotkey" }, { type: "setHotkey", hotkey: "rightOption" }]);
+  });
+
+  test("a recorded key is the picker's current choice, by its name, and says the gesture it loses", async () => {
+    const shown: SettingsState = { ...recordable, hotkey: "macos:2:4", hotkeys: [...hotkeyChoices("rightOption", "function"), { id: "macos:2:4", name: "Shift+D" }], hotkeyLoses: ["shiftAgent"] };
+    const page = await settingsPage({ error: null }, shown, shown);
+    await act(async () => button("Dictation").click());
+    expect(menu("Hold to dictate").value).toBe("macos:2:4");
+    expect([...menu("Hold to dictate").options].map((option) => option.textContent)).toEqual(["Right Option (⌥)", "Fn / Globe (🌐)", "Shift+D"]);
+    expect(visibleText()).toContain(config.hotkeyLossLines.shiftAgent);
+    expect(visibleText()).not.toContain("Hold Shift with your dictation key");
+    // Picking it again is no change to send; a built-in key is.
+    await act(async () => pick(menu("Hold to dictate"), "macos:2:4"));
+    await act(async () => pick(menu("Hold to dictate"), "function"));
+    expect(page.commands).toEqual([{ type: "setHotkey", hotkey: "function" }]);
+  });
+
+  test("while the helper listens, the sheet covers Settings and Cancel closes it", async () => {
+    const page = await settingsPage({ error: null }, recordable, { ...recordable, hotkeyRecorder: { phase: "listening" } });
+    expect(sheet()?.textContent).toContain("Press the key to hold for dictation");
+    expect(sheet()?.getAttribute("aria-modal")).toBe("true");
+    expect(document.querySelector(".scrim")?.contains(document.querySelector("nav")), "the sheet is not in the sidebar").toBe(false);
+    expect(() => button("Save")).toThrow();
+    expect(() => button("Record Again")).toThrow();
+    await act(async () => button("Cancel").click());
+    expect(page.commands).toEqual([{ type: "closeHotkeyRecorder" }]);
+    expect(sheet()).toBeNull();
+  });
+
+  test("a key that may be saved shows its name and lines; Save and Record Again send theirs", async () => {
+    const lines = [config.recordedKeyTypesLine("Shift+D", "D"), config.hotkeyLossLines.shiftAgent];
+    const page = await settingsPage({ error: null }, recordable, { ...recordable, hotkeyRecorder: { phase: "key", name: "Shift+D", lines, canSave: true } });
+    expect(sheet()?.querySelector(".recorded-key")?.textContent).toBe("Shift+D");
+    expect([...(sheet()?.querySelectorAll("p.caption") ?? [])].map((line) => line.textContent)).toEqual(lines);
+    expect(button("Save").disabled).toBe(false);
+    await act(async () => button("Record Again").click());
+    await page.push({ ...recordable, hotkeyRecorder: { phase: "key", name: "Shift+D", lines, canSave: true } });
+    await act(async () => button("Save").click());
+    expect(page.commands).toEqual([{ type: "recordHotkey" }, { type: "saveRecordedHotkey" }]);
+  });
+
+  test("a key that may not be saved says why, as an error, with Save off", async () => {
+    const line = config.reservedShortcutLine("Command+Tab");
+    await settingsPage({ error: null }, recordable, { ...recordable, hotkeyRecorder: { phase: "key", name: "Command+Tab", lines: [line], canSave: false } });
+    expect(button("Save").disabled).toBe(true);
+    expect([...(sheet()?.querySelectorAll("p.error") ?? [])].map((shown) => shown.textContent)).toEqual([line]);
+  });
+
+  test("a recording that ended without a key says why, and offers Record Again", async () => {
+    const page = await settingsPage({ error: null }, recordable, { ...recordable, hotkeyRecorder: { phase: "ended", line: config.captureRefusalLines.gestureKey } });
+    expect(sheet()?.textContent).toContain(config.captureRefusalLines.gestureKey);
+    expect(() => button("Save")).toThrow();
+    await act(async () => button("Record Again").click());
+    expect(page.commands).toEqual([{ type: "recordHotkey" }]);
+  });
+
+  // Record Again's button goes while the helper listens; the sheet takes the focus back, so Escape still reaches it.
+  test("after Record Again, the sheet has the focus again for the next result", async () => {
+    const ended: SettingsState = { ...recordable, hotkeyRecorder: { phase: "ended", line: config.captureStopLines.deadline } };
+    const page = await settingsPage({ error: null }, ended, ended);
+    button("Record Again").focus();
+    await act(async () => button("Record Again").click());
+    await page.push({ ...recordable, hotkeyRecorder: { phase: "listening" } });
+    expect(document.activeElement, "the sheet has the focus").toBe(sheet());
+    await page.push({ ...recordable, hotkeyRecorder: { phase: "key", name: "Shift+D", lines: [], canSave: true } });
+    expect(document.activeElement, "the sheet has the focus").toBe(sheet());
+  });
+
+  test("Escape or a click beside the sheet closes it; a click in it does not", async () => {
+    const shown: SettingsState = { ...recordable, hotkeyRecorder: { phase: "ended", line: config.captureStopLines.deadline } };
+    const page = await settingsPage({ error: null }, shown, shown);
+    await act(async () => sheet()?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    expect(page.commands).toEqual([]);
+    await act(async () => document.querySelector(".scrim")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    expect(document.activeElement, "the sheet has the focus").toBe(sheet());
+    await act(async () => sheet()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await act(async () => sheet()?.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })));
+    expect(page.commands).toEqual([{ type: "closeHotkeyRecorder" }, { type: "closeHotkeyRecorder" }]);
   });
 });

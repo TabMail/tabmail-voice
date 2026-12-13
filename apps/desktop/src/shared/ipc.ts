@@ -8,7 +8,8 @@ import { type ConnectorID, isConnectorID } from "../core/agent/connectors/index.
 import { isEventDuration } from "../core/agent/connectors/settings.js";
 import { type AgentToolID, switchableAgentToolIDs } from "../core/agent/tools.js";
 import type { Phase } from "../core/dictation/controller.js";
-import { type DictationHotkey, type DictationMode, isDictationHotkey } from "../core/hotkey/bindings.js";
+import { type DictationHotkey, type DictationMode, type Hotkey, type HotkeyLoss, isDictationHotkey } from "../core/hotkey/bindings.js";
+import type { HotkeyRecorderState } from "../core/hotkey/recording.js";
 import * as config from "../core/config.js";
 import type { DictionaryEntry } from "../core/dictionary/entries.js";
 import type { ExcludedApp } from "../core/dictation/excludedApps.js";
@@ -49,7 +50,7 @@ export interface OverlayState {
   opensUpward: boolean;
   /** Agent mode's row of bubbles fits under the pill (`bubblesFitUnder`); else it goes over it. */
   bubblesFitUnder: boolean;
-  hotkey: DictationHotkey;
+  hotkey: Hotkey;
   tools: AgentToolID[];
   /** Whether this request offers the whole-window screen-reading tool. */
   readsWindow: boolean;
@@ -98,10 +99,26 @@ export interface MicrophoneDevice {
   bluetooth: boolean;
 }
 
+/** A key Settings' picker offers: what `configure` names it (`hotkeyWire`), and its name. */
+export interface HotkeyChoice {
+  id: string;
+  name: string;
+}
+
 export interface SettingsState {
-  availableHotkeys: readonly DictationHotkey[];
+  /** The picker's keys: the built-in ones, the default first, then the recorded key while it is the
+   * dictation key (ADR-DESK-069). */
+  hotkeys: HotkeyChoice[];
   email: string | null;
-  hotkey: DictationHotkey;
+  /** The dictation key's `id` among `hotkeys`. */
+  hotkey: string;
+  /** Whether the hotkey helper can record a key here ("Record a Key…"), and the recorder while it is up. */
+  canRecordHotkey: boolean;
+  hotkeyRecorder: HotkeyRecorderState | null;
+  /** Why the helper doesn't hold the dictation key ("Setup needed"), when it said so. */
+  hotkeyProblem?: string;
+  /** The gestures the dictation key can't have (a recorded key's `loses`). */
+  hotkeyLoses: HotkeyLoss[];
   readsScreen: boolean;
   /** Null: the default email app. */
   emailClient: string | null;
@@ -154,8 +171,6 @@ export interface SettingsState {
   /** Platform-specific wording for the permission needed to type into other apps. */
   keyboardPermission?: { title: string; description: string; button: string; instructions: string; agentShortcut?: string };
   gnomeIntegration?: GnomeIntegrationState;
-  /** Ubuntu: the Shell couldn't hold Right Alt, which is AltGr on this keyboard layout. */
-  hotkeyUnavailable?: boolean;
   openAtLogin: boolean;
   /** Whether this account may switch debug mode on (`DebugAccess`). */
   debugAllowed: boolean;
@@ -230,6 +245,10 @@ export type Command =
   | { type: "verify"; email: string; code: string }
   | { type: "signOut" }
   | { type: "setHotkey"; hotkey: DictationHotkey }
+  /** The recorder (ADR-DESK-069): record a key (again), close it, or save the key it recorded. */
+  | { type: "recordHotkey" }
+  | { type: "closeHotkeyRecorder" }
+  | { type: "saveRecordedHotkey" }
   | { type: "setReadsScreen"; value: boolean }
   | { type: "setUserName"; value: string }
   | { type: "addDictionaryWord"; word: string }
@@ -347,6 +366,9 @@ export function isCommand(value: unknown): value is Command {
   const command = value as Record<string, unknown>;
   switch (command.type) {
     case "signOut":
+    case "recordHotkey":
+    case "closeHotkeyRecorder":
+    case "saveRecordedHotkey":
     case "requestMicrophone":
     case "requestAccessibility":
     case "enableGnomeIntegration":

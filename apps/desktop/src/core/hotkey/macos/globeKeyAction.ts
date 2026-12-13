@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-import type { DictationHotkey } from "../bindings.js";
+import type { Hotkey } from "../bindings.js";
 import { type KeyValueStore, storedInteger } from "../../util/keyValueStore.js";
 import { errorName, log } from "../../log.js";
 
@@ -35,7 +35,7 @@ export class GlobeKeyAction {
   ) {}
 
   /** At launch and whenever the hotkey changes. */
-  hotkeyIs(hotkey: DictationHotkey): Promise<void> {
+  hotkeyIs(hotkey: Hotkey): Promise<void> {
     return this.enqueue(() => (hotkey === "function" ? this.takeOver() : this.putBack()));
   }
 

@@ -11,6 +11,7 @@ import { DesktopAgent } from "../../src/core/agent/requests.js";
 import { agentToolIDs, offeredAgentToolIDs, switchableAgentToolIDs } from "../../src/core/agent/tools.js";
 import { connectorIDs } from "../../src/core/agent/connectors/index.js";
 import * as config from "../../src/core/config.js";
+import type { Hotkey } from "../../src/core/hotkey/bindings.js";
 import { MemoryStore } from "../../src/core/util/keyValueStore.js";
 import { AppSettings, optedOutOfAILine, optedOutOfAIMemoryLine } from "../../src/core/settings.js";
 import { aiOffLine } from "../../src/core/ui/fileProblems.js";
@@ -99,7 +100,7 @@ describe("AppSettings", () => {
   test("platform hotkeys reject a migrated Mac preference and unsupported changes", () => {
     const store = new MemoryStore({ dictationHotkey: "function" });
     const app = new AppSettings(store, () => false, ["rightControl"]);
-    const heard: string[] = [];
+    const heard: Hotkey[] = [];
     app.onHotkeyChange = (hotkey) => heard.push(hotkey);
     expect(app.hotkey).toBe("rightControl");
     app.hotkey = "rightOption";
@@ -115,7 +116,7 @@ describe("AppSettings", () => {
   test("narrowing the offered hotkeys moves off a key no longer offered and keeps the stored choice", () => {
     const store = new MemoryStore({ dictationHotkey: "rightAlt" });
     const app = new AppSettings(store, () => false, ["rightAlt", "F8", "F9"]);
-    const heard: string[] = [];
+    const heard: Hotkey[] = [];
     let changes = 0;
     app.onHotkeyChange = (hotkey) => heard.push(hotkey);
     app.observe(() => changes++);
@@ -139,6 +140,71 @@ describe("AppSettings", () => {
     expect(app.hotkey).toBe("F9");
     expect(heard).toEqual([]);
     expect(changes).toBe(4);
+  });
+
+  test("a recorded key is kept, survives a relaunch, and is the dictation's key", () => {
+    const store = new MemoryStore();
+    const recorded = { holder: "macos", binding: "macos:96:1", name: "Control+F5", loses: [] } as const;
+    const mac = () => new AppSettings(store, () => false, ["rightOption", "function"], config.builtInExcludedApps, "macos");
+    const app = mac();
+    const heard: Hotkey[] = [];
+    app.onHotkeyChange = (hotkey) => heard.push(hotkey);
+    app.hotkey = { ...recorded, loses: [] };
+    expect(heard).toEqual([recorded]);
+    expect(mac().hotkey).toEqual(recorded);
+    expect(mac().dictation(null).hotkey).toEqual(recorded);
+    expect(mac().hotkeyRecorder).toBe("macos");
+    app.hotkey = "function";
+    expect(mac().hotkey).toBe("function");
+  });
+
+  test("a recorded key of another holder, or none, is neither saved nor read: the default key is used", () => {
+    const windowsKey = { holder: "windows", binding: "windows:116:63:0:1", name: "Ctrl+F5", loses: [] };
+    const store = new MemoryStore({ dictationHotkey: windowsKey });
+    const mac = new AppSettings(store, () => false, ["rightOption", "function"], config.builtInExcludedApps, "macos");
+    expect(mac.hotkey).toBe("rightOption");
+    const heard: Hotkey[] = [];
+    mac.onHotkeyChange = (hotkey) => heard.push(hotkey);
+    mac.hotkey = { holder: "gnome", binding: "gnome:71:1:0", name: "Ctrl+F5", loses: [] };
+    expect(store.get("dictationHotkey")).toEqual(windowsKey);
+    expect(heard).toEqual([]);
+    // Where nothing records (another Linux desktop), no recorded key is.
+    const portal = new AppSettings(new MemoryStore({ dictationHotkey: { ...windowsKey, holder: "gnome", binding: "gnome:71:1:0" } }), () => false, ["F8", "F9"]);
+    expect(portal.hotkey).toBe("F8");
+    expect(new AppSettings(store, () => false, ["rightAlt", "rightControl"], [], "windows").hotkey).toEqual(windowsKey);
+  });
+
+  test.each([
+    ["a binding of another holder", { holder: "macos", binding: "windows:116:63:0:1", name: "Ctrl+F5", loses: [] }],
+    ["a binding with more than numbers", { holder: "macos", binding: "macos:96:1 ", name: "Control+F5", loses: [] }],
+    ["no name", { holder: "macos", binding: "macos:96:1", name: "", loses: [] }],
+    ["an unknown loss", { holder: "macos", binding: "macos:96:1", name: "Control+F5", loses: ["tripleTap"] }],
+    ["no losses", { holder: "macos", binding: "macos:96:1", name: "Control+F5" }],
+    ["an unknown holder", { holder: "x11", binding: "x11:96:1", name: "Control+F5", loses: [] }],
+  ])("a malformed recorded key as stored reads as the default: %s", (_what, stored) => {
+    expect(new AppSettings(new MemoryStore({ dictationHotkey: stored }), () => false, ["rightOption", "function"], [], "macos").hotkey).toBe("rightOption");
+  });
+
+  /** GNOME's Shell records keys only where the integration supports this GNOME. */
+  test("a recorded key comes and goes with the holder that records it, and the stored key stays", () => {
+    const recorded = { holder: "gnome", binding: "gnome:40:4:0", name: "Shift+D", loses: ["shiftAgent"] };
+    const store = new MemoryStore({ dictationHotkey: recorded });
+    const app = new AppSettings(store, () => false, ["rightAlt", "F8", "F9"], [], "gnome");
+    const heard: Hotkey[] = [];
+    app.onHotkeyChange = (hotkey) => heard.push(hotkey);
+    expect(app.hotkey).toEqual(recorded);
+    app.offerHotkeys(["F8", "F9"], null);
+    expect(app.hotkeyRecorder).toBeNull();
+    expect(app.hotkey).toBe("F8");
+    app.offerHotkeys(["rightAlt", "F8", "F9"], "gnome");
+    expect(app.hotkey).toEqual(recorded);
+    expect(heard).toEqual(["F8", recorded]);
+    expect(store.get("dictationHotkey")).toEqual(recorded);
+    // The same keys and holder again change nothing; the holder alone changing is a change.
+    app.offerHotkeys(["rightAlt", "F8", "F9"], "gnome");
+    expect(heard).toHaveLength(2);
+    app.offerHotkeys(["rightAlt", "F8", "F9"], null);
+    expect(heard).toEqual(["F8", recorded, "rightAlt"]);
   });
 
   test("Windows defaults to right Alt, retains a selected right Control, and excludes Mac Fn", () => {
@@ -194,7 +260,7 @@ describe("AppSettings", () => {
 
   test("a hotkey change is announced", () => {
     const app = settings();
-    const heard: string[] = [];
+    const heard: Hotkey[] = [];
     app.onHotkeyChange = (hotkey) => heard.push(hotkey);
     let changes = 0;
     app.observe(() => {
@@ -369,7 +435,7 @@ class UnreadStore extends MemoryStore {
 test("a reset settings file reads its defaults, is told, and moves the hotkey back", () => {
   const store = new UnreadStore();
   const app = new AppSettings(store, () => false, ["rightOption", "rightControl"]);
-  const heard: string[] = [];
+  const heard: Hotkey[] = [];
   let changes = 0;
   app.hotkey = "rightControl";
   app.onHotkeyChange = (hotkey) => heard.push(hotkey);
@@ -387,7 +453,7 @@ test("a reset settings file reads its defaults, is told, and moves the hotkey ba
 test("a reset that keeps the hotkey tells no hotkey change, and one that fails changes nothing", () => {
   const store = new UnreadStore();
   const app = new AppSettings(store, () => false, ["rightOption", "rightControl"]);
-  const heard: string[] = [];
+  const heard: Hotkey[] = [];
   let changes = 0;
   app.onHotkeyChange = (hotkey) => heard.push(hotkey);
   app.observe(() => changes++);

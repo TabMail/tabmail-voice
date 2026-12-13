@@ -58,6 +58,20 @@ about it. The app asks and shows; it predicts nothing.
   key the trial hold finds taken (Shift+F8, and Control+F8, whose agent mode is Control+Shift+F8): it is, by Voice;
   switch to the other F key first, then record. A
   recording takes one key; "Record again" tries another.
+- The app stores a recorded key as `{holder, binding, name, loses}`: the binding the reply gave, which `configure`
+  takes back and nothing else reads; the name the app gives it at the recording, from the reply's key code, modifiers
+  and `label` (a key-code table for keys that type nothing, else what the key types alone; on GNOME a chord's key by
+  the letter it typed or its place on a US keyboard); the gestures it loses. A naming error gives a poorer name, never a
+  key that doesn't work. A recorded key counts only where its holder records (the GNOME holder only while the
+  integration supports that GNOME); elsewhere the default key is used and the stored one kept. Settings' recorder is a
+  sheet over the whole window, so nothing else in Settings acts while it is up; it shows the helper's answer, one line
+  per reason, refusal and loss (each a `Record` in `config.ts`, so a new one without a line does not compile), what
+  the key types (only when every modifier held types text: Shift, and Option on macOS; a Command or Alt chord is a
+  shortcut, though the OS's translation of it gives the plain letter), a common app shortcut (allowed with a line)
+  and a system shortcut (refused), both by the key's name in config lists written as recordings name keys; the
+  request waits the capture deadline in `config.ts` (10 s) plus a helper's answer time. Escape, Cancel and a click beside
+  the sheet close it; nothing is held but the old key until Save. Under the key, Settings says the helper's own reason
+  when it doesn't hold it.
 - GNOME records in the Shell extension (version 6): a modal grab with no action allowed, so every key reaches the
   recording and nothing else acts on it, while a window of the app has the focus (the extension derives the
   requesting app itself, from the process that started the helper asking); each key event goes to
@@ -67,8 +81,8 @@ about it. The app asks and shows; it predicts nothing.
   answers a recording `unavailable` with `needsGnomeIntegration`. A recorded modifier key is held as Right Alt is
   (ADR-DESK-052): while it is down the Shell holds the whole keyboard, so it no longer acts as a modifier for typing.
 
-**Status:** built in steps. The shared rule comes first; then the app's own keystrokes, the hold state as a reply,
-each helper's recording (macOS first), and the app's recorder.
+**Status:** built (2026-12-13): the shared rule, the app's own keystrokes, the hold state as a reply, each helper's
+recording, then the app's recorder.
 
 **Trade-offs:**
 - More native work in three helpers and the GNOME extension, less TypeScript.

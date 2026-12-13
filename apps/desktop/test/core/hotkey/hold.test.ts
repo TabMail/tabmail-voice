@@ -86,3 +86,34 @@ test.each([
   expect(value.state).toBeNull();
   expect(change).not.toHaveBeenCalled();
 });
+
+test("a recorded key is asked about, and answered, by its binding", () => {
+  const { value } = hold();
+  value.ask({ holder: "windows", binding: "windows:68:32:0:4", name: "Shift+D", loses: ["shiftAgent"] });
+  value.answer({ hotkey: "Shift+D", held: true });
+  expect(value.state, "not by its name").toBeNull();
+  value.answer({ hotkey: "windows:68:32:0:4", held: false, reason: "hookFailed" });
+  expect(value.state).toEqual({ held: false, reason: "hookFailed" });
+  // The same binding asked again is the same key: its answer stands.
+  value.ask({ holder: "windows", binding: "windows:68:32:0:4", name: "Shift+D", loses: ["shiftAgent"] });
+  expect(value.state).toEqual({ held: false, reason: "hookFailed" });
+});
+
+test("whether the helper can record is its last answer's, and false before one", () => {
+  const { value, change } = hold();
+  value.ask("rightOption");
+  expect(value.canRecord).toBe(false);
+  value.answer({ hotkey: "rightOption", held: true, canRecord: true });
+  expect(value.canRecord).toBe(true);
+  value.answer({ hotkey: "rightOption", held: true, canRecord: false });
+  expect(value.canRecord, "the same hold, told it can't record any more").toBe(false);
+  expect(change).toHaveBeenCalledTimes(2);
+  value.answer({ hotkey: "rightOption", held: true, canRecord: "yes" });
+  expect(value.canRecord, "only true is true").toBe(false);
+  value.answer({ hotkey: "rightOption", held: true, canRecord: true });
+  value.ask("function");
+  expect(value.canRecord, "a new key asked, no answer yet").toBe(false);
+  value.answer({ hotkey: "function", held: true, canRecord: true });
+  value.forget();
+  expect(value.canRecord, "the helper exited").toBe(false);
+});

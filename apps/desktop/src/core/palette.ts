@@ -73,6 +73,9 @@ const light = {
   /** A search word marked in Settings › Memory's requests (#246): a wash of the accent, under text
    * that stays in its own color. */
   searchMatch: "rgba(0, 122, 255, 0.22)",
+  /** Behind a sheet in Settings (the key recorder): the window dimmed, so only the sheet looks live. */
+  scrim: "rgba(0, 0, 0, 0.25)",
+  sheetShadow: "0 8px 30px rgba(0, 0, 0, 0.22)",
 };
 
 /** A theme, one color for each of `light`'s. */
@@ -113,6 +116,8 @@ const dark: Theme = {
   usageTrack: "rgba(255, 255, 255, 0.12)",
   // Faint enough that the replies' caption gray keeps small text's 4.5:1 over it.
   searchMatch: "rgba(10, 132, 255, 0.2)",
+  scrim: "rgba(0, 0, 0, 0.5)",
+  sheetShadow: "0 8px 30px rgba(0, 0, 0, 0.6)",
 };
 
 export const palette = {

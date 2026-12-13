@@ -69,9 +69,12 @@ const eventRequests = { add: "Set up a weekly design review on Wednesdays at 10 
 /** Bullets as Settings shows them, each under a label of its own. */
 const shown = (texts: string[]) => texts.map((text, index) => ({ text, labels: [["0000000000000001", index + 1] as [string, number]] }));
 const settings = {
-  availableHotkeys: ["rightOption", "function"],
+  hotkeys: [{ id: "rightOption", name: "Right Option (⌥)" }, { id: "function", name: "Fn / Globe (🌐)" }],
   email: null,
   hotkey: "function",
+  canRecordHotkey: true,
+  hotkeyRecorder: null,
+  hotkeyLoses: [],
   readsScreen: true,
   emailClient: null,
   systemEmailApp: { bundleIdentifier: "com.apple.mail", name: "Mail" },
@@ -326,6 +329,10 @@ const shots: { name: string; page: string; size: { width: number; height: number
   { name: "settings-agent-mode-no-name", page: "settings/index.html", size: settingsWindowSize, section: "Agent mode", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, userName: null } },
   // A picked headset that is not connected: dictation uses the system setting until it is back.
   { name: "settings-dictation", page: "settings/index.html", size: settingsWindowSize, section: "Dictation", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, microphone: { id: "AA-BB-CC-DD-EE-FF:input", name: "Office Headset" } } },
+  // The dictation key's recorder (ADR-DESK-069): a key it lets be saved, one it refuses, a recorded key in the picker.
+  { name: "settings-hotkey-recorder", page: "settings/index.html", size: settingsWindowSize, section: "Dictation", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, hotkeyRecorder: { phase: "key", name: "Shift+D", lines: ["You won’t be able to type “D” while Shift+D is your dictation key.", "Holding Shift with this key won’t start agent mode. Press Space while dictating to switch modes."], canSave: true } } },
+  { name: "settings-hotkey-recorder-refused-dark", page: "settings/index.html", size: settingsWindowSize, dark: true, section: "Dictation", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, hotkeyRecorder: { phase: "key", name: "Command+Tab", lines: ["Command+Tab is a system shortcut, so it can’t be the dictation key."], canSave: false } } },
+  { name: "settings-hotkey-recorded", page: "settings/index.html", size: settingsWindowSize, section: "Dictation", state: { ...settings, email: "user@example.com", hotkey: "macos:96:1", hotkeys: [...settings.hotkeys, { id: "macos:96:1", name: "Control+F5" }], accessibilityTrusted: true } },
   // VS Code's settings hide the caret: Permissions offers to fix them.
   // The dictionary: typed words and a learned one.
   { name: "settings-dictionary", page: "settings/index.html", size: settingsWindowSize, section: "Dictionary", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true, dictionary: [{ word: "Xyvora", learned: false }, { word: "Kaelthorne Drake", learned: false }, { word: "TabMail", learned: true }] } },

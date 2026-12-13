@@ -12,7 +12,7 @@ import { offeredAgentToolIDs, switchableAgentToolIDs, agentTools } from "../../c
 import * as config from "../../core/config.js";
 import { excludedSite } from "../../core/dictation/excludedSites.js";
 import { type DictionaryEntry, dictionaryWord, isSameWord } from "../../core/dictionary/entries.js";
-import { hotkeyNames, isDictationHotkey } from "../../core/hotkey/bindings.js";
+import { isDictationHotkey } from "../../core/hotkey/bindings.js";
 import { formatBytes, memoryHighlights } from "../../core/memory/page.js";
 import { memoryDate, memoryExchange } from "../../core/memory/store.js";
 import type { PromptHistoryItem } from "../../core/personalization/page.js";
@@ -134,6 +134,37 @@ function Settings() {
           <AcknowledgementsPane />
         </div>
       </main>
+      {state.hotkeyRecorder && <HotkeyRecorder recorder={state.hotkeyRecorder} />}
+    </div>
+  );
+}
+
+/** The key recorder (ADR-DESK-069), a sheet over the whole window, so nothing else in Settings can be
+ * used while it is up. While the hotkey helper listens it records the next key itself, and Escape
+ * there ends the recording; afterwards Escape, Cancel or a click beside the sheet closes it. The sheet
+ * says what the key would mean before Save (`recorderState`); Record Again tries another. */
+function HotkeyRecorder({ recorder }: { recorder: NonNullable<SettingsState["hotkeyRecorder"]> }) {
+  const close = () => void send({ type: "closeHotkeyRecorder" });
+  // The sheet takes the focus as it opens, and again as it shows another phase (Record Again's button goes
+  // while the helper listens), so Escape reaches it and no control behind it has the focus.
+  const sheet = useRef<HTMLDivElement>(null);
+  useEffect(() => sheet.current?.focus(), [recorder.phase]);
+  return (
+    <div className="scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <div ref={sheet} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-labelledby="hotkey-recorder-title" onKeyDown={(event) => { if (event.key === "Escape") close(); }}>
+        <h2 id="hotkey-recorder-title">Record a Dictation Key</h2>
+        {recorder.phase === "listening" && <p className="caption">Press the key to hold for dictation, alone or with Shift, Control, Alt or the like. Escape cancels.</p>}
+        {recorder.phase === "key" && <p className="recorded-key">{recorder.name}</p>}
+        {(recorder.phase === "key" ? recorder.lines : recorder.phase === "ended" ? [recorder.line] : []).map((line) => (
+          <p key={line} className={recorder.phase === "key" && recorder.canSave ? "caption" : "error"}>{line}</p>
+        ))}
+        <div className="buttons">
+          {recorder.phase !== "listening" && <button onClick={() => void send({ type: "recordHotkey" })}>Record Again</button>}
+          <span className="spacer" />
+          <button onClick={close}>Cancel</button>
+          {recorder.phase === "key" && <button className="default" disabled={!recorder.canSave} onClick={() => void send({ type: "saveRecordedHotkey" })}>Save</button>}
+        </div>
+      </div>
     </div>
   );
 }
@@ -153,10 +184,11 @@ function DictationPane({ state }: { state: SettingsState }) {
         captions={[
           state.hotkey === "function" && "While fn is the hotkey, the 🌐 key’s own action in Keyboard settings is set to “Do Nothing”. Your choice comes back when you pick another key or quit.",
           (state.hotkey === "F8" || state.hotkey === "F9") && `Hold ${state.hotkey} to dictate, or double-tap for hands-free. Shift+${state.hotkey} starts agent mode; Ctrl+Shift+${state.hotkey} cancels.`,
-          state.hotkey !== "F8" && state.hotkey !== "F9" && "Hold Shift with your dictation key to start agent mode directly. Press Space while dictating to switch modes.",
-          // Ubuntu: the portal cannot bind a lone modifier, so GNOME integration holds Right Alt.
-          state.hotkey === "rightAlt" && state.gnomeIntegration !== undefined && state.gnomeIntegration !== "ready" && "Right Alt works once GNOME integration is enabled in Permissions.",
-          state.hotkey === "rightAlt" && state.hotkeyUnavailable === true && "Right Alt types characters with this keyboard layout (AltGr), so it can’t be the dictation key. Choose F8 or F9.",
+          state.hotkey !== "F8" && state.hotkey !== "F9" && (state.hotkeyLoses.includes("shiftAgent") ? config.hotkeyLossLines.shiftAgent : "Hold Shift with your dictation key to start agent mode directly. Press Space while dictating to switch modes."),
+          // Ubuntu: the portal cannot bind a lone modifier, so GNOME integration holds Right Alt and every
+          // recorded key. The helper's own answer, once it gives one, says it instead.
+          state.hotkey !== "F8" && state.hotkey !== "F9" && state.hotkeyProblem === undefined && state.gnomeIntegration !== undefined && state.gnomeIntegration !== "ready" && "Your dictation key works once GNOME integration is enabled in Permissions.",
+          state.hotkeyProblem ?? false,
           "Your recording is used only to transcribe it, and is never stored.",
         ]}
       >
@@ -168,13 +200,22 @@ function DictationPane({ state }: { state: SettingsState }) {
               if (isDictationHotkey(event.target.value)) void send({ type: "setHotkey", hotkey: event.target.value });
             }}
           >
-            {state.availableHotkeys.map((hotkey) => (
-              <option key={hotkey} value={hotkey}>
-                {hotkeyNames[hotkey].displayName}
+            {state.hotkeys.map((hotkey) => (
+              <option key={hotkey.id} value={hotkey.id}>
+                {hotkey.name}
               </option>
             ))}
           </select>
         </div>
+        {(state.canRecordHotkey || state.hotkey !== state.hotkeys[0]?.id) && (
+          <div className="row">
+            <span />
+            <div className="buttons">
+              {state.hotkey !== state.hotkeys[0]?.id && <button onClick={() => { const first = state.hotkeys[0]?.id; if (isDictationHotkey(first)) void send({ type: "setHotkey", hotkey: first }); }}>Restore Default</button>}
+              {state.canRecordHotkey && <button onClick={() => void send({ type: "recordHotkey" })}>Record a Key…</button>}
+            </div>
+          </div>
+        )}
       </Group>
       <MicrophonePicker state={state} />
       <Group>

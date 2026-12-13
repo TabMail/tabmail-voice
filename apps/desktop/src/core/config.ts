@@ -7,6 +7,10 @@
  * Durations are milliseconds unless a name says otherwise.
  */
 
+import type { HotkeyHolder, HotkeyLoss } from "./hotkey/bindings.js";
+import type { HotkeyHoldReason } from "./hotkey/hold.js";
+import type { CaptureRefusal, CaptureStop } from "./hotkey/recording.js";
+
 // MARK: Push-to-talk
 
 /** The microphone starts booting at key-down, but the overlay appears only once the key has been
@@ -20,6 +24,81 @@ export const doubleTapWindow = 400;
  * under load the accessibility calls slow down, and the pill then waits for its place instead of
  * showing in the wrong one. */
 export const caretPlacingTimeout = 750;
+
+// MARK: Recording the dictation key (ADR-DESK-069)
+
+/** How long a recording waits for a key before it ends by itself. */
+export const hotkeyCaptureDeadline = 10_000;
+/** Bounds on a recorded key as stored: the holder's binding, its name. */
+export const recordedHotkeyBindingMaxLength = 100;
+export const recordedHotkeyNameMaxLength = 100;
+
+/** Why the helper refused a recorded key, one line each. */
+export const captureRefusalLines: Record<CaptureRefusal, string> = {
+  gestureKey: "Space switches modes while you dictate, so it can’t be the dictation key.",
+  modifiersOnly: "Modifier keys pressed together can’t be the dictation key. Press one key, alone or with modifiers.",
+  systemKey: "The system keeps this key for itself, so it can’t be the dictation key.",
+  altGr: "This key types characters with AltGr on your keyboard layout, so it can’t be the dictation key.",
+  notHoldable: "TabMail Voice can’t hold this key, so it can’t be the dictation key.",
+};
+
+/** How a recording ended without a key. */
+export const captureStopLines: Record<CaptureStop, string> = {
+  deadline: "No key was pressed in time.",
+  focusLost: "Recording stopped because another window came to the front.",
+};
+
+/** Why the helper doesn't hold the dictation key, or can't record one: in Settings under the key ("Setup
+ * needed"), and in the recorder. */
+export const hotkeyHoldLines: Record<HotkeyHoldReason, string> = {
+  needsAccessibility: "Your dictation key needs Accessibility access: allow it in Permissions.",
+  hookFailed: "Windows didn’t let TabMail Voice watch the keyboard. Quit TabMail Voice and open it again.",
+  needsShortcutPermission: "Your dictation key needs the shortcut approved: allow it in Permissions.",
+  needsGnomeIntegration: "Your dictation key needs GNOME integration: enable it in Permissions.",
+  altGr: "Right Alt types characters with this keyboard layout (AltGr), so it can’t be the dictation key. Choose F8 or F9.",
+  taken: "This key is already in use (by another app, or by TabMail Voice itself while F8 or F9 is your dictation key: pick the other F key first), so it can’t be held.",
+};
+
+/** A gesture a recorded key can't have, said before it is saved. */
+export const hotkeyLossLines: Record<HotkeyLoss, string> = {
+  shiftAgent: "Holding Shift with this key won’t start agent mode. Press Space while dictating to switch modes.",
+};
+
+/** A recorded key that types a character, said before it is saved: it is allowed, and the user knows what it costs. */
+export function recordedKeyTypesLine(name: string, types: string): string {
+  return `You won’t be able to type “${types}” while ${name} is your dictation key.`;
+}
+
+/** System shortcuts a recorded key can't be, by the name the recorder gives (`recordedKeyName`, so in its
+ * modifier order): the key would stop them working. Only shortcuts a recording can end on are listed: Space and
+ * Escape with any modifiers never record (the shared core refuses or cancels them), and Windows never shows its
+ * hook Ctrl+Alt+Delete. */
+export const reservedShortcuts: Record<HotkeyHolder, readonly string[]> = {
+  macos: ["Command+Tab", "Shift+Command+Tab"],
+  windows: ["Alt+Tab", "Alt+Shift+Tab", "Alt+F4"],
+  gnome: ["Alt+Tab", "Alt+Shift+Tab", "Alt+F4", "Alt+F2", "Ctrl+Alt+Delete"],
+};
+
+/** The modifiers (the shared core's bits: Control 1, Alt or Option 2, Shift 4, Meta 8) that type text with a key:
+ * the recorder says what a key types only when every modifier held is one of these. The others make a shortcut
+ * the app in front gets, never text, though the OS's translation of the key with them gives a character (the
+ * Command layer of a Mac layout, Alt on Windows and GNOME); Control+Alt as AltGr is already refused (`altGr`). */
+export const textModifiers: Record<HotkeyHolder, number> = { macos: 4 | 2, windows: 4, gnome: 4 };
+
+export function reservedShortcutLine(name: string): string {
+  return `${name} is a system shortcut, so it can’t be the dictation key.`;
+}
+
+/** Shortcuts most apps use: a recorded key may be one, with a line saying so. */
+export const knownAppShortcuts: Record<HotkeyHolder, readonly string[]> = {
+  macos: [..."ACFNOPQSTVWXZ"].map((letter) => `Command+${letter}`),
+  windows: [..."ACFNOPSTVWXYZ"].map((letter) => `Ctrl+${letter}`),
+  gnome: [..."ACFNOPQSTVWXYZ"].map((letter) => `Ctrl+${letter}`),
+};
+
+export function knownAppShortcutLine(name: string): string {
+  return `Many apps use ${name} as a shortcut. While it is your dictation key, they won’t get it.`;
+}
 
 // MARK: Audio
 

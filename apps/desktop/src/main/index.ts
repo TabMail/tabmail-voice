@@ -29,8 +29,9 @@ import { personalizationState } from "../core/personalization/page.js";
 import { holdsSectionMarker, UserPrompts } from "../core/personalization/prompts.js";
 import { DeviceSync } from "../core/sync/deviceSync.js";
 import { GlobeKeyAction, savedChoiceKey } from "../core/hotkey/macos/globeKeyAction.js";
-import { type DictationHotkey, hotkeyNames, isHotkeyAction } from "../core/hotkey/bindings.js";
+import { type Hotkey, type HotkeyHolder, hotkeyName, hotkeyNames, hotkeyWire, isHotkeyAction } from "../core/hotkey/bindings.js";
 import { HotkeyHold } from "../core/hotkey/hold.js";
+import { type CaptureResult, captureResult, recorderState, savableKey } from "../core/hotkey/recording.js";
 import { aiGatedTransport, type HTTPTransport, liveTransport } from "../core/backend/http.js";
 import { configureLog, elapsed, errorName, log, setDebugMode } from "../core/log.js";
 import { acknowledgements, sourceLine } from "../core/ui/acknowledgements.js";
@@ -142,6 +143,10 @@ const commandWrites: Record<Command["type"], StoredFile | null> = {
   verify: null,
   signOut: null,
   setHotkey: "settings",
+  // A recording writes nothing; only its Save does.
+  recordHotkey: null,
+  closeHotkeyRecorder: null,
+  saveRecordedHotkey: "settings",
   setReadsScreen: "settings",
   setUserName: "settings",
   addDictionaryWord: "settings",
@@ -238,7 +243,9 @@ function launch(): void {
   const isGnome = process.platform === "linux" && process.env.XDG_CURRENT_DESKTOP?.toLowerCase().split(":").includes("gnome") === true;
   const gnomeHotkeys = ["rightAlt", "F8", "F9"] as const;
   const portalHotkeys = ["F8", "F9"] as const;
-  const settings = new AppSettings(store, hasTabMail, process.platform === "darwin" ? ["rightOption", "function"] : isGnome ? gnomeHotkeys : process.platform === "linux" ? portalHotkeys : ["rightAlt", "rightControl"], process.platform === "darwin" ? config.builtInExcludedApps : process.platform === "win32" ? config.windowsBuiltInExcludedApps : []);
+  // The helper that records keys (ADR-DESK-069): GNOME's Shell extension, never another desktop's portal.
+  const recorder: HotkeyHolder | null = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : isGnome ? "gnome" : null;
+  const settings = new AppSettings(store, hasTabMail, process.platform === "darwin" ? ["rightOption", "function"] : isGnome ? gnomeHotkeys : process.platform === "linux" ? portalHotkeys : ["rightAlt", "rightControl"], process.platform === "darwin" ? config.builtInExcludedApps : process.platform === "win32" ? config.windowsBuiltInExcludedApps : [], recorder);
   // While AI features are off, the settings file unreadable (owner, 2026-10-27) or Opt Out of AI on
   // (ADR-DESK-010), transcription, its warm-up and completions are refused, whatever asks for them,
   // at every request: a hold or agent request under way stops at its next one. Signing in and updates
@@ -327,7 +334,7 @@ function launch(): void {
   // GNOME integration is part of the keyboard permission.
   if (gnomeIntegration) gnomeIntegration.onChange = () => {
     // Right Alt can never be held on a GNOME the extension doesn't support: F8 there (owner, 2026-10-05).
-    settings.offerHotkeys(gnomeIntegration.state === "unsupported" ? portalHotkeys : gnomeHotkeys);
+    settings.offerHotkeys(gnomeIntegration.state === "unsupported" ? portalHotkeys : gnomeHotkeys, gnomeIntegration.state === "unsupported" ? null : "gnome");
     permissions.refresh();
     pushSettingsWindows();
   };
@@ -556,9 +563,13 @@ function launch(): void {
   function settingsState(): SettingsState {
     const systemDefault = emailApps.systemDefault;
     return {
-      availableHotkeys: settings.availableHotkeys,
+      hotkeys: hotkeyChoices(),
       email: account.email,
-      hotkey: settings.hotkey,
+      hotkey: hotkeyWire(settings.hotkey),
+      canRecordHotkey: settings.hotkeyRecorder !== null && hotkeyHold.canRecord,
+      hotkeyRecorder: shownRecorder(),
+      hotkeyLoses: typeof settings.hotkey === "string" ? [] : settings.hotkey.loses,
+      ...(hotkeyHold.state?.held === false ? { hotkeyProblem: config.hotkeyHoldLines[hotkeyHold.state.reason] } : {}),
       readsScreen: settings.readsScreen,
       emailClient: settings.emailClient,
       systemEmailApp: systemDefault && { bundleIdentifier: systemDefault.bundleIdentifier, name: systemDefault.name },
@@ -590,7 +601,6 @@ function launch(): void {
       vscodeFix: vscodeFix(),
       ...(process.platform === "linux" ? { keyboardPermission: linuxKeyboardPermission() } : {}),
       ...(gnomeIntegration ? { gnomeIntegration: gnomeIntegration.state } : {}),
-      ...(hotkeyHold.state?.held === false && hotkeyHold.state.reason === "altGr" ? { hotkeyUnavailable: true } : {}),
       openAtLogin: linuxAutostart?.enabled ?? app.getLoginItemSettings().openAtLogin,
       debugAllowed: DebugAccess.allows(account.email),
       debugMode: settings.debugMode,
@@ -605,13 +615,14 @@ function launch(): void {
   /** Ubuntu's keyboard permission: GNOME integration where it is GNOME, the dictation shortcut, and
    * keyboard interaction. */
   function linuxKeyboardPermission(): NonNullable<WelcomeState["keyboardPermission"]> {
-    const steps = settings.hotkey === "rightAlt" ? "allow keyboard interaction in the next system prompt" : "approve the dictation shortcut, then allow keyboard interaction in the next system prompt";
+    // The portal holds F8 and F9; the Shell holds Right Alt and every recorded key (ADR-DESK-069).
+    const steps = settings.hotkey !== "F8" && settings.hotkey !== "F9" ? "allow keyboard interaction in the next system prompt" : "approve the dictation shortcut, then allow keyboard interaction in the next system prompt";
     // A GNOME the integration doesn't support goes without it, as other desktops do.
     const integration = gnomeIntegration?.state === "unsupported" ? null : gnomeIntegration;
     return {
       title: "Shortcut and keyboard control",
       // Without GNOME integration, Space does not switch modes while dictating.
-      ...(integration ? {} : { agentShortcut: `Shift+${hotkeyNames[settings.hotkey].keycap}` }),
+      ...(integration ? {} : { agentShortcut: `Shift+${hotkeyName(settings.hotkey).keycap}` }),
       description: integration ? "Turns on GNOME integration and allows the dictation key and pasting." : "Allows the dictation shortcut and pasting.",
       button: "Allow Keyboard Control",
       instructions: integration?.state === "restart" ? "Log out of Ubuntu and back in to finish turning on GNOME integration, then allow keyboard control here."
@@ -803,6 +814,8 @@ function launch(): void {
 
   /** Opens Settings, with the input devices and the email apps read afresh as it opens. */
   function showSettings(): void {
+    // A Settings window opening afresh has no recorder up: one left from the last is closed.
+    if (!windows.isOpen("settings")) closeHotkeyRecorder();
     permissions.refresh();
     windows.showSettings();
     void gnomeIntegration?.refresh();
@@ -918,17 +931,85 @@ function launch(): void {
     return sent;
   }
 
-  function configureHotkey(hotkey: DictationHotkey): void {
+  function configureHotkey(hotkey: Hotkey): void {
     hotkeyHold.ask(hotkey);
-    sendHotkeyState<unknown>("configure", { hotkey, tapMaxDuration: config.minimumHoldDuration / 1000, doubleTapWindow: config.doubleTapWindow / 1000 })
+    sendHotkeyState<unknown>("configure", { hotkey: hotkeyWire(hotkey), tapMaxDuration: config.minimumHoldDuration / 1000, doubleTapWindow: config.doubleTapWindow / 1000 })
       .then((reply) => {
         // The hold itself is read from the `hotkeyState` event written before this reply.
         const { held, reason } = (reply ?? {}) as { held?: unknown; reason?: unknown };
-        log.debug(`main: hotkey ${hotkey} ${held === true ? "held" : `not held (${String(reason)})`}`);
+        log.debug(`main: hotkey ${hotkeyWire(hotkey)} ${held === true ? "held" : `not held (${String(reason)})`}`);
       })
       .catch((error: unknown) => {
         log.error(`main: couldn't configure the hotkey: ${errorName(error)}`);
       });
+  }
+
+  // MARK: Recording the dictation key (ADR-DESK-069)
+
+  /** The recording Settings shows: `result` null while the helper listens, else how it ended. */
+  let recording: { id: number; holder: HotkeyHolder; result: Exclude<CaptureResult, { ended: "cancel" }> | null } | null = null;
+  let recordings = 0;
+
+  /** Settings' picker: the built-in keys, then the recorded key while it is the dictation key. */
+  function hotkeyChoices(): SettingsState["hotkeys"] {
+    const choices = settings.availableHotkeys.map((hotkey) => ({ id: hotkey, name: hotkeyNames[hotkey].displayName }));
+    const current = settings.hotkey;
+    return typeof current === "string" ? choices : [...choices, { id: hotkeyWire(current), name: hotkeyName(current).displayName }];
+  }
+
+  function shownRecorder(): SettingsState["hotkeyRecorder"] {
+    if (recording === null) return null;
+    return recording.result === null ? { phase: "listening" } : recorderState(recording.result, recording.holder);
+  }
+
+  /** Records a key (again): the helper listens while Voice's own window is in front and replies once,
+   * as the recording ends; a newer recording ends the one before, whose late reply is dropped. Sent
+   * outside `sendHotkeyState`'s order: its reply waits for the user, and nothing it changes is that
+   * order's (the helper holds the configured key again by itself as it ends). The reply comes once the
+   * recording ends, by its deadline at the latest: the request waits that long, and a helper's answer time
+   * after it. */
+  function recordHotkey(): void {
+    const holder = settings.hotkeyRecorder;
+    if (holder === null || !hotkeyHold.canRecord) return;
+    const id = ++recordings;
+    recording = { id, holder, result: null };
+    pushSettingsWindows();
+    hotkeyHelper.request<unknown>("captureKey", { deadline: config.hotkeyCaptureDeadline / 1000 }, config.hotkeyCaptureDeadline + config.helperRequestTimeout).then(
+      (reply) => {
+        if (recording?.id !== id) return;
+        const result = captureResult(reply, holder);
+        if (result === null) log.error("main: captureKey's reply is malformed");
+        log.debug(`main: recording ended (${result?.ended ?? "malformed"})`);
+        recording = result === null || result.ended === "cancel" || !windows.isOpen("settings") ? null : { id, holder, result };
+        pushSettingsWindows();
+      },
+      (error: unknown) => {
+        log.error(`main: captureKey failed: ${errorName(error)}`);
+        if (recording?.id !== id) return;
+        recording = null;
+        pushSettingsWindows();
+      },
+    );
+  }
+
+  /** Closes the recorder, ending the recording if the helper is still listening. */
+  function closeHotkeyRecorder(): void {
+    if (recording === null) return;
+    const listening = recording.result === null;
+    recording = null;
+    pushSettingsWindows();
+    if (listening) hotkeyHelper.request("captureCancel").catch((error: unknown) => {
+      log.error(`main: captureCancel failed: ${errorName(error)}`);
+    });
+  }
+
+  /** Saves the key just recorded, if the recorder lets it be saved. */
+  function saveRecordedHotkey(): void {
+    const key = recording === null ? null : savableKey(recording.result, recording.holder);
+    if (key === null) return;
+    recording = null;
+    settings.hotkey = key;
+    pushSettingsWindows();
   }
 
   /** Escape closes the chat window while it is open, kept from the app in front. */
@@ -1158,6 +1239,15 @@ function launch(): void {
         return;
       case "setHotkey":
         settings.hotkey = command.hotkey;
+        return;
+      case "recordHotkey":
+        recordHotkey();
+        return;
+      case "closeHotkeyRecorder":
+        closeHotkeyRecorder();
+        return;
+      case "saveRecordedHotkey":
+        saveRecordedHotkey();
         return;
       case "setReadsScreen":
         settings.readsScreen = command.value;

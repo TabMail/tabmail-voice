@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-import { type DictationHotkey, isDictationHotkey } from "./bindings.js";
+import { type Hotkey, hotkeyWire } from "./bindings.js";
 
 /** Why the hotkey helper doesn't hold the key it was asked to: each is something its OS said.
  * - `needsAccessibility`: macOS made no event tap (Accessibility isn't granted).
@@ -16,6 +16,10 @@ export type HotkeyHoldReason = "needsAccessibility" | "hookFailed" | "needsShort
 
 const reasons: readonly HotkeyHoldReason[] = ["needsAccessibility", "hookFailed", "needsShortcutPermission", "needsGnomeIntegration", "altGr", "taken"];
 
+export function isHotkeyHoldReason(value: unknown): value is HotkeyHoldReason {
+  return (reasons as readonly unknown[]).includes(value);
+}
+
 /** One answer from the holder about one key. */
 export type HotkeyHoldState = { held: true } | { held: false; reason: HotkeyHoldReason };
 
@@ -24,31 +28,38 @@ export type HotkeyHoldState = { held: true } | { held: false; reason: HotkeyHold
  * events, `{hotkey, held, reason}`: one for every `configure` and `requestHotkey`, written before its
  * reply, and one whenever the hold changes. Only the events are read: a reply's promise settles after
  * every event that came in the same output, so a reply could overwrite a newer answer. An answer
- * about another key describes that key, not this one, and is dropped. */
+ * about another key describes that key, not this one, and is dropped. Keys are told apart by what
+ * `configure` sent for them (`hotkeyWire`). Each answer also says whether the helper can record a key
+ * (`canRecord`). */
 export class HotkeyHold {
-  private asked: DictationHotkey | null = null;
+  private asked: string | null = null;
   private current: HotkeyHoldState | null = null;
+  private recordable = false;
   /** Called when the answer for the asked key changes. */
   onChange: (() => void) | undefined;
 
   /** The answer for the key last asked about; null before the helper has answered for it. */
   get state(): HotkeyHoldState | null { return this.current; }
 
+  /** Whether the helper said, in its last answer for the asked key, that it can record a key; false
+   * before it has answered. */
+  get canRecord(): boolean { return this.current !== null && this.recordable; }
+
   /** The app asks the helper to hold `hotkey`: an answer about any earlier key no longer applies. */
-  ask(hotkey: DictationHotkey): void {
-    if (this.asked === hotkey) return;
-    this.asked = hotkey;
+  ask(hotkey: Hotkey): void {
+    const wire = hotkeyWire(hotkey);
+    if (this.asked === wire) return;
+    this.asked = wire;
     this.set(null);
   }
 
   /** A `hotkeyState` event from the helper. Anything malformed is dropped (a boundary). */
   answer(message: unknown): void {
     if (typeof message !== "object" || message === null) return;
-    const { hotkey, held, reason } = message as Record<string, unknown>;
-    if (!isDictationHotkey(hotkey) || hotkey !== this.asked || typeof held !== "boolean") return;
-    if (held) { this.set({ held: true }); return; }
-    if (typeof reason !== "string" || !(reasons as readonly string[]).includes(reason)) return;
-    this.set({ held: false, reason: reason as HotkeyHoldReason });
+    const { hotkey, held, reason, canRecord } = message as Record<string, unknown>;
+    if (typeof hotkey !== "string" || hotkey !== this.asked || typeof held !== "boolean") return;
+    if (!held && !isHotkeyHoldReason(reason)) return;
+    this.set(held ? { held: true } : { held: false, reason: reason as HotkeyHoldReason }, canRecord === true);
   }
 
   /** The helper exited: it holds nothing, and its next start is asked again. */
@@ -57,10 +68,11 @@ export class HotkeyHold {
     this.set(null);
   }
 
-  private set(state: HotkeyHoldState | null): void {
+  private set(state: HotkeyHoldState | null, canRecord = false): void {
     const word = (value: HotkeyHoldState | null) => value === null ? "unknown" : value.held ? "held" : value.reason;
-    if (word(this.current) === word(state)) return;
+    if (word(this.current) === word(state) && this.recordable === canRecord) return;
     this.current = state;
+    this.recordable = canRecord;
     this.onChange?.();
   }
 }
