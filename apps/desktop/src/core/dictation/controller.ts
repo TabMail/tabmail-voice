@@ -560,8 +560,8 @@ export class DictationController extends Observable {
       () => this.microphoneLost(current),
     );
     // Capture must be dispatched before optional accessibility work: the caret lookup the target
-    // capture makes once it answers can block a helper's request loop (on Linux, the one the
-    // microphone starts on), and nothing said before the microphone starts is recorded.
+    // capture makes once it answers can block a helper's request loop, and nothing said before the
+    // microphone starts is recorded.
     if (this.generation !== current) return;
     this.setPhase({ kind: "arming" });
     this.saveClipboardUntilThePaste();

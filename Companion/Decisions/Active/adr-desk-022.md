@@ -56,8 +56,8 @@ one that ships.
   under way before the next account can send anything. A dictation under way goes on and is pasted
   as heard, without the cleanup (ADR-DESK-008).
 - Nothing that finishes late writes to a newer chat: every step of a request checks its generation
-  after each await, the answer and the delivery too, and the chat window drops a caret lookup still
-  under way when it opens, so it stays where it opened.
+  after each await, the answer and the delivery too, and the chat window keeps the place it opened
+  at, so a caret known later cannot move it (ADR-DESK-006, amended 2026-12-13).
 - `OverlayWindowController.update(phase, chatOpen)`: the overlay window shows the chat window
   instead of the pill while the chat is open, takes the mouse only then (`setIgnoreMouseEvents`), and
   fits the height the page measures (`chatHeight`, at most `chatMaxHeight`, then it scrolls to the

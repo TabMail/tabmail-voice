@@ -238,6 +238,31 @@ test("an older hold's late answers never place the newer hold still being placed
   expect(targets.caret).toEqual(fresh);
 });
 
+/** The last hold's caret is never the next hold's: hidden while the next hold is placing, and gone
+ * once it is placed with no caret or no target, in whatever app it was. */
+test("a hold placed without a caret never keeps the last hold's", async () => {
+  const pending = deferred<Rect | null>();
+  const caretOf = vi.fn().mockResolvedValueOnce(caret).mockImplementationOnce(() => pending.promise);
+  const { targets, replies } = setup("win32", caretOf);
+  await targets.capture();
+  await vi.waitFor(() => expect(targets.caret).toEqual(caret));
+
+  await targets.capture();
+  expect(targets.isPlacing).toBe(true);
+  expect(targets.caret).toBeNull();
+  pending.resolve(null);
+  await vi.waitFor(() => expect(targets.isPlacing).toBe(false));
+  expect(targets.caret).toBeNull();
+
+  caretOf.mockResolvedValueOnce(caret);
+  await targets.capture();
+  await vi.waitFor(() => expect(targets.caret).toEqual(caret));
+  replies.set("captureTarget", null);
+  expect(await targets.capture()).toBeNull();
+  expect(targets.isPlacing).toBe(false);
+  expect(targets.caret).toBeNull();
+});
+
 test("a capture that finds no target places the hold at once, asking no caret", async () => {
   const caretOf = vi.fn(async () => caret);
   const { targets, replies } = setup("linux", caretOf);

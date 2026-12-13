@@ -4329,6 +4329,8 @@ test("Windows asks the captured window's caret, with no foreground request, and 
   const helper = app.helpers.get("voice-windows")!;
   const reader = app.helpers.get("voice-screen-reader")!;
   helper.replies.set("caretAnchor", { x: 500, y: 300, width: 1, height: 20 });
+  // A window handle and a process id that differ: the caret is asked of the window.
+  helper.replies.set("captureTarget", { window: 42, pid: 4343 });
   reader.replies.set("readScreen", null);
   const before = helper.requests.length;
   await captureAndPlace();
