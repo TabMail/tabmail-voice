@@ -24,7 +24,8 @@ public:
             if (key == 0xa0) leftShiftDown = down;
             else if (key == 0xa1) rightShiftDown = down;
             else shiftDown = down;
-            return true;
+            // A recorded Shift key is the dictation key itself.
+            return key != selected;
         }
         if (key == 0xa2) leftControlDown = down;
         if (key == rightControl) rightControlDown = down;

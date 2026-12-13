@@ -14,12 +14,16 @@ about it. The app asks and shows; it predicts nothing.
   hold). The helper decides what a key is; the app stores the helper's binding without reading it.
 - The contract, the same for every helper: `captureKey {deadline}` (seconds from now) replies once, as the capture ends:
   `{ended: "key", hotkey, keyCode, modifiers, modifierKey, held, loses, label?, types?}`, where `hotkey` is a built-in
-  id when the key is one and otherwise the helper's binding (macOS: `macos:<key code>:<modifiers>`), which `configure`
+  id when the key is one and otherwise the helper's binding (macOS: `macos:<key code>:<modifiers>`; Windows:
+  `windows:<virtual key>:<scan code>:<extended>:<modifiers>`), which `configure`
   takes back unchanged; `{ended: "refused", refusal}`; `{ended: "unavailable", reason}` (as `configure`'s); or `{ended:
   "cancel" | "deadline" | "focusLost"}`. `captureCancel` ends one, as does a newer `captureKey`. `configure`'s answer
   says `canRecord`. Modifiers are the shared core's bits (Control 1, Alt 2, Shift 4, Meta 8); `label` and `types` are
   what the key types alone and with them, on the current layout, only when printable. Each helper builds this reply from
   the core's outcome, mask and loss.
+- A recorded key is the physical key, matched as each helper sees it: macOS by key code, Windows by scan code and
+  extended flag (by virtual key for a key Windows gives no scan code), so it stays the key after a layout switch; its
+  `label` shows the key as it was recorded.
 - The rules that do not depend on the OS are the shared core's (ADR-DESK-054, `native/shared/rust/src/capture.rs`):
   when a recording ends and what it ends as, the gestures a key loses, what the modifiers held at a recorded key's
   press make of it, and that its repeats and release stay the hotkey's. Each helper runs the shared cases.
@@ -32,7 +36,8 @@ about it. The app asks and shows; it predicts nothing.
   `needsGnomeIntegration`, `altGr`, `taken`). The app keeps the last answer for the key it last asked for and reads
   the events only: a reply settles after any event that followed it.
 - A refusal or a loss is said before the key is saved. A key that stops working is kept and shown as needing setup.
-- The Win key on Windows and GNOME's overlay key are refused. A recording takes one key; "Record again" tries
+- The Win key on Windows (`systemKey`) and GNOME's overlay key are refused, as is a key typed with AltGr on Windows
+  (`altGr`: it types a character there). A recording takes one key; "Record again" tries
   another.
 
 **Status:** built in steps. The shared rule comes first; then the app's own keystrokes, the hold state as a reply,

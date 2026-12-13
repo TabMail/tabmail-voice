@@ -3,21 +3,25 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <nlohmann/json.hpp>
-#include <array>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
-#include "gesture.h"
-#include "modifier.h"
+#include "capture_reply.h"
+#include "key_router.h"
 #include "output.h"
+#include "typed_text.h"
 
 using JSON = nlohmann::json;
 namespace {
 constexpr UINT requestMessage = WM_APP + 1;
+constexpr UINT captureEndMessage = WM_APP + 2;
 constexpr size_t maxRequestBytes = 1024 * 1024;
 DWORD hookThread = 0;
 voice::Output* output = nullptr;
@@ -26,14 +30,18 @@ HHOOK hook = nullptr;
 HHOOK mouseHook = nullptr;
 HWINEVENTHOOK foregroundHook = nullptr;
 std::atomic<unsigned> queuedRequests{0};
-voice::Gesture gesture;
-voice::ModifierChoice modifier;
-std::array<bool, 256> pressed{};
-std::array<bool, 256> swallowed{};
+voice::KeyRouter router;
+// The app's main process, which owns every window of the app: a recording takes keys only while one is in front.
+DWORD appProcess = 0;
+// The recording under way: its `captureKey` request, answered when it ends, and its deadline's thread timer, started
+// at `captureStarted` (GetTickCount64) for `captureMilliseconds`.
+std::optional<JSON> captureRequest;
+UINT_PTR captureTimer = 0;
+ULONGLONG captureStarted = 0;
+double captureMilliseconds = 0;
 // An unassigned virtual key, which apps normally ignore: after it Windows counts the Alt release as
 // Alt used with another key, not a lone Alt press (which opens the menu bar). Best effort.
 constexpr WORD menuMaskKey = 0xE8;
-bool altMasked = false; // menuMaskKey was sent since the last physical Right Alt release
 
 // A blocked/broken parent must not leave a helper owning keys. Windows bounds the message
 // queue; exhaustion ends this process and removes its hook instead of dropping an action.
@@ -44,57 +52,88 @@ void emit(voice::Action action) { output->action(action); }
 void reply(JSON value) { output->send(std::move(value)); }
 double monotonicSeconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
 
+DWORD parentProcess() {
+    const DWORD self = GetCurrentProcessId();
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    DWORD parent = 0;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (entry.th32ProcessID == self) { parent = entry.th32ParentProcessID; break; }
+    }
+    CloseHandle(snapshot);
+    return parent;
+}
+
+bool appInFront() {
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    return process != 0 && process == appProcess;
+}
+
+// What the key types in the layout of the window in front: the app's, as a recording takes keys only then.
+std::optional<std::string> typedInFront(const voice::RecordedKey& key, uint32_t modifiers) {
+    return voice::typedText(GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)), key, modifiers);
+}
+
 LRESULT CALLBACK keyboard(int code, WPARAM message, LPARAM data) {
     if (code < 0) return CallNextHookEx(hook, code, message, data);
     const auto& event = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
-    const unsigned key = event.vkCode;
-    if (key >= pressed.size()) return CallNextHookEx(hook, code, message, data);
     const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
     const bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
-    if (!down && !up) return CallNextHookEx(hook, code, message, data);
-    // Whichever hotkey is selected now, a physical Right Alt release ends the hold altMasked is for.
-    if (up && key == voice::ModifierChoice::rightAlt && (event.flags & LLKHF_INJECTED) == 0) altMasked = false;
-    if (modifier.bypass(key, down, (event.flags & LLKHF_INJECTED) != 0)) return CallNextHookEx(hook, code, message, data);
-    bool owns = false;
-    std::optional<voice::Action> action;
+    if (event.vkCode > 0xff || (!down && !up)) return CallNextHookEx(hook, code, message, data);
+    voice::KeyEvent key;
+    key.key = event.vkCode;
+    key.scan = event.scanCode;
+    key.extended = (event.flags & LLKHF_EXTENDED) != 0;
+    key.injected = (event.flags & LLKHF_INJECTED) != 0;
+    key.down = down;
     // Windows passes on the key event of a hook that answers too late (under heavy load), so the
     // key-down reaches the system anyway; it may also remove the hook, which this does not repair.
-    // Swallowing the key-up then leaves the system holding the key, and every paste after it sees a
-    // modifier held. So a key-up goes through when GetAsyncKeyState, which in a callback answered in
-    // time gives the state from before this event, says the system holds the key.
-    const bool systemHolds = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
-    const bool leaked = up && systemHolds;
-    if (key == modifier.selected) {
-        // The system holds Right Alt from a leaked key-down: its release alone would open the menu
-        // bar of the app in front. Pressing menuMaskKey now makes it Alt used with another key. The
-        // real release still goes through below; if the mask is lost, the worst is that menu bar.
-        if (down && systemHolds && key == voice::ModifierChoice::rightAlt && !altMasked) {
-            INPUT mask[2]{};
-            for (auto& input : mask) { input.type = INPUT_KEYBOARD; input.ki.wVk = menuMaskKey; }
-            mask[1].ki.dwFlags = KEYEVENTF_KEYUP;
-            altMasked = SendInput(2, mask, sizeof(INPUT)) == 2; // Injected keys pass this hook.
-        }
-        owns = down || (swallowed[key] && !leaked);
-        if (down) swallowed[key] = true;
-        else swallowed[key] = false;
-        action = gesture.modifier(down, monotonicSeconds(), modifier.agentIntent());
-    } else if (down) {
-        owns = swallowed[key] || gesture.owns(key);
-        if (owns) swallowed[key] = true;
-        action = gesture.keyPressed(key, pressed[key]);
-    } else {
-        owns = swallowed[key] && !leaked;
-        swallowed[key] = false;
+    // GetAsyncKeyState, which in a callback answered in time gives the state from before this
+    // event, says whether the system holds the key.
+    key.systemHolds = (GetAsyncKeyState(static_cast<int>(event.vkCode)) & 0x8000) != 0;
+    constexpr int sidedModifiers[8] = {VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LSHIFT, VK_RSHIFT, VK_LWIN, VK_RWIN};
+    for (uint32_t slot = 0; slot < 8; ++slot) {
+        if (GetAsyncKeyState(sidedModifiers[slot]) & 0x8000) key.heldSlots |= 1u << slot;
     }
-    pressed[key] = down;
-    if (action) emit(*action);
+    key.now = monotonicSeconds();
+    const auto routed = router.route(key);
+    if (routed.maskAlt) {
+        // The system holds the selected Alt from a leaked key-down: its release alone would open the menu
+        // bar of the app in front. Pressing menuMaskKey now makes it Alt used with another key. The
+        // real release still goes through; if the mask is lost, the worst is that menu bar.
+        INPUT mask[2]{};
+        for (auto& input : mask) { input.type = INPUT_KEYBOARD; input.ki.wVk = menuMaskKey; }
+        mask[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        if (SendInput(2, mask, sizeof(INPUT)) == 2) router.altMaskSent(); // Injected keys pass this hook.
+    }
+    if (routed.action) emit(*routed.action);
+    if (routed.end) post(hookThread, captureEndMessage); // the router keeps the end
     // No JSON encoding, heap allocation or pipe I/O occurs in this callback.
-    return owns ? 1 : CallNextHookEx(hook, code, message, data);
+    return routed.owns ? 1 : CallNextHookEx(hook, code, message, data);
+}
+
+// Answers the recording under way with how it ended; the dictation key holds again.
+void answerCapture(const voice::CaptureEnd& end) {
+    if (captureTimer) KillTimer(nullptr, captureTimer);
+    captureTimer = 0;
+    if (!captureRequest) return;
+    reply({{"id", *captureRequest}, {"result", voice::captureReply(end, typedInFront)}});
+    captureRequest.reset();
+}
+// Ends the recording under way from outside the keyboard (the deadline, a cancel, a newer recording); one a key
+// ended already, not yet answered, keeps the key's end.
+void endCapture(voice::CaptureEnd::Kind kind) {
+    if (!captureRequest) return;
+    const auto end = router.endCapture(kind);
+    answerCapture(end ? *end : voice::CaptureEnd{kind, {}, {}});
 }
 
 // Only observes: every click goes on. No JSON encoding, heap allocation or pipe I/O here either.
 LRESULT CALLBACK mouse(int code, WPARAM message, LPARAM data) {
-    if (code >= 0 && gesture.chatOpen &&
+    if (code >= 0 && router.gesture.chatOpen &&
         (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN)) {
         output->chat(voice::ChatEvent::mouseDown);
     }
@@ -102,7 +141,7 @@ LRESULT CALLBACK mouse(int code, WPARAM message, LPARAM data) {
 }
 
 void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
-    if (gesture.chatOpen && window && object == OBJID_WINDOW) output->chat(voice::ChatEvent::focusChanged);
+    if (router.gesture.chatOpen && window && object == OBJID_WINDOW) output->chat(voice::ChatEvent::focusChanged);
 }
 
 // Both hooks run on this thread, through its message loop, and only while the chat window is open.
@@ -116,52 +155,63 @@ void watchChat(bool open) {
     if (!open && foregroundHook) { UnhookWinEvent(foregroundHook); foregroundHook = nullptr; }
 }
 
-JSON handle(const std::string& method, const JSON& params) {
+// A request's answer, or nothing when it answers later (`captureKey`, once its recording ends).
+std::optional<JSON> handle(const JSON& id, const std::string& method, const JSON& params) {
     if (method == "configure") {
         if (!params.is_object()) throw std::runtime_error("configure needs parameters");
         const auto hotkey = params.value("hotkey", std::string());
-        if ((hotkey != "rightControl" && hotkey != "rightAlt") ||
-            !params.contains("tapMaxDuration") || !params["tapMaxDuration"].is_number() ||
+        if (!params.contains("tapMaxDuration") || !params["tapMaxDuration"].is_number() ||
             !params.contains("doubleTapWindow") || !params["doubleTapWindow"].is_number()) {
-            throw std::runtime_error("configure needs a supported modifier and gesture durations");
+            throw std::runtime_error("configure needs a hotkey and gesture durations");
         }
-        const double tap = params["tapMaxDuration"].get<double>();
-        const double window = params["doubleTapWindow"].get<double>();
-        if (!std::isfinite(tap) || tap < 0 || !std::isfinite(window) || window < 0) {
-            throw std::runtime_error("gesture durations must be finite and nonnegative");
-        }
-        const unsigned selected = hotkey == "rightAlt" ? VK_RMENU : VK_RCONTROL;
-        if (modifier.selected != selected || gesture.tapMaxDuration != tap || gesture.doubleTapWindow != window) {
-            if (gesture.active()) emit(voice::Action::cancel);
-            const bool chat = gesture.chatOpen;
-            gesture = voice::Gesture{};
-            gesture.chatOpen = chat;
-            gesture.tapMaxDuration = tap;
-            gesture.doubleTapWindow = window;
-        }
-        modifier.selected = selected;
-        if (!hook) modifier.seedControls((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0, (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0);
-        if (!hook) modifier.seedShifts((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0, (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0);
+        const auto configured = router.configure(hotkey, params["tapMaxDuration"].get<double>(), params["doubleTapWindow"].get<double>());
+        if (!configured.accepted) throw std::runtime_error("configure needs a supported hotkey and finite, nonnegative durations");
+        if (configured.cancel) emit(*configured.cancel);
+        if (!hook) router.modifier.seedControls((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0, (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0);
+        if (!hook) router.modifier.seedShifts((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0, (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0);
         if (!hook) hook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard, GetModuleHandleW(nullptr), 0);
         // The answer goes out first as a hotkeyState event, which the app reads; the reply repeats it
         // (ADR-DESK-069). Both are queued on the one output thread, so the event is written first.
-        JSON answer = {{"hotkey", hotkey}, {"held", hook != nullptr}};
+        // It can record whenever it holds a key: a recording with no hook answers `unavailable`.
+        JSON answer = {{"hotkey", hotkey}, {"held", hook != nullptr}, {"canRecord", true}};
         if (!hook) answer["reason"] = "hookFailed";
         JSON event = answer;
         event["event"] = "hotkeyState";
         output->send(std::move(event));
         return answer;
     }
+    if (method == "captureKey") {
+        if (!params.is_object() || !params.contains("deadline") || !params["deadline"].is_number()) {
+            throw std::runtime_error("captureKey needs a deadline");
+        }
+        const double deadline = params["deadline"].get<double>();
+        if (!std::isfinite(deadline) || deadline <= 0) throw std::runtime_error("captureKey needs a deadline");
+        if (!hook) return voice::captureUnavailable();
+        // A newer recording ends the one under way.
+        endCapture(voice::CaptureEnd::Kind::cancel);
+        if (auto cancel = router.startCapture()) emit(*cancel);
+        captureRequest = id;
+        // A thread timer: its WM_TIMER comes through this loop, again each period until it is killed.
+        captureMilliseconds = std::min(std::ceil(deadline * 1000), static_cast<double>(USER_TIMER_MAXIMUM));
+        captureStarted = GetTickCount64();
+        captureTimer = SetTimer(nullptr, 0, static_cast<UINT>(captureMilliseconds), nullptr);
+        if (!captureTimer) ExitProcess(1);
+        return std::nullopt;
+    }
+    if (method == "captureCancel") {
+        endCapture(voice::CaptureEnd::Kind::cancel);
+        return JSON::object();
+    }
     if (method == "dictationEnded") {
-        gesture.dictationEnded();
+        router.gesture.dictationEnded();
         return JSON::object();
     }
     if (method == "setChatOpen") {
         if (!params.is_object() || !params.contains("isOpen") || !params["isOpen"].is_boolean()) {
             throw std::runtime_error("setChatOpen needs isOpen");
         }
-        gesture.chatOpen = params["isOpen"].get<bool>();
-        watchChat(gesture.chatOpen);
+        router.gesture.chatOpen = params["isOpen"].get<bool>();
+        watchChat(router.gesture.chatOpen);
         return JSON::object();
     }
     throw std::runtime_error("unknown method");
@@ -172,7 +222,9 @@ void request(const JSON& input) {
         !input.contains("method") || !input["method"].is_string()) return;
     const auto id = input["id"];
     try {
-        reply({{"id", id}, {"result", handle(input["method"].get<std::string>(), input.value("params", JSON::object()))}});
+        if (auto result = handle(id, input["method"].get<std::string>(), input.value("params", JSON::object()))) {
+            reply({{"id", id}, {"result", std::move(*result)}});
+        }
     } catch (const std::exception&) {
         // Request bodies can carry private text: never log or echo parser exceptions.
         reply({{"id", id}, {"error", {{"message", "hotkey request failed"}}}});
@@ -182,6 +234,8 @@ void request(const JSON& input) {
 
 int main() {
     hookThread = GetCurrentThreadId();
+    appProcess = parentProcess();
+    router.isVoiceInFront = appInFront;
     MSG initial{};
     PeekMessageW(&initial, nullptr, 0, 0, PM_NOREMOVE);
     voice::Output writer;
@@ -211,6 +265,14 @@ int main() {
             std::unique_ptr<JSON> input(reinterpret_cast<JSON*>(message.lParam));
             queuedRequests.fetch_sub(1);
             request(*input);
+        } else if (message.message == captureEndMessage) {
+            if (auto end = router.takeEnd()) answerCapture(*end);
+        } else if (message.message == WM_TIMER && captureTimer && message.wParam == captureTimer) {
+            // KillTimer leaves a WM_TIMER already posted, and SetTimer can give the next recording the same ID: a
+            // tick before half its time has passed is an ended recording's, and its own comes a period later.
+            if (static_cast<double>(GetTickCount64() - captureStarted) >= captureMilliseconds / 2) {
+                endCapture(voice::CaptureEnd::Kind::deadline);
+            }
         }
     }
     if (hook) UnhookWindowsHookEx(hook);

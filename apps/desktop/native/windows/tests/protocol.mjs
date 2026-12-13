@@ -61,8 +61,8 @@ try {
   // The hook holds the key: the answer goes out first as the hotkeyState event the app reads, then
   // as the reply (ADR-DESK-069).
   const configured = await request("configure", { hotkey: "rightControl", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
-  assert.deepEqual(configured.result, { hotkey: "rightControl", held: true });
-  assert.deepEqual(configured.lastEvent, { event: "hotkeyState", hotkey: "rightControl", held: true });
+  assert.deepEqual(configured.result, { hotkey: "rightControl", held: true, canRecord: true });
+  assert.deepEqual(configured.lastEvent, { event: "hotkeyState", hotkey: "rightControl", held: true, canRecord: true });
   // A click anywhere is told only while the chat window is open. Its hook runs before the click
   // reaches the window, and the helper writes in order, so a reply after the click comes after
   // anything the click told.
@@ -82,19 +82,44 @@ try {
   fixture.stdin.end();
   assert.deepEqual((await request("dictationEnded")).result, {});
   const rightAlt = await request("configure", { hotkey: "rightAlt", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
-  assert.deepEqual(rightAlt.result, { hotkey: "rightAlt", held: true });
-  assert.deepEqual(rightAlt.lastEvent, { event: "hotkeyState", hotkey: "rightAlt", held: true });
+  assert.deepEqual(rightAlt.result, { hotkey: "rightAlt", held: true, canRecord: true });
+  assert.deepEqual(rightAlt.lastEvent, { event: "hotkeyState", hotkey: "rightAlt", held: true, canRecord: true });
+  // A recorded key's binding, as a captureKey reply gives it (ADR-DESK-069); one this helper could not have recorded
+  // is refused.
+  const recorded = await request("configure", { hotkey: "windows:68:32:0:4", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
+  assert.deepEqual(recorded.result, { hotkey: "windows:68:32:0:4", held: true, canRecord: true });
+  for (const hotkey of ["windows:32:57:0:0", "windows:163:29:1:0", "windows:68:32:0", "macos:2:0"]) {
+    assert.ok((await request("configure", { hotkey, tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).error, hotkey);
+  }
   assert.ok((await request("configure", { hotkey: "function", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).error);
+  // A recording answers when it ends: at its deadline here, as no key is pressed. The helper's parent, this script,
+  // owns no window in front, so a key pressed would end it as focusLost.
+  for (const deadline of [undefined, 0, -1, "1"]) assert.ok((await request("captureKey", { deadline })).error, `deadline ${deadline}`);
+  const started = Date.now();
+  assert.deepEqual((await request("captureKey", { deadline: 0.3 })).result, { ended: "deadline" });
+  assert.ok(Date.now() - started >= 250, "the deadline is kept");
+  // captureCancel ends it, its answer first; a newer recording ends the one under way.
+  const order = [];
+  const cancelled = request("captureKey", { deadline: 30 }).then((reply) => (order.push("capture"), reply));
+  assert.deepEqual((await request("captureCancel")).result, {});
+  order.push("cancel");
+  assert.deepEqual((await cancelled).result, { ended: "cancel" });
+  assert.deepEqual(order, ["capture", "cancel"]);
+  const older = request("captureKey", { deadline: 30 });
+  const newer = request("captureKey", { deadline: 0.2 });
+  assert.deepEqual((await older).result, { ended: "cancel" });
+  assert.deepEqual((await newer).result, { ended: "deadline" });
+  assert.deepEqual((await request("captureCancel")).result, {}, "with no recording, nothing to end");
   assert.ok((await request("configure", { hotkey: "rightControl", tapMaxDuration: -1, doubleTapWindow: 0.3 })).error);
   assert.ok((await request("setChatOpen", { isOpen: "yes" })).error);
   assert.ok((await request("unknown")).error);
-  assert.deepEqual((await request("configure", { hotkey: "rightControl", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, { hotkey: "rightControl", held: true });
+  assert.deepEqual((await request("configure", { hotkey: "rightControl", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, { hotkey: "rightControl", held: true, canRecord: true });
   const exit = once(child, "exit");
   child.stdin.end();
   assert.deepEqual(await exit, [0, null], "EOF ends the helper");
   assert.equal(pending.size, 0);
   assert.equal(stderr, "", "protocol writes no private diagnostics");
-  process.stdout.write("hotkey request, chat click, refusal, malformed input, recovery and EOF checks passed\n");
+  process.stdout.write("hotkey request, chat click, recording, refusal, malformed input, recovery and EOF checks passed\n");
 } finally {
   clearTimeout(timeout);
   child.kill();
