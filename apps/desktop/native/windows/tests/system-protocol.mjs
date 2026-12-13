@@ -120,10 +120,20 @@ try {
   child.stdin.end(); reader.child.stdin.end(); fieldReader.child.stdin.end();
   for (const exit of exits) assert.deepEqual(await exit, [0, null], "EOF ends the helper");
   assert.equal(pending.size, 0);
-  // A read asked to stop withholds what it had not looked at whole, and says so by its category.
-  assert.equal(reader.stderr.replaceAll("\r\n", "\n").replace(/^debug readScreen failed after \d+ms: (invalid screen policy|shared core refused)\n/gmu, "")
-    .replace(/^debug aggregate text refused: incomplete census\n/gmu, ""), "",
-    "refused screen policies and a stopped read log only their fixed debug reasons");
+  // A read asked to stop withholds what it had not looked at whole, and says so by its category. The valid
+  // reads read whatever window is in front, so they may log any of the reader's fixed categories (a protected
+  // subtree, an excluded page); none carries text. Every line is one of those, matched whole, or a refusal.
+  const readerCategory = new RegExp("^debug (readScreen failed after \\d+ms: (invalid screen policy|shared core refused)"
+    + "|accessible text: (metadata ownership unavailable|protected or incomplete subtree|no MSAA focus|focus identity changed"
+    + "|protected or unavailable MSAA focus|protected or unavailable UIA metadata|an element changed during the read"
+    + "|focus lost at depth \\d+|focused child unavailable at depth \\d+)"
+    + "|aggregate text refused: (protected descendant|time budget|incomplete census)"
+    + "|screen access: (excluded or unknown page not read|excluded app not read)"
+    + "|caret line: the caret covered the line above; placed on its own"
+    + "|caret start: (paragraphs or lines unavailable|paragraph \\d+, line \\d+"
+    + "|(\\d+|no) block starts near the caret; the caret (ends a line|starts its text)))$", "u");
+  assert.deepEqual(reader.stderr.replaceAll("\r\n", "\n").split("\n").filter((line) => line && !readerCategory.test(line)), [],
+    "refused screen policies, a stopped read and reads of the window in front log only fixed debug reasons");
   assert.equal(fieldReader.stderr.replaceAll("\r\n", "\n").replace(/^debug focusedFieldValue failed after \d+ms: (invalid screen policy|shared core refused|invalid target)\n/gmu, ""), "",
     "refused field policies log only their fixed debug reason");
   assert.equal(helper.stderr.replaceAll("\r\n", "\n").replace(/^debug accessibility request (caretAnchor|insert) failed after \d+ms: invalid target\n/gmu, ""),
