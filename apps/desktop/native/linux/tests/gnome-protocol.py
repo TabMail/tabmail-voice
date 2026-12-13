@@ -179,8 +179,12 @@ try:
         assert reply['result'] == held, reply
         assert hotkey.messages[hotkey.messages.index(reply) - 1] == {'event': 'hotkeyState', **held}, hotkey.messages
         assert state['hotkey'] == calls
-    hotkey.request('configure', {'hotkey': 'F8', **timing})
+    reply = hotkey.request('configure', {'hotkey': 'F8', **timing})
     hotkey.until(lambda: state['hotkey'] == [True, True, False])
+    # F8 is the portal's, unanswered here; GNOME still records, whichever key is set.
+    f8 = {'hotkey': 'F8', 'held': False, 'canRecord': True, 'reason': 'needsShortcutPermission'}
+    assert reply['result'] == f8, reply
+    assert hotkey.messages[hotkey.messages.index(reply) - 1] == {'event': 'hotkeyState', **f8}, hotkey.messages
     # A Shell whose extension cannot record (one loaded before an upgrade): the recording is unavailable.
     assert hotkey.request('captureKey', {'deadline': 5})['result'] == {'ended': 'unavailable', 'reason': 'needsGnomeIntegration'}
 

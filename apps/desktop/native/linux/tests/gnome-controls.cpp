@@ -372,6 +372,17 @@ int main() {
         controls.cancelCapture(); drain();
         require(replies.size() == before + 11 && replies.back() == JSON({{"ended", "cancel"}}));
         require(calls.log == std::vector<std::string>({start, "EndCapture", start, "EndCapture", start, "EndCapture", "TryKey 40 [0,4]", "EndCapture", start, "EndCapture"}));
+        // A trial the Shell doesn't answer in time: the key is not held (`taken`), said at once, not at the deadline.
+        calls.log.clear();
+        calls.holdTrial = true;
+        controls.capture(10, reply); drain(); key(40, 'd', true, 'd');
+        require(calls.held && replies.size() == before + 11);
+        while (replies.size() < before + 12) g_main_context_iteration(nullptr, true);
+        require(replies.back() == JSON({{"ended", "key"}, {"hotkey", "gnome:40:0:0"}, {"keyCode", 40}, {"modifiers", 0},
+            {"modifierKey", false}, {"held", false}, {"loses", JSON::array()}, {"reason", "taken"}, {"label", "d"}, {"types", "d"}}));
+        g_dbus_method_invocation_return_value(calls.held, g_variant_new("(b)", true)); calls.held = nullptr; calls.holdTrial = false; drain();
+        wait(50000); drain();
+        require(replies.size() == before + 12 && calls.log == std::vector<std::string>({start, "EndCapture", "TryKey 40 [0,4]"}));
         // The deadline ends it, and the Shell gives the keyboard back. A dictation under way is canceled first, and the
         // gesture starts afresh, with the chat still open and the same timing.
         calls.log.clear();
@@ -380,7 +391,7 @@ int main() {
         require(gesture.active());
         controls.capture(0.05, reply); drain();
         require(!gesture.active() && gesture.tapMaxDuration == 0.3 && gesture.doubleTapWindow == 0.45 && gesture.chatOpen && !states.back());
-        while (replies.size() < before + 12) g_main_context_iteration(nullptr, true);
+        while (replies.size() < before + 13) g_main_context_iteration(nullptr, true);
         drain();
         require(replies.back() == JSON({{"ended", "deadline"}}) && calls.log == std::vector<std::string>({start, "EndCapture"}));
         // Its key's release, after, starts nothing.
