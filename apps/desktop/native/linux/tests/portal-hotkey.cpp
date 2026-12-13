@@ -9,6 +9,7 @@ static void require(bool value, std::source_location where = std::source_locatio
     if (!value) { std::cerr << "shortcut check failed at " << where.line() << '\n'; std::_Exit(1); }
 }
 int main() {
+    setenv("XDG_CURRENT_DESKTOP", "KDE", 1);
     Error error;
     auto bus = own(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error.value)); require(bus && !error.value);
     auto named = variant(g_dbus_connection_call_sync(bus.get(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
@@ -59,14 +60,15 @@ int main() {
     PortalHotkey portal(output, gesture, [&](Action action) { actions.push_back(action); output.action(action); });
     g_timeout_add_seconds(8, [](gpointer) -> gboolean { std::_Exit(2); }, nullptr);
     // Not held yet while the portal sets it up: the answer says so, and why (ADR-DESK-069).
-    const nlohmann::json notHeld = {{"hotkey", "F8"}, {"held", false}, {"reason", "needsShortcutPermission"}};
+    // Another desktop than GNOME records no key (`canRecord`).
+    const nlohmann::json notHeld = {{"hotkey", "F8"}, {"held", false}, {"canRecord", false}, {"reason", "needsShortcutPermission"}};
     require(portal.configure("F8") == notHeld);
     while (portal.busy()) g_main_context_iteration(nullptr, true);
     require(!portal.ready() && fixture.binds == 1); // A new session must bind; ListShortcuts cannot restore it.
     const auto authorize = [&](bool expected) {
         bool replied = false;
         portal.authorize("", [&](auto result, bool success) {
-            require(success && result == (expected ? nlohmann::json({{"hotkey", "F8"}, {"held", true}}) : notHeld));
+            require(success && result == (expected ? nlohmann::json({{"hotkey", "F8"}, {"held", true}, {"canRecord", false}}) : notHeld));
             // Where the reply lands among the output: the app reads the hotkeyState event, which must come first.
             output.send({{"event", "replied"}, {"held", result["held"]}});
             replied = true;

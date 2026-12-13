@@ -75,4 +75,5 @@ was asked and gave no answer (no reply in time, any other failure) names no app,
 not stand in for it: that read gives nothing, since the window may be an app the user excluded, and the
 next read asks again; the miss is logged as an error (no content), so an extension that stays stuck until the next
 log-in shows in the app's log. Nothing is cached per focus, so a stall touches only the read it overlaps. Helpers require version 5, so a
-Shell still running version 4 until the next log-in is not ready, and Settings asks for one, as before.
+Shell still running version 4 until the next log-in is not ready, and Settings asks for one, as before. (Version 6,
+ADR-DESK-069, adds recording the dictation key; helpers now require 6, the same way.)

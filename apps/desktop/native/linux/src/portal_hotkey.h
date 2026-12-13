@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #pragma once
+#include "gnome_key_capture.h"
 #include "input_session.h"
 #include <set>
 
@@ -65,7 +66,7 @@ class PortalHotkey {
         }
         /** Whether the portal holds the chosen key, as the app reads it (ADR-DESK-069). */
         nlohmann::json answer() const {
-            nlohmann::json value = {{"hotkey", choice}, {"held", installed}};
+            nlohmann::json value = {{"hotkey", choice}, {"held", installed}, {"canRecord", gnome::canRecord(g_getenv("XDG_CURRENT_DESKTOP"))}};
             if (!installed) value["reason"] = "needsShortcutPermission";
             return value;
         }
