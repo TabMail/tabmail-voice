@@ -27,9 +27,9 @@ test("missing or malformed caret geometry does not reach Electron", async () => 
     expect(await system.caretAnchor(101)).toBeNull();
   }
   expect(mocks.convert).not.toHaveBeenCalled();
-  // A window that is not a positive integer asks the helper nothing.
+  // A window that is not a positive safe integer asks the helper nothing.
   mocks.request.mockReset();
-  for (const window of [0, -1, 1.5]) expect(await system.caretAnchor(window)).toBeNull();
+  for (const window of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) expect(await system.caretAnchor(window)).toBeNull();
   expect(mocks.request).not.toHaveBeenCalled();
 });
 
