@@ -66,7 +66,12 @@ public:
      * window the focus came in, where the Shell named one of its process (or of a sandboxed app, whose
      * focus comes through its bus proxy) then; else 0. Which app the window is, a read asks then
      * (`identity`). */
-    struct Target { uint64_t token; Node focus; bool terminal = false; unsigned pid = 0; uint64_t shellWindow = 0; };
+    struct Target {
+        uint64_t token; Node focus; bool terminal = false; unsigned pid = 0; uint64_t shellWindow = 0;
+        /** The window as the other helpers and the app name it (`captureTarget`): the Shell's id where it
+         * named one, else this helper's token. */
+        uint64_t window() const { return shellWindow ? shellWindow : token; }
+    };
     /** What has the focus, in the window in front: by the Shell's window id where it says which that is.
      * The focus is that window's only while it is focused, or, while the Shell holds the keyboard for the
      * dictation key (GTK 4 drops the focus meanwhile), if it came in that very window: a process is not a
@@ -74,18 +79,6 @@ public:
     std::optional<Target> target() const {
         if (const auto focus = shellFocus()) return inWindow(*focus);
         return current;
-    }
-    /** The window in front and the process accessibility names for it (`Target::pid`): the Shell's
-     * window, or else the focus's own (`target`, `targets`). */
-    std::optional<std::pair<uint64_t, unsigned>> front() const {
-        // Past the dictation key's hold, a window whose focus accessibility doesn't name is not the
-        // target (the dictation ends in the not-pasted note); during it, the Shell's window is.
-        if (const auto focus = shellFocus()) {
-            if (const auto target = inWindow(*focus)) return std::make_pair(target->token, target->pid);
-            return focus->first && shellHolds() ? focus : std::nullopt;
-        }
-        if (current && targets(current->token)) return std::make_pair(current->token, current->pid);
-        return std::nullopt;
     }
     /** Whether a paste may go to `token`'s window: it has the keyboard, and what in it has the focus is
      * known (where the Shell says which window is in front, one accessibility can't see, a terminal
@@ -266,27 +259,18 @@ private:
     }
 };
 
-/** `frontmostApp`'s reply: `{window, pid}`, the window in front and its process (`Foreground::front`), by
- * which voice-field-reader is asked for the field pasted into; or null. Where the Shell says, the window
- * is the Shell's own id for it, the same in every helper. */
-inline nlohmann::json frontmostApp(const Foreground& foreground) {
-    const auto front = foreground.front();
-    // Opaque window ids, never window titles or field text.
-    std::cerr << "debug accessibility: frontmost target " << (front ? std::to_string(front->first) : "unavailable") << "\n";
-    return front ? nlohmann::json{{"window", front->first}, {"pid", front->second}} : nlohmann::json(nullptr);
-}
 /** Exact AT-SPI frame identity crosses helpers, rather than a title or a process-only match. */
 inline nlohmann::json captureTarget(const Foreground& foreground, std::optional<std::pair<uint64_t, unsigned>> expected = std::nullopt) {
     const auto target = foreground.capture();
     if (!target || !target->pid) return nullptr;
-    if (expected && (expected->first != (target->shellWindow ? target->shellWindow : target->token) ||
+    if (expected && (expected->first != target->window() ||
         (!busProxy(target->pid) && expected->second != target->pid))) return nullptr;
     const auto path = ancestors(target->focus);
     const auto window = windowOf(path);
     if (!window) return nullptr;
     const auto object = ATSPI_OBJECT(window->get());
     if (!object->app || !object->app->bus_name || !object->path) return nullptr;
-    return {{"window", target->shellWindow ? target->shellWindow : target->token}, {"pid", target->pid},
+    return {{"window", target->window()}, {"pid", target->pid},
         {"bus", object->app->bus_name}, {"path", object->path}};
 }
 

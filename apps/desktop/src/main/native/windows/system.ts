@@ -27,12 +27,6 @@ export class WindowsSystem {
     await this.helper.request("insert", { text, window, deadline: Date.now() + config.helperRequestTimeout }, config.helperRequestTimeout + config.insertionReplyGrace, signal);
   }
 
-  /** Opaque foreground window identity, rather than a process id shared by multiple windows. */
-  async frontmostApp(): Promise<number | null> {
-    const reply = await this.helper.request<{ window?: unknown } | null>("frontmostApp");
-    return typeof reply?.window === "number" && Number.isSafeInteger(reply.window) && reply.window > 0 ? reply.window : null;
-  }
-
   async keyboardLanguage(): Promise<string | null> {
     const reply = await this.helper.request<{ code?: unknown } | null>("keyboardLanguage");
     return keyboardLanguageCode(reply?.code);

@@ -19,12 +19,13 @@ int main() {
     auto bus = own(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error.value)); require(bus && !error.value);
     auto named = g_dbus_connection_call_sync(bus.get(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", g_variant_new("(su)", "org.gnome.Shell", 0u), nullptr, G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, &error.value); require(named && !error.value); g_variant_unref(named);
     auto info = g_dbus_node_info_new_for_xml(R"xml(<node><interface name="ai.tabmail.Voice.Caret"><method name="Version"><arg type="u" direction="out"/></method><method name="Read"><arg type="s" direction="out"/></method><method name="FromWindow"><arg type="d" direction="in"/><arg type="d" direction="in"/><arg type="d" direction="in"/><arg type="d" direction="in"/><arg type="s" direction="out"/></method><method name="Target"><arg type="u" direction="in"/><arg type="t" direction="out"/><arg type="u" direction="out"/></method><method name="Activate"><arg type="t" direction="in"/><arg type="b" direction="out"/></method><method name="Focus"><arg type="t" direction="out"/><arg type="u" direction="out"/></method><method name="App"><arg type="t" direction="in"/><arg type="s" direction="out"/><arg type="s" direction="out"/></method></interface></node>)xml", &error.value); require(info && !error.value);
-    struct Fixture { std::string value = R"({"x":-50,"y":200,"width":1,"height":20,"source":"wayland"})"; bool fail = false, delay = false, malformed = false; unsigned calls = 0, version = 5; guint64 window = 0, asked = 0; guint32 pid = 0; unsigned appAfterMs = 0; std::string appID, appName, appError; Object<GDBusMethodInvocation> pending; std::string method; std::array<double, 4> args{}; } fixture;
+    struct Fixture { std::string value = R"({"x":-50,"y":200,"width":1,"height":20,"source":"wayland"})"; bool fail = false, delay = false, malformed = false; std::string only; unsigned calls = 0, version = 5; guint64 window = 0, asked = 0; guint32 pid = 0; unsigned appAfterMs = 0; std::string appID, appName, appError; Object<GDBusMethodInvocation> pending; std::string method; std::array<double, 4> args{}; } fixture;
     const GDBusInterfaceVTable table{[](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* method, GVariant* args, GDBusMethodInvocation* call, gpointer data) {
         auto f = static_cast<Fixture*>(data); ++f->calls; f->method = method;
         if (f->method == "FromWindow") g_variant_get(args, "(dddd)", &f->args[0], &f->args[1], &f->args[2], &f->args[3]);
-        if (f->delay) { f->pending = own(static_cast<GDBusMethodInvocation*>(g_object_ref(call))); return; }
-        if (f->fail) { g_dbus_method_invocation_return_dbus_error(call, "ai.tabmail.Voice.Caret.Unavailable", "Unavailable"); return; }
+        // `only`: the one method `delay` or `fail` applies to, where it is set.
+        if (f->delay && (f->only.empty() || f->only == f->method)) { f->pending = own(static_cast<GDBusMethodInvocation*>(g_object_ref(call))); return; }
+        if (f->fail && (f->only.empty() || f->only == f->method)) { g_dbus_method_invocation_return_dbus_error(call, "ai.tabmail.Voice.Caret.Unavailable", "Unavailable"); return; }
         if (f->method == "Version") { g_dbus_method_invocation_return_value(call, g_variant_new("(u)", f->version)); return; }
         if (f->method == "Activate") {
             guint64 window = 0; g_variant_get(args, "(t)", &window);
@@ -55,9 +56,10 @@ int main() {
     g_dbus_node_info_unref(info);
     g_timeout_add_seconds(10, [](gpointer) -> gboolean { std::_Exit(2); }, nullptr);
     auto caret = std::make_unique<GnomeCaret>();
-    const auto read = [&] {
+    // A hold's caret, of the window the fixture's Shell has in front unless another is named.
+    const auto read = [&](uint64_t window = 7000) {
         bool done = false; JSON value;
-        caret->read([&](auto result, bool success) { require(success); value = result; done = true; });
+        caret->read(window, [&](auto result, bool success) { require(success); value = result; done = true; });
         while (!done) g_main_context_iteration(nullptr, true);
         return value;
     };
@@ -70,10 +72,20 @@ int main() {
     // Asked the moment the helper starts, as the app does at launch, the Shell is asked and answers
     // (#262): the helper doesn't answer for it before it is connected. Whichever is asked first: a
     // caret, then, on a helper started afresh, the integration.
-    require(read() == JSON({{"x", -50}, {"y", 200}, {"width", 1}, {"height", 20}}) && fixture.calls == 1 && fixture.method == "Read");
+    fixture.window = 7000; fixture.pid = 4242;
+    require(read() == JSON({{"x", -50}, {"y", 200}, {"width", 1}, {"height", 20}}) && fixture.calls == 2 && fixture.method == "Read");
     caret = std::make_unique<GnomeCaret>();
-    require(integration() && fixture.calls == 2 && fixture.method == "Version");
-    require(read() == JSON({{"x", -50}, {"y", 200}, {"width", 1}, {"height", 20}}) && fixture.calls == 3);
+    require(integration() && fixture.calls == 3 && fixture.method == "Version");
+    require(read() == JSON({{"x", -50}, {"y", 200}, {"width", 1}, {"height", 20}}) && fixture.calls == 5);
+    // A hold's caret: the Shell's rectangle only while its focus window is the window the hold captured
+    // (asked first); another window in front, or none, answers nothing, and the rectangle is not read.
+    require(read(7001).is_null() && fixture.calls == 6 && fixture.method == "Focus");
+    fixture.window = 0; fixture.pid = 0;
+    require(read().is_null() && fixture.calls == 7 && fixture.method == "Focus");
+    fixture.window = 7000; fixture.pid = 4242;
+    // A Shell that cannot say which window is in front places nothing for the hold.
+    fixture.fail = true; fixture.only = "Focus"; require(read().is_null() && fixture.calls == 8 && fixture.method == "Focus");
+    fixture.fail = false; fixture.only.clear();
     // A Shell still running an older extension (until the next login) is not ready.
     fixture.version = 3; require(!integration()); fixture.version = 4; require(!integration()); fixture.version = 5;
     fixture.fail = true; require(!integration()); fixture.fail = false;
@@ -178,19 +190,31 @@ int main() {
     const auto appWaited = g_get_monotonic_time() - appAsked;
     require(appWaited >= HelperConfig::shellAppTimeoutMs * 900LL && appWaited < HelperConfig::shellAppTimeoutMs * 1000LL + 1000000);
     fixture.delay = false; fixture.pending.reset();
+    fixture.window = 7000; fixture.pid = 4242;
     fixture.value = "null"; require(read().is_null() && fixture.method == "Read");
-    fixture.value = "malformed"; require(read().is_null());
-    fixture.fail = true; require(read().is_null()); fixture.fail = false;
+    fixture.value = "malformed"; require(read().is_null() && fixture.method == "Read");
+    fixture.fail = true; fixture.only = "Read"; require(read().is_null() && fixture.method == "Read"); fixture.fail = false;
+    // A Shell slow to give the rectangle, or to say which window is in front, places nothing within its time.
     fixture.delay = true;
-    const auto before = g_get_monotonic_time(); require(read().is_null());
-    require(g_get_monotonic_time() - before < 250000);
-    fixture.pending.reset();
-    bool done = false;
-    caret->read([&](auto result, bool success) { require(success && result.is_null()); done = true; });
-    while (!fixture.pending) g_main_context_iteration(nullptr, true);
-    caret.reset();
-    while (!done) g_main_context_iteration(nullptr, true);
-    fixture.pending.reset();
+    for (const auto* slow : {"Read", "Focus"}) {
+        fixture.only = slow;
+        const auto before = g_get_monotonic_time(); require(read().is_null() && fixture.method == slow);
+        require(g_get_monotonic_time() - before < 250000);
+        fixture.pending.reset();
+    }
+    // A caret still being asked as the helper ends is answered, whichever ask is pending.
+    for (const auto* slow : {"Read", "Focus"}) {
+        fixture.only = slow;
+        caret = std::make_unique<GnomeCaret>();
+        bool done = false;
+        caret->read(7000, [&](auto result, bool success) { require(success && result.is_null()); done = true; });
+        while (!fixture.pending) g_main_context_iteration(nullptr, true);
+        require(fixture.method == slow);
+        caret.reset();
+        while (!done) g_main_context_iteration(nullptr, true);
+        fixture.pending.reset();
+    }
+    fixture.only.clear();
     g_dbus_connection_unregister_object(bus.get(), registration);
     caret = std::make_unique<GnomeCaret>();
     require(read().is_null() && !integration()); // Extension absent: normal fallback, not an error.

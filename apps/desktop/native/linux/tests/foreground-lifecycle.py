@@ -116,14 +116,28 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         request('insert', {'window': window, 'text': 'Synthetic held paste', 'deadline': deadline}, refused=refused)
 
     # The field reader is asked for the field of the app pasted into by its process, as voice-linux's
-    # frontmostApp names it: it reads the window in front only while that window is the app's.
+    # captureTarget names it: it reads the window in front only while that window is the app's.
     def field(pid=first):
         if not fields:
             return None
         return request('focusedFieldValue', {**policy, 'pid': pid, 'maxLength': 20000})
 
+    # The window a key-down captures and its process, as voice-linux names them (`captureTarget`).
+    def captured():
+        target = request('captureTarget')
+        return target and {'window': target['window'], 'pid': target['pid']}
+
+    # The debug line voice-linux writes for a hold's caret asked for `window` (geometry or null comes
+    # back; the line says whether that window was still the target).
+    def caret_diagnostic(window):
+        diagnostics.seek(0, os.SEEK_END)
+        mark = diagnostics.tell()
+        request('caretAnchor', {'window': window})
+        diagnostics.seek(mark)
+        return diagnostics.read()
+
     def target():
-        return True if reader else field() if fields else request('frontmostApp')
+        return True if reader else field() if fields else captured()
 
     try:
         if reader:
@@ -133,13 +147,13 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             # A reader that has read nothing numbered yet (a restarted one) reads no window bound to a read.
             assert request('readScreen', {**policy, 'read': 1, 'wholeWindow': True, 'sameWindowAs': 1}) is None, \
                 'a read bound to one this reader never read is not read'
-            for method in ('frontmostApp', 'focusedFieldValue', 'caretAnchor', 'insert', 'redactText', 'wordFrequencies'):
+            for method in ('captureTarget', 'focusedFieldValue', 'caretAnchor', 'insert', 'redactText', 'wordFrequencies'):
                 request(method, refused=True)
         elif fields:
             # Asked the moment the field reader starts, as the app does after restarting it when a new
             # watch's read supersedes one still going: the answer waits for the reader to find what has focus.
             assert field() == {'value': 'Synthetic field content'}, 'a read sent as the field reader starts finds the app in front'
-            for method in ('frontmostApp', 'readScreen', 'caretAnchor', 'insert', 'redactText', 'wordFrequencies', 'requestInsertion'):
+            for method in ('captureTarget', 'readScreen', 'caretAnchor', 'insert', 'redactText', 'wordFrequencies', 'requestInsertion'):
                 request(method, refused=True)
         else:
             assert request('redactText', {'text': 'token=syntheticPrivate123'}) == {'text': 'token=[redacted]'}
@@ -162,6 +176,8 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             request('wordFrequencies', {'folder': os.path.join(lists, 'missing'), 'words': ['Today']}, refused=True)
             request('readScreen', refused=True)
             request('focusedFieldValue', {**policy, 'window': 1, 'maxLength': 20000}, refused=True)
+            # The window in front is named only by a key-down's capture.
+            request('frontmostApp', refused=True)
         wait_calls((1, 0))
         if reader:
             assert 'First synthetic app' in screen()['renderedText'], 'startup activates the already-foreground app'
@@ -173,24 +189,23 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         # The Shell holds the keyboard while the dictation key is down: the focus moves to the Shell
         # and back, and the window in front stays the target, with the same token, throughout. The
         # reader asks the extension too, so a read at the key's press still reads that window.
-        window = None if reader or fields else request('frontmostApp')['window']
+        window = None if reader or fields else captured()['window']
         command('h')
         if reader:
             assert 'First synthetic app' in screen()['renderedText'], 'the screen is read while the Shell holds the keyboard'
         elif not fields:
-            assert request('frontmostApp') == {'window': window, 'pid': first}, 'the target stays while the Shell holds the keyboard'
+            assert captured() == {'window': window, 'pid': first}, 'the target stays while the Shell holds the keyboard'
         if fields:
             assert field() == {'value': 'Synthetic field content'}, 'the field is read while the Shell holds the keyboard'
         elif not reader:
-            # The overlay is placed at the target's caret during the hold too (its reply is geometry
-            # or null; the categorical diagnostic says whether the target was still the one in front).
-            diagnostics.seek(0, os.SEEK_END)
-            mark = diagnostics.tell()
-            request('caretAnchor', {})
-            diagnostics.seek(mark)
-            caret = diagnostics.read()
-            assert 'debug accessibility: caret ' in caret and 'stale target' not in caret and 'no target' not in caret, \
-                'the caret is read for the target while the Shell holds the keyboard'
+            # The overlay is placed at the captured window's caret during the hold too (its reply is
+            # geometry or null; the categorical diagnostic says whether that window was still the
+            # target), and never at another window's.
+            caret = caret_diagnostic(window)
+            assert 'debug accessibility: caret ' in caret and 'stale target' not in caret and 'no target' not in caret \
+                and 'other window' not in caret, 'the caret is read for the target while the Shell holds the keyboard'
+            assert 'debug accessibility: caret other window' in caret_diagnostic(window + 1), \
+                "another window's caret is not read while the Shell holds the keyboard"
             # A paste while the Shell holds the keyboard would reach no window: nothing is offered or sent.
             assert request('requestInsertion', {}) == {}, 'the synthetic portal grants keyboard control'
             paste(window, refused=True)
@@ -199,7 +214,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         if fields:
             assert field() == {'value': 'Synthetic field content'}, 'the field is read after the hold'
         elif not reader:
-            assert request('frontmostApp') == {'window': window, 'pid': first}, 'the target keeps its token after the hold'
+            assert captured() == {'window': window, 'pid': first}, 'the target keeps its token after the hold'
         if not reader and not fields:
             # The same paste once the hold ends goes through: the control for the refusal above.
             paste(window, refused=False)
@@ -216,7 +231,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         if fields:
             assert field() == {'value': 'Synthetic field content'}
         elif not reader:
-            assert request('frontmostApp') == {'window': window, 'pid': first}
+            assert captured() == {'window': window, 'pid': first}
         # Gmail's compose box is a dialog in the page, not a window: the focus moving into it keeps the
         # window in front the target, by its token, and the screen read is the whole window's.
         command('w')
@@ -226,12 +241,12 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field() == {'value': 'Synthetic compose content'}, "the dialog's field is read"
         else:
-            assert request('frontmostApp') == {'window': window, 'pid': first}, 'a web dialog keeps its window as the target'
+            assert captured() == {'window': window, 'pid': first}, 'a web dialog keeps its window as the target'
         command('W')
         if fields:
             assert field() == {'value': 'Synthetic field content'}
         elif not reader:
-            assert request('frontmostApp') == {'window': window, 'pid': first}
+            assert captured() == {'window': window, 'pid': first}
         # A GTK 4 window drops its field's focus while the Shell holds the keyboard (GNOME Text
         # Editor): the selection read at the key's press is still the field's, not withheld.
         command('l')
@@ -297,7 +312,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             for named in ({'window': 1}, {'pid': -1}, {'pid': str(second)}, {'pid': 0}, {}):
                 assert request('focusedFieldValue', {**policy, **named, 'maxLength': 20000}) is None, f'no field for {named}'
         else:
-            assert request('frontmostApp')['pid'] == second, "the helper names the second app's process"
+            assert captured()['pid'] == second, "the helper names the second app's process"
         # Each real consumer must refresh children added after its cached preflight.
         command('p')
         if reader:
@@ -344,7 +359,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             assert target() is None, 'departure cancels retries'
         if not reader and not fields:
             command('a')
-            window = request('frontmostApp')['window']
+            window = captured()['window']
             # Firefox announces its window before its field's focus as the Shell lets the keyboard go: the
             # target stays, and the walk for the focus waits a second for it to come back by itself.
             before = command('s')
@@ -353,24 +368,30 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             command('G')
             time.sleep(1.1)
             assert command('s') == before, 'a focus back within the wait is not looked for'
-            assert request('frontmostApp') == {'window': window, 'pid': first}, 'the target stays through the hold'
+            assert captured() == {'window': window, 'pid': first}, 'the target stays through the hold'
             command('h')
             command('J')
             time.sleep(1.1)
             assert command('s') == (before[0] + 1, before[1]), 'a focus still away after the wait is looked for'
             command('G')
-            assert request('frontmostApp') == {'window': window, 'pid': first}, 'the target is the same once its focus is back'
+            assert captured() == {'window': window, 'pid': first}, 'the target is the same once its focus is back'
             # Where the Shell says which window has the focus, that window is the target, by the Shell's
-            # id, whatever the focus does meanwhile: while the Shell holds the keyboard, and back again.
+            # id, and again once the Shell lets the keyboard go. (During this hold the focus here came
+            # before the Shell named its window, so a capture finds no field in it: not asserted.)
             command('F')
-            assert request('frontmostApp') == {'window': 7000, 'pid': first}, "the Shell's window id names the target"
+            assert captured() == {'window': 7000, 'pid': first}, "the Shell's window id names the target"
+            # The hold's caret is asked by that id, as the app asks it: that window's, never another's.
+            caret = caret_diagnostic(7000)
+            assert 'debug accessibility: caret ' in caret and 'other window' not in caret and 'target' not in caret, \
+                "the caret is read for the window the Shell names"
+            assert 'debug accessibility: caret other window' in caret_diagnostic(7001), \
+                "another Shell window's caret is not read"
             command('h')
-            assert request('frontmostApp') == {'window': 7000, 'pid': first}, 'the target stays while the Shell holds the keyboard'
             command('H')
             command('b')
-            assert request('frontmostApp') == {'window': 7001, 'pid': second}
+            assert captured() == {'window': 7001, 'pid': second}
             command('a')
-            assert request('frontmostApp') == {'window': 7000, 'pid': first}
+            assert captured() == {'window': 7000, 'pid': first}
             command('N')
         # Where the Shell says which window is in front, a focus another app announces meanwhile is not
         # taken for it: nothing is read until the focus is that window's process's again.
@@ -392,7 +413,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field(second) is None and field() is None, "another app's field is not read as the window the Shell names during the hold"
         else:
-            assert request('frontmostApp') == {'window': 7000, 'pid': first}, "another app is not the window the Shell names during the hold"
+            assert captured() is None, "another app's focus is not captured for the window the Shell names during the hold"
             paste(7000, refused=True)
             assert portal_events(0.5) == [], "nothing is pasted for another app's focus during the hold"
         command('H')
@@ -405,7 +426,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field() == {'value': 'Synthetic field content'}, 'the field is read while the Shell holds the keyboard over its window'
         else:
-            assert request('frontmostApp') == {'window': 7000, 'pid': first}
+            assert captured() == {'window': 7000, 'pid': first}
             paste(7000, refused=True)
             assert portal_events(0.5) == [], 'nothing is pasted while the Shell holds the keyboard over the window it names'
         command('H')
@@ -425,10 +446,9 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
             elif fields:
                 assert field() is None, "a field of the app's other window is not read as the window the Shell names"
             else:
-                # During the hold the Shell's window is the one in front; past it, a window whose focus
-                # the app has not named yet is not the target. Either way a paste for the first one waits.
-                expected = {'window': 7100, 'pid': first} if held else None
-                assert request('frontmostApp') == expected, 'the window in front is the one the Shell names, or none'
+                # A window whose focus the app has not named yet is not captured, during the hold or past
+                # it, and a paste for the first one waits.
+                assert captured() is None, "the app's other window is no target until its focus is named"
                 paste(7000, refused=True)
                 assert portal_events(0.5) == [], 'a paste is not sent to another window of the app'
         command('H')
@@ -441,7 +461,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field() is None, 'no field is read while the Shell says no window has the focus'
         else:
-            assert request('frontmostApp') is None, 'nothing is in front while the Shell says no window has the focus'
+            assert captured() is None, 'nothing is in front while the Shell says no window has the focus'
             paste(7000, refused=True)
             assert portal_events(0.5) == [], 'nothing is pasted while the Shell says no window has the focus'
         command('K')
@@ -450,7 +470,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field() == {'value': 'Synthetic field content'}, 'field reads come back with the window'
         else:
-            assert request('frontmostApp') == {'window': 7000, 'pid': first}, 'the window in front comes back'
+            assert captured() == {'window': 7000, 'pid': first}, 'the window in front comes back'
         # The Shell names a window of a process accessibility doesn't know (a terminal with no
         # accessibility): what in it has the focus, and so which keys paste there, is unknown. It is not
         # the target (the app shows its note), and nothing is read from it or pasted into it.
@@ -460,14 +480,14 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field() is None and field(4194399) is None, 'a window accessibility does not know has no field read'
         else:
-            assert request('frontmostApp') is None, 'a window accessibility does not know is not the target'
+            assert captured() is None, 'a window accessibility does not know is not the target'
             paste(7200, refused=True)
-            # Named at the dictation key's press (the Shell holds the keyboard), it is no target once let go.
+            # Nor at the dictation key's press (the Shell holds the keyboard): a key-down there captures nothing.
             command('h')
-            holding_reply = request('frontmostApp')
+            holding_reply = captured()
             command('H')
-            assert holding_reply == {'window': 7200, 'pid': 4194399}, "the Shell's window is the one in front while it holds the keyboard"
-            assert request('frontmostApp') is None, 'once the Shell lets go, a window accessibility does not know is not the target'
+            assert holding_reply is None, 'a window accessibility does not know is not captured while the Shell holds the keyboard'
+            assert captured() is None, 'once the Shell lets go, a window accessibility does not know is not the target'
             assert portal_events(0.5) == [], 'no key goes to a window whose focus accessibility does not name'
         command('K')
         # The Shell's own interface takes the focus from the window it still names (the overview, when
@@ -493,7 +513,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field() == {'value': 'Synthetic field content'}, "the field of a window the Shell still names is read after it gives up its focus"
         else:
-            assert request('frontmostApp') == {'window': 7000, 'pid': first}, 'a window the Shell still names stays the target after it gives up its focus'
+            assert captured() == {'window': 7000, 'pid': first}, 'a window the Shell still names stays the target after it gives up its focus'
         # The dictation key pressed with Voice's own window in front: the capture is the last other app's
         # window, by the Shell's id for it, the id a captured read asks the Shell to name its app by.
         if not reader and not fields:
@@ -514,7 +534,7 @@ with tempfile.TemporaryFile(mode='w+t') as diagnostics:
         elif fields:
             assert field(proxy.pid) == {'value': 'Synthetic field content'}, "a sandboxed app's field is read"
         else:
-            assert request('frontmostApp') == {'window': 7000, 'pid': proxy.pid}, "a sandboxed app's window is the target"
+            assert captured() == {'window': 7000, 'pid': proxy.pid}, "a sandboxed app's window is the target"
             paste(7000, refused=False)
             assert portal_events(0.5) == ['publish', 'key 65507 1', 'key 118 1', 'key 118 0', 'key 65507 0'], \
                 "the paste goes to a sandboxed app's window"

@@ -16,6 +16,8 @@ const policy = { excludedAppIDs: [], excludedHosts: [] };
 const browsers = ["firefox", "chrome"];
 /** The process the replay helpers give the recorded app. */
 const recordedPid = 4194305;
+/** The window the replay main helper names for each recording: a token of its own, never 0. */
+const recordedWindow = 1;
 
 /** The caret's rectangle in the page: eight pixels a character, twenty a line. */
 const rect = (line: number, offset: number) => ({ x: offset * 8, y: line * 20, height: 16 });
@@ -47,7 +49,7 @@ function stand(answer: (key: string, request: () => unknown) => unknown = (_key,
     const scale = scaleOf(each.browser);
     const offset = { x: (each.page === "compose" ? 300 : 30) + (each.case.size === "long" ? 1000 : 0), y: 90 };
     const right: Record<string, () => unknown> = {
-      frontmostApp: () => ({ pid: recordedPid, window: 0 }),
+      captureTarget: () => ({ pid: recordedPid, window: recordedWindow, bus: ":1.recorded", path: "/org/a11y/atspi/accessible/recorded" }),
       readScreen: () => ({ bundleID: `${each.browser}.desktop`, appName: each.browser, textBeforeCaret: `${text.slice(0, line).join("\n")}\n${(text[line] ?? "").slice(0, from)}`,
         selectedText: (text[line] ?? "").slice(from, to), textAfterCaret: `${(text[line] ?? "").slice(to)}\n${text.slice(line + 1).join("\n")}` }),
       focusedFieldValue: () => ({ value: text.join("\n") }),
@@ -105,7 +107,7 @@ describe("the browser-page recordings", () => {
 });
 
 describe("replaying the browser pages", () => {
-  test("asks each recording's helpers as the driver asks, once the app in front is named, and passes when every read is right", async () => {
+  test("asks each recording's helpers as the driver asks, once the window in front is named, and passes when every read is right", async () => {
     const recordings = corpus();
     const { status, output, asked, stopped } = await replay();
     expect(status).toBe(0);
@@ -115,10 +117,10 @@ describe("replaying the browser pages", () => {
     for (const each of recordings) {
       const key = `${each.browser} ${each.page} ${each.case.name}`;
       expect(asked.filter((request) => request.key === key).map(({ helper, method, params }) => [helper, method, params])).toEqual([
-        ["main", "frontmostApp", {}],
+        ["main", "captureTarget", {}],
         ["reader", "readScreen", { ...policy, read: 1 }],
         ["field", "focusedFieldValue", { ...policy, pid: recordedPid, maxLength: fieldMaxLength }],
-        ["main", "caretAnchor", {}],
+        ["main", "caretAnchor", { window: recordedWindow }],
       ]);
     }
     // Every recording's helpers stopped, each once.
@@ -163,19 +165,19 @@ describe("replaying the browser pages", () => {
     expect(ended.stopped).toContain("chrome compose long-mid-line");
   });
 
-  test("waits for the main helper to name the app in front, a bounded number of times", async () => {
+  test("waits for the main helper to name the window in front, a bounded number of times", async () => {
     const tries = new Map<string, number>();
     const late = await replay({ answer: (key, right) => {
-      if (!key.endsWith(" frontmostApp")) return right();
+      if (!key.endsWith(" captureTarget")) return right();
       tries.set(key, (tries.get(key) ?? 0) + 1);
       return (tries.get(key) ?? 0) <= 2 ? null : right();
     } });
     expect(late.status).toBe(0);
     expect(late.waits).toEqual(corpus().flatMap(() => [timing.retry, timing.retry]));
-    const never = await replay({ answer: (key, right) => (key === "firefox codemirror selection frontmostApp" ? null : right()) });
+    const never = await replay({ answer: (key, right) => (key === "firefox codemirror selection captureTarget" ? null : right()) });
     expect(never.status).toBe(1);
-    expect(never.output).toContain("ERROR firefox codemirror selection: the main helper never named the app in front\n");
-    expect(never.asked.filter(({ key }) => key === "firefox codemirror selection").map(({ method }) => method)).toEqual(Array(timing.front).fill("frontmostApp"));
+    expect(never.output).toContain("ERROR firefox codemirror selection: the main helper never named the window in front\n");
+    expect(never.asked.filter(({ key }) => key === "firefox codemirror selection").map(({ method }) => method)).toEqual(Array(timing.front).fill("captureTarget"));
   });
 });
 

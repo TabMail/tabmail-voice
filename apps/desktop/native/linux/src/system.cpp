@@ -82,16 +82,22 @@ int main() {
             keyboardLanguage.read(std::move(reply));
 
         } else if (method == "caretAnchor") {
-            // The focused element's own caret, placed on the screen by the Shell.
+            // The focused element's own caret, placed on the screen by the Shell, of `window` (a hold's
+            // `captureTarget`) only, while that window is still the target: never the caret of a window
+            // clicked since, nor of Voice's own.
+            if (!params.is_object() || !params.contains("window") || !params["window"].is_number_unsigned() || params["window"].get<uint64_t>() == 0)
+                throw std::runtime_error("invalid target");
+            const auto asked = params["window"].get<uint64_t>();
             const auto target = foreground.target();
             const auto started = std::chrono::steady_clock::now();
             const auto elapsed = [started] {
                 return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
             };
             const bool matched = target && foreground.targets(target->token);
-            const auto caret = matched ? voice::caretInWindow(target->focus) : std::nullopt;
+            const bool held = matched && target->window() == asked;
+            const auto caret = held ? voice::caretInWindow(target->focus) : std::nullopt;
             // Geometry and timing only, never field text.
-            std::cerr << "debug accessibility: caret " << (!target ? "no target" : !matched ? "stale target" : caret ? "read" : "unavailable")
+            std::cerr << "debug accessibility: caret " << (!target ? "no target" : !matched ? "stale target" : !held ? "other window" : caret ? "read" : "unavailable")
                 << " in " << elapsed() << "ms\n";
             if (!caret) reply(nullptr, true);
             else {
@@ -102,8 +108,6 @@ int main() {
             }
         } else if (method == "captureTarget") {
             reply(voice::captureTarget(foreground, gnomeCaret.target()), true);
-        } else if (method == "frontmostApp") {
-            reply(voice::frontmostApp(foreground), true);
         } else {
             throw std::runtime_error("unknown method");
         }

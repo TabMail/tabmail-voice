@@ -229,8 +229,7 @@ arming, asking a second time which app was in front (on macOS `frontmostApp`, th
 `minimumHoldDuration` did not wait for it. A waiting reveal inside the overlay was tried and dropped:
 the overlay then had to work out which hold an answer belonged to in each of its chat states. Now the
 key-down capture (`TargetWindows.capture`) also asks the caret of the target it captured (`caretOf`:
-`caretAnchor {pid}` on macOS, `caretAnchor {window}` on Windows; Linux still asks the focused element,
-its target check to follow), and the hold is placing until that caret answers or
+`caretAnchor {pid}` on macOS, `caretAnchor {window}` on Windows and Linux), and the hold is placing until that caret answers or
 `caretPlacingTimeout` from the capture passes. The overlay reads that caret, only while a hold is
 under way (from its arming to the next idle: a message with no hold, such as a hotkey refused before
 any capture, shows at the pointer, never at the last hold's caret), and looks nothing up. One
@@ -250,3 +249,20 @@ at the pointer; a closed window ignores updates), `main/index.test.ts` (a hold s
 placed, then its phase, pushed; one that ended first, or a follow-up under the chat, is not held back;
 each platform asks the captured target's caret, macOS without `frontmostApp`; no window in front asks
 nothing).
+On Linux both caret sources answer for the captured window alone (the `window` of `captureTarget`):
+`voice-linux` reads its focused element's caret only while that window is still the target, and
+`voice-hotkey` reads the Shell's input-method rectangle only while the Shell's focus window
+(`Focus`, asked first, both asks async) is that window; another window, Voice's own included, gives
+no caret, and the pill shows at the pointer. Both refuse a request with no `window` as they refuse a
+malformed one: no caller asks for whatever is in front. `frontmostApp` left `voice-linux` and the app
+(its last callers were tests; the browser-page driver and replay ask `captureTarget` there, as a
+key-down does). Known limitation (accepted 2026-12-13): where a field's focus came before the Shell
+named its window (the extension starting mid-session), a key-down while the Shell holds the keyboard
+captures no window, so that dictation is copied with the not-pasted note; the next focus change ends
+it. Tests: `main/native/linux/system.test.ts` and `main/index.test.ts` (both helpers asked with the
+captured window), `native/browserPagesDriver.test.ts` and `native/browserPagesReplay.test.ts` (a
+capture naming no window asks no caret), Linux `gnome-caret.cpp` (the rectangle only while `Focus`
+names the window; none, another window, a failed or slow `Focus` or `Read`, or the helper ending first
+give none) and `gnome-protocol.py` (the same over `voice-hotkey`; a missing or malformed `window`
+refused), `accessibility.mjs` and `foreground-lifecycle.py` (another window's caret is not read, by
+token, by the Shell's id and during the Shell's hold; a missing `window` and `frontmostApp` refused).

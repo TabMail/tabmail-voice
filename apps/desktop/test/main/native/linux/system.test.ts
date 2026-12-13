@@ -39,34 +39,34 @@ function helperWith(reply: unknown) {
 test.each([null, {}, { x: NaN, y: 1, width: 1, height: 20 }, { x: 1, y: 1, width: 0, height: 20 }, { x: 1, y: 1, width: 1, height: -1 }])("unusable geometry from both falls back: %j", async (rect) => {
   const request = helperWith(rect), geometry = helperWith(rect);
   const system = new LinuxSystem({ request } as unknown as HelperClient, { request: geometry } as unknown as HelperClient);
-  expect(await system.caretAnchor()).toBeNull();
-  expect(request).toHaveBeenCalledExactlyOnceWith("caretAnchor", {}, 200);
-  expect(geometry).toHaveBeenCalledExactlyOnceWith("caretAnchor", {}, 200);
+  expect(await system.caretAnchor(101)).toBeNull();
+  expect(request).toHaveBeenCalledExactlyOnceWith("caretAnchor", { window: 101 }, 200);
+  expect(geometry).toHaveBeenCalledExactlyOnceWith("caretAnchor", { window: 101 }, 200);
 });
 
 test("the focused element's own caret wins over the input-method rectangle", async () => {
   const system = new LinuxSystem({ request: helperWith(caret) } as unknown as HelperClient, { request: helperWith(imRect) } as unknown as HelperClient);
-  expect(await system.caretAnchor()).toEqual(caret);
+  expect(await system.caretAnchor(101)).toEqual(caret);
 });
 
 test.each([null, { x: 1, y: 1, width: 0, height: 20 }, new HelperError("timeout", "caretAnchor")])("without an accessible caret (%j) the input-method rectangle places the pill", async (reply) => {
   const system = new LinuxSystem({ request: helperWith(reply) } as unknown as HelperClient, { request: helperWith(imRect) } as unknown as HelperClient);
-  expect(await system.caretAnchor()).toEqual(imRect);
+  expect(await system.caretAnchor(101)).toEqual(imRect);
 });
 
 test("compositor coordinates stay logical and its transport timeout reaches the overlay fallback", async () => {
   const failure = new HelperError("timeout", "caretAnchor");
   const system = new LinuxSystem({ request: helperWith(null) } as unknown as HelperClient, { request: helperWith(failure) } as unknown as HelperClient);
-  await expect(system.caretAnchor()).rejects.toBe(failure);
+  await expect(system.caretAnchor(101)).rejects.toBe(failure);
 });
 
-test("both are asked at once, so a screen read occupying the accessibility helper delays neither request", () => {
+test("both are asked at once, each for the hold's captured window, so a screen read occupying the accessibility helper delays neither request", () => {
   const request = vi.fn().mockImplementation(() => new Promise(() => {}));
   const geometry = vi.fn().mockImplementation(() => new Promise(() => {}));
   const system = new LinuxSystem({ request } as unknown as HelperClient, { request: geometry } as unknown as HelperClient);
-  void system.caretAnchor();
-  expect(request).toHaveBeenCalledExactlyOnceWith("caretAnchor", {}, 200);
-  expect(geometry).toHaveBeenCalledExactlyOnceWith("caretAnchor", {}, 200);
+  void system.caretAnchor(101);
+  expect(request).toHaveBeenCalledExactlyOnceWith("caretAnchor", { window: 101 }, 200);
+  expect(geometry).toHaveBeenCalledExactlyOnceWith("caretAnchor", { window: 101 }, 200);
 });
 
 /** With the focused element's caret found, a compositor that then times out is no concern of the
@@ -81,7 +81,7 @@ test("a compositor failing after the caret was found is ignored", async () => {
   process.on("unhandledRejection", listener);
   try {
     const system = new LinuxSystem({ request: helperWith(caret) } as unknown as HelperClient, { request: geometry } as unknown as HelperClient);
-    expect(await system.caretAnchor()).toEqual(caret);
+    expect(await system.caretAnchor(101)).toEqual(caret);
     fail(new HelperError("timeout", "caretAnchor"));
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(unhandled).toEqual([]);
@@ -106,7 +106,7 @@ test.each([
   try {
     const system = new LinuxSystem({ request: () => accessible } as unknown as HelperClient,
       { request: () => Promise.reject(failure) } as unknown as HelperClient);
-    const read = system.caretAnchor();
+    const read = system.caretAnchor(101);
     // A turn of the event loop with the compositor failed and the accessible answer pending.
     await new Promise((resolve) => setImmediate(resolve));
     answer(reply);

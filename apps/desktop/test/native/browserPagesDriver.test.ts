@@ -77,7 +77,7 @@ interface Recorded { browser: string; page: Page; size: Size; testCase: unknown;
 const captured = { window: 7, pid: 42, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" };
 
 /** A page in a browser, the helpers reading it, and everything each was asked, in order. */
-function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire; recordTree?: (recorded: Recorded) => unknown } = {}) {
+function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire; recordTree?: (recorded: Recorded) => unknown; capture?: object | null } = {}) {
   let opened = 0;
   const events: string[] = [];
   const requests: { helper: string; method: string; params: unknown }[] = [];
@@ -155,7 +155,7 @@ function world(options: { platform?: string; selected?: (command: Command, text:
     const helpers: Helpers = {
       main: helper("main", ["frontmostApp", "caretAnchor", "captureTarget"], (method) => {
         if (method === "frontmostApp") return { pid: 42, window: 7 };
-        if (method === "captureTarget") return captured;
+        if (method === "captureTarget") return options.capture === undefined ? captured : options.capture;
         const right = placed ? { x: content.x + (placed.to ?? 0) * 8, y: content.y + (placed.line ?? 0) * 20, height: 16 } : null;
         return options.anchor ? options.anchor(count(`anchor ${key()}`), right) : right;
       }),
@@ -234,6 +234,7 @@ describe("the browser-page driver", () => {
     events.length = 0;
     windows.length = 0;
     output.length = 0;
+    requests.length = 0;
     const { results, status } = await run();
     expect(results.map(({ key }) => key)).toEqual(every("edge"));
     expect(results.filter(({ key }) => key.includes("selection")).map(({ key }) => key.split(" ").at(-1))).toEqual(["readScreen", "focusedFieldValue", "caretAnchor", "readScreen", "focusedFieldValue", "caretAnchor"]);
@@ -250,8 +251,10 @@ describe("the browser-page driver", () => {
     expect(events).not.toContain("activate");
     // Nothing but reads: no request that touches the clipboard, keys or windows.
     expect(forbidden).toEqual([]);
-    // Without a recorder, no window is named for one.
-    expect(requests.filter(({ method }) => method === "captureTarget")).toEqual([]);
+    // Without a recorder, the window is named once a case on Linux, as the app captures a hold's, and
+    // none for a recording.
+    const anchors = results.filter(({ key }) => key.endsWith(" caretAnchor")).length;
+    expect(requests.filter(({ method }) => method === "captureTarget")).toEqual(Array(anchors).fill({ helper: "main", method: "captureTarget", params: {} }));
   });
 
   test("records each case's window after its three reads, while its caret is still placed, with the page's report, the screen read, the window read and the page's address", async () => {
@@ -278,9 +281,10 @@ describe("the browser-page driver", () => {
       let placed = index;
       while (placed > 0 && !(events[placed] ?? "").startsWith("select ")) placed -= 1;
       const since = events.slice(placed + 1, index);
-      expect(since).toEqual(expect.arrayContaining(["reader readScreen", "main frontmostApp", "field focusedFieldValue", "main caretAnchor"]));
+      expect(since).toEqual(expect.arrayContaining(["reader readScreen", "main captureTarget", "field focusedFieldValue", "main caretAnchor"]));
       expect(since.at(-1)).toBe("main captureTarget");
-      expect(since.filter((each) => each === "main captureTarget")).toHaveLength(1);
+      // On Linux once as the app captures the hold's window before its reads, and once to record it.
+      expect(since.filter((each) => each === "main captureTarget")).toHaveLength(2);
       expect(events[index + 1]).toMatch(/^(select \d+ \d+ \d+|deliver done)$/);
     }
   });
@@ -326,7 +330,7 @@ describe("the browser-page driver", () => {
     let at = first.findIndex((each) => each.startsWith("select "));
     for (const { line, from, to } of short) {
       at = first.indexOf(`select ${line} ${from} ${to}`, at + 1);
-      expect(first.slice(at + 1, at + 5)).toEqual(["reader readScreen", "main frontmostApp", "field focusedFieldValue", "main caretAnchor"]);
+      expect(first.slice(at + 1, at + 5)).toEqual(["reader readScreen", "main captureTarget", "field focusedFieldValue", "main caretAnchor"]);
     }
     expect(first.at(-2)).toBe("deliver done");
     expect(first.at(-1)).toBe("close");
@@ -334,7 +338,7 @@ describe("the browser-page driver", () => {
     // Each screen read is numbered, as the app numbers its reads, so one can be asked to stop.
     expect(asked("readScreen").map(({ helper, params }) => ({ helper, params }))).toEqual(asked("readScreen").map((_, index) => ({ helper: "reader", params: { ...policy, read: index + 1 } })));
     expect(asked("focusedFieldValue").every(({ helper, params }) => helper === "field" && JSON.stringify(params) === JSON.stringify({ ...policy, pid: 42, maxLength: fieldMaxLength }))).toBe(true);
-    expect(asked("caretAnchor").every(({ helper, params }) => helper === "main" && JSON.stringify(params) === "{}")).toBe(true);
+    expect(asked("caretAnchor").every(({ helper, params }) => helper === "main" && JSON.stringify(params) === JSON.stringify({ window: 7 }))).toBe(true);
   });
 
   test("on Linux, takes the Shell's caret where the main helper has none", async () => {
@@ -342,9 +346,20 @@ describe("the browser-page driver", () => {
     const { run, requests, output } = world({ anchor: () => null, shellAnchor });
     const { results } = await run();
     expect(requests.filter(({ method }) => method === "caretAnchor").map(({ helper }) => helper).slice(0, 2)).toEqual(["main", "shell"]);
+    // The Shell too is asked for the captured window's caret alone.
+    expect(requests.filter(({ helper, method }) => helper === "shell" && method === "caretAnchor").every(({ params }) => JSON.stringify(params) === JSON.stringify({ window: 7 }))).toBe(true);
     // Every anchor the same place, which the page's carets are not: judged wrong, by the Shell's anchor.
     expect(results.filter(({ key, outcome }) => key.endsWith("caretAnchor") && outcome === "fail").length).toBeGreaterThan(0);
     expect(output.some((line) => line.startsWith("FAIL edge codemirror line-start caretAnchor: anchor"))).toBe(true);
+  });
+
+  test("on Linux, a capture that names no window asks no caret of either helper, as the app asks none", async () => {
+    const { run, requests, output } = world({ capture: null, shellAnchor: { x: 1, y: 2, height: 16 } });
+    const { results } = await run();
+    expect(requests.filter(({ method }) => method === "captureTarget").length).toBeGreaterThan(0);
+    expect(requests.filter(({ method }) => method === "caretAnchor")).toEqual([]);
+    expect(results.filter(({ key }) => key.endsWith(" caretAnchor")).every(({ outcome }) => outcome === "fail")).toBe(true);
+    expect(output).toContain(`FAIL edge codemirror ${cases("codemirror")[0]!.name} caretAnchor: no caret anchor\n`);
   });
 
   test("on Linux, takes the Shell's caret where the main helper's request fails, as the app does", async () => {

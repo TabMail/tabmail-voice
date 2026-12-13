@@ -11,17 +11,6 @@ vi.mock("electron", () => ({ screen: { screenToDipRect: mocks.convert } }));
 const system = new WindowsSystem({ request: mocks.request } as unknown as HelperClient);
 beforeEach(() => { mocks.request.mockReset(); mocks.convert.mockReset(); });
 
-test.each([null, {}, { window: null }, { window: -1 }, { window: 0 }, { window: 0.5 }, { window: Number.MAX_SAFE_INTEGER + 1 }, { window: "101" }])("unknown foreground identity fails closed: %j", async (reply) => {
-  mocks.request.mockResolvedValue(reply);
-  expect(await system.frontmostApp()).toBeNull();
-});
-
-test("keeps a positive window identity separate from a process id", async () => {
-  mocks.request.mockResolvedValue({ window: 123456, pid: 5 });
-  expect(await system.frontmostApp()).toBe(123456);
-  expect(mocks.request).toHaveBeenCalledWith("frontmostApp");
-});
-
 test("converts native physical caret geometry to Electron display points", async () => {
   const physical = { x: 150, y: 300, width: 0, height: 30 };
   const points = { x: 100, y: 200, width: 0, height: 20 };

@@ -1163,18 +1163,21 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     } finally { vi.unstubAllEnvs(); }
   });
 
-  test("Linux placement prefers the focused element's caret over compositor geometry; the screen is read elsewhere", async () => {
+  test("Linux placement prefers the focused element's caret over compositor geometry, both asked for the captured window; the screen is read elsewhere", async () => {
     await launch("linux");
     const accessible = app.helpers.get("voice-linux")!, compositor = app.helpers.get("voice-hotkey")!, reader = app.helpers.get("voice-screen-reader")!;
     reader.replies.set("readScreen", null);
+    // A window distinct from its process, so the asks are seen to carry the window.
+    accessible.replies.set("captureTarget", { window: 7007, pid: 42 });
     const before = { accessible: accessible.requests.length, compositor: compositor.requests.length };
     await captureAndPlace();
     const capture = app.controller as unknown as { captureContext: (exclusions: { apps: string[]; sites: string[] }) => Promise<unknown> };
     await capture.captureContext({ apps: [], sites: [] });
     const dispatched = accessible.requests.slice(before.accessible).map(request => request.method);
     expect.soft(dispatched).toEqual(["captureTarget", "caretAnchor"]);
+    expect.soft(accessible.requests.slice(before.accessible).find(request => request.method === "caretAnchor")?.params).toEqual({ window: 7007 });
     expect.soft(reader.requests.map(request => request.method)).toEqual(["readScreen"]);
-    expect.soft(compositor.requests.slice(before.compositor)).toEqual([{ method: "caretAnchor", params: {}, signal: undefined }]);
+    expect.soft(compositor.requests.slice(before.compositor)).toEqual([{ method: "caretAnchor", params: { window: 7007 }, signal: undefined }]);
     expect(app.overlay!.caret()).toBeNull();
     compositor.replies.set("caretAnchor", { x: 200, y: 300, width: 1, height: 20 });
     await captureAndPlace();

@@ -373,11 +373,10 @@ function launch(): void {
     },
   };
 
-  // A hold's pill goes to the caret of the target its key-down captured, asked with that target on macOS
-  // and Windows (never of whatever is in front later: Voice's own window, or an app clicked meanwhile);
-  // Linux still asks the focused element.
+  // A hold's pill goes to the caret of the target its key-down captured, asked with that target (never
+  // of whatever is in front later: Voice's own window, or an app clicked meanwhile).
   const targetWindows = new TargetWindows(nativeHelper, screenReader, process.platform, (target) => {
-    if (system instanceof LinuxSystem) return system.caretAnchor();
+    if (system instanceof LinuxSystem) return typeof target.window === "number" ? system.caretAnchor(target.window) : Promise.resolve(null);
     if (system instanceof WindowsSystem) {
       // Shell geometry updates placement independently; a slow reply must not delay the caret.
       void shellGeometry?.refresh().then((changed) => {

@@ -117,6 +117,11 @@ a per-platform one — a separate program, a screen reader and a focused-field r
   the watch's start did. Accepted by the owner (2026-10-08): on macOS and Linux the identity is the
   app, not the window, so two windows of one app switched between within a moment of the paste can
   still mix, as on the Mac before; Windows names the window.
+  *Amended 2026-12-13 (#464):* the paste's target is now the key-down capture (`captureTarget`, which
+  names the window and its process on every platform), and the field reader is asked by that capture's
+  process (`TargetWindows.appOf`). `LinuxSystem.appOf`, `LinuxSystem.frontmostApp` and `voice-linux`'s
+  `frontmostApp` are gone; the reader's own check (`focusedRead`, `pid` against its focus record) is
+  unchanged.
 - **The app owns its lifetime as it does the screen reader's** (`FieldReader`,
   `src/main/native/fieldReader.ts`, over a `HelperClient` named `voice-field-reader` with
   `stopEndsAtOnce`): started with the app, killed at quit; a watch that starts while a read is still

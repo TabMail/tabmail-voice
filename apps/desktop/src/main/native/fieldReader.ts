@@ -30,8 +30,8 @@ export class FieldReader implements FieldSource {
   constructor(
     private readonly helper: HelperClient,
     platform: NodeJS.Platform,
-    /** The reader's identity of the paste's target (the main helper's `frontmostApp` at key-down), or
-     * null for none: itself on macOS and Windows, its window's process on Linux. */
+    /** The reader's identity of the paste's target (the key-down capture, `TargetWindows.capture`), or
+     * null for none: its process on macOS and Linux, its window on Windows. */
     private readonly identity: (target: number) => number | null,
   ) {
     this.targetKey = platform === "win32" ? "window" : "pid";

@@ -69,6 +69,15 @@ extern "C" int __wrap_atspi_init() {
         ids[object] = static_cast<int>(id);
         objects.push_back(object);
     }
+    // The recorded window as `captureTarget` names it, by its app's bus and its object path, as a live
+    // window gives them: the replay asks for the hold's target as the app does at key-down.
+    if (objects.size() > recordedWindow) {
+        auto window = ATSPI_OBJECT(objects[recordedWindow]);
+        auto app = static_cast<AtspiApplication*>(g_object_new(ATSPI_TYPE_APPLICATION, nullptr));
+        app->bus_name = g_strdup(":1.recorded");
+        window->app = app;
+        window->path = g_strdup("/org/a11y/atspi/accessible/recorded");
+    }
     return 0;
 }
 extern "C" void __wrap_atspi_event_main() { auto loop = g_main_loop_new(nullptr, FALSE); g_main_loop_run(loop); g_main_loop_unref(loop); }
