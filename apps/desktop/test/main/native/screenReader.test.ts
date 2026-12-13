@@ -178,6 +178,33 @@ test("the debug log times each read and says when a read restarts the reader", a
   ]);
 });
 
+test("the debug log times each key-down capture, its answer's kind, and a reader restart before it", async () => {
+  const lines: string[] = [];
+  configureLog({ isDebugBuild: true, sinks: { file: (_level, text) => lines.push(text), error: () => {} } });
+  try {
+    const { screen, calls, settle } = reader();
+    const first = screen.captureTarget();
+    settle[0]!.resolve({ window: "w-1", pid: 42 });
+    expect(await first).toEqual({ window: "w-1", pid: 42 });
+    void screen.read(exclusions);
+    const second = screen.captureTarget();
+    settle[2]!.resolve(null);
+    expect(await second).toBeNull();
+    const third = screen.captureTarget();
+    settle[3]!.reject(new HelperError("exited", "captureTarget"));
+    await expect(third).rejects.toThrow(HelperError);
+    // The restart before a capture is unchanged: only for a read still going.
+    expect(calls.map(([kind, method]) => kind === "restart" ? "restart" : method)).toEqual(["captureTarget", "readScreen", "restart", "captureTarget", "captureTarget"]);
+  } finally {
+    configureLog({ isDebugBuild: false, sinks: { error: () => {} } });
+  }
+  expect(lines).toEqual([
+    expect.stringMatching(/^ScreenReader: target capture answered a target in \d+ms$/),
+    expect.stringMatching(/^ScreenReader: target capture answered no target in \d+ms, after restarting the reader for a read still going$/),
+    expect.stringMatching(/^ScreenReader: target capture failed \(HelperError\.exited\(captureTarget\)\) after \d+ms$/),
+  ]);
+});
+
 test("a new target survives reader restart and both scopes read it after focus moves", async () => {
   let epoch = 0;
   let release!: (value: null) => void;

@@ -39,7 +39,7 @@ public enum ScreenReaderService {
         let stops = ScreenReadStops()
         let windows = ScreenReadWindows()
         channel.on("captureTarget") { _ in
-            await MainActor.run { targets?.capture() ?? .null }
+            await MainActorTiming.run("captureTarget") { targets?.capture() ?? .null }
         }
         channel.on("cancelPaste") { params in
             guard let target = params["target"], let targets else { throw HelperError("target window unavailable") }

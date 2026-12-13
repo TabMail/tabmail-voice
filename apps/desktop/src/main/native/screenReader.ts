@@ -32,11 +32,23 @@ export class ScreenReader {
   /** End an obsolete read before capturing a target: a macOS target belongs to this reader
    * instance and must never be captured just before that instance is restarted. */
   async captureTarget(helper: HelperClient = this.helper): Promise<NativeTargetWindow | null> {
+    // How long the key-down capture takes, and how often a read still going restarts the reader
+    // before it, are logged to set the caret's wait at key-down from real holds.
+    const restarted = this.reading !== null;
     if (this.reading) {
       this.helper.restart();
       this.reading = null;
     }
-    return helper.request<NativeTargetWindow | null>("captureTarget");
+    const started = performance.now();
+    const after = restarted ? ", after restarting the reader for a read still going" : "";
+    try {
+      const target = await helper.request<NativeTargetWindow | null>("captureTarget");
+      log.debug(() => `ScreenReader: target capture answered ${target === null ? "no target" : "a target"} in ${elapsed(started)}${after}`);
+      return target;
+    } catch (error) {
+      log.debug(() => `ScreenReader: target capture failed (${errorName(error)}) after ${elapsed(started)}${after}`);
+      throw error;
+    }
   }
 
   async pasteTarget(target: NativeTargetWindow, transaction: number, deadline: number, signal: AbortSignal): Promise<unknown> {
