@@ -56,7 +56,7 @@ export const hotkeyHoldLines: Record<HotkeyHoldReason, string> = {
   needsShortcutPermission: "Your dictation key needs the shortcut approved: allow it in Permissions.",
   needsGnomeIntegration: "Your dictation key needs GNOME integration: enable it in Permissions.",
   altGr: "Right Alt types characters with this keyboard layout (AltGr), so it can’t be the dictation key. Choose F8 or F9.",
-  taken: "This key is already in use (by another app, or by TabMail Voice itself while F8 or F9 is your dictation key: pick the other F key first), so it can’t be held.",
+  taken: "This key is already in use by another app, so it can’t be held.",
 };
 
 /** A gesture a recorded key can't have, said before it is saved. */
