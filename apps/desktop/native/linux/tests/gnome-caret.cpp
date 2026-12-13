@@ -19,7 +19,7 @@ int main() {
     auto bus = own(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error.value)); require(bus && !error.value);
     auto named = g_dbus_connection_call_sync(bus.get(), "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", g_variant_new("(su)", "org.gnome.Shell", 0u), nullptr, G_DBUS_CALL_FLAGS_NONE, 1000, nullptr, &error.value); require(named && !error.value); g_variant_unref(named);
     auto info = g_dbus_node_info_new_for_xml(R"xml(<node><interface name="ai.tabmail.Voice.Caret"><method name="Version"><arg type="u" direction="out"/></method><method name="Read"><arg type="s" direction="out"/></method><method name="FromWindow"><arg type="d" direction="in"/><arg type="d" direction="in"/><arg type="d" direction="in"/><arg type="d" direction="in"/><arg type="s" direction="out"/></method><method name="Target"><arg type="u" direction="in"/><arg type="t" direction="out"/><arg type="u" direction="out"/></method><method name="Activate"><arg type="t" direction="in"/><arg type="b" direction="out"/></method><method name="Focus"><arg type="t" direction="out"/><arg type="u" direction="out"/></method><method name="App"><arg type="t" direction="in"/><arg type="s" direction="out"/><arg type="s" direction="out"/></method></interface></node>)xml", &error.value); require(info && !error.value);
-    struct Fixture { std::string value = R"({"x":-50,"y":200,"width":1,"height":20,"source":"wayland"})"; bool fail = false, delay = false, malformed = false; std::string only; unsigned calls = 0, version = 5; guint64 window = 0, asked = 0; guint32 pid = 0; unsigned appAfterMs = 0; std::string appID, appName, appError; Object<GDBusMethodInvocation> pending; std::string method; std::array<double, 4> args{}; } fixture;
+    struct Fixture { std::string value = R"({"x":-50,"y":200,"width":1,"height":20,"source":"wayland"})"; bool fail = false, delay = false, malformed = false; std::string only; unsigned calls = 0, version = 6; guint64 window = 0, asked = 0; guint32 pid = 0; unsigned appAfterMs = 0; std::string appID, appName, appError; Object<GDBusMethodInvocation> pending; std::string method; std::array<double, 4> args{}; } fixture;
     const GDBusInterfaceVTable table{[](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* method, GVariant* args, GDBusMethodInvocation* call, gpointer data) {
         auto f = static_cast<Fixture*>(data); ++f->calls; f->method = method;
         if (f->method == "FromWindow") g_variant_get(args, "(dddd)", &f->args[0], &f->args[1], &f->args[2], &f->args[3]);
@@ -87,7 +87,7 @@ int main() {
     fixture.fail = true; fixture.only = "Focus"; require(read().is_null() && fixture.calls == 8 && fixture.method == "Focus");
     fixture.fail = false; fixture.only.clear();
     // A Shell still running an older extension (until the next login) is not ready.
-    fixture.version = 3; require(!integration()); fixture.version = 4; require(!integration()); fixture.version = 5;
+    fixture.version = 3; require(!integration()); fixture.version = 4; require(!integration()); fixture.version = 5; require(!integration()); fixture.version = 6;
     fixture.fail = true; require(!integration()); fixture.fail = false;
     // A window-relative caret goes to the Shell as it is, and comes back as a screen rectangle. The
     // answer is the call's own return value: the helper replies before handling its next request (a

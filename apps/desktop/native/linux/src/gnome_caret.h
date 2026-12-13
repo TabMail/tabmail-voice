@@ -42,10 +42,11 @@ public:
                 auto value = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
                 guint version = 0;
                 if (value) { g_variant_get(value, "(u)", &version); g_variant_unref(value); }
-                // 5: the extension names a window's app (App); 3 added which window has the focus (Focus);
-                // 2 holding Right Alt (SetHotkey, Holding). A Shell still running an older extension until
-                // the next login is not ready, so Settings asks for one.
-                (*reply)(version == 5, true);
+                // 6: the extension records the dictation key and holds a recorded one (Capture, TryKey, SetKey);
+                // 5 names a window's app (App); 3 added which window has the focus (Focus); 2 holding Right Alt
+                // (SetHotkey, Holding). A Shell still running an older extension until the next login is not
+                // ready, so Settings asks for one.
+                (*reply)(version == 6, true);
             }, new Channel::Reply(std::move(reply)));
     }
 

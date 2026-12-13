@@ -5,7 +5,9 @@ that target architecture: the helpers link to its system AT-SPI, GLib, PulseAudi
 and ICU libraries. KDE support is deferred to [issue #100](https://github.com/TabMail/tabmail-voice/issues/100).
 
 `voice-hotkey` uses the GlobalShortcuts portal and the shared gesture state machine.
-On GNOME, Right Alt is the default, held through the GNOME extension (see `gnome/README.md`); elsewhere,
+On GNOME, Right Alt is the default, held through the GNOME extension (see `gnome/README.md`), which also holds a key
+the user records (ADR-DESK-069: `captureKey`, the extension capturing and `src/gnome_key_capture.h` deciding with the
+shared core, binding `gnome:<key code>:<modifiers>:<own modifier>`); elsewhere,
 and on a GNOME the extension doesn't support, F8 is, with F9 available as an alternative. Hold to dictate, double-tap
 for hands-free, or triple-tap for history. Shift plus the selected key starts agent
 mode or switches mode during hands-free listening; Ctrl+Shift plus the key cancels

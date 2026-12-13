@@ -33,6 +33,16 @@ leaves the dictation key held. A screen lock, a lost helper or disabling the ext
 lets it go, with a release if it was down; when the extension is enabled or the screen
 unlocks, it broadcasts `ready` and the helper asks for the key again.
 
+A key the user records (ADR-DESK-069) is held the same way, by its X key code (`SetKey`: one accelerator such as
+`<Control>0x28` per modifier mask the helper gives, for dictation and for agent mode), so it stays the key whatever
+the layout calls it. Recording happens here too: `Capture(pid)` starts one while a window of the app's process has the
+focus, under a modal grab with no action allowed, so every key comes to it (the overlay key and accelerators do
+nothing); each key event goes to the helper as `CaptureKey` (key code, keysym, press, repeat, whether it is the overlay
+key, what it types), which decides and ends it (`EndCapture`). A click ends it as `cancel`, the focus changing, a Shell
+dialog, a lock or the helper leaving as `focusLost` (`CaptureEnded`). `TryKey` is the trial hold: it takes a key's
+accelerators and lets them go at once. No device is told apart: the helper refuses recording Voice's own paste chord
+instead, since an accelerator takes the press from every device.
+
 ## Installation and activation
 
 The `.deb` installs the extension in GNOME's standard system directory:
@@ -43,7 +53,7 @@ The package manager owns these files and removes them when the app is uninstalle
 Open TabMail Voice Settings → Permissions → GNOME integration → Enable to activate
 it for the current user. This leaves other extensions unchanged. Newly installed or
 updated extensions may require logging out and back in. Settings checks the live
-extension protocol (`Version`, now 2) before reporting Enabled; files on disk alone are insufficient,
+extension protocol (`Version`, now 6) before reporting Enabled; files on disk alone are insufficient,
 and an older extension the Shell still runs after an upgrade reads as needing a log-out.
 GNOME version validation remains enabled. Allow Keyboard Control in the welcome guide
 or Settings enables it first. F8 and F9, through the portal, remain available as

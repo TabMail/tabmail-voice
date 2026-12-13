@@ -7,7 +7,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 
-const child = spawn(process.argv[2], [], { stdio: ["pipe", "pipe", "pipe"] });
+// Another desktop than GNOME: no recording (`canRecord: false`).
+const child = spawn(process.argv[2], [], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, XDG_CURRENT_DESKTOP: "KDE" } });
 const pending = new Map();
 let id = 0;
 let stderr = "";
@@ -42,7 +43,7 @@ try {
   child.stdin.write("not JSON\n[]\n{\"method\":\"configure\"}\n");
   // No portal answers in this private session: a key is not held, and the answer says why, first as
   // the hotkeyState event the app reads, then as the reply (ADR-DESK-069).
-  const notHeld = (hotkey) => ({ hotkey, held: false, reason: "needsShortcutPermission" });
+  const notHeld = (hotkey) => ({ hotkey, held: false, canRecord: false, reason: "needsShortcutPermission" });
   const configured = await request("configure", { hotkey: "F8", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
   assert.deepEqual(configured.result, notHeld("F8"));
   assert.deepEqual(configured.lastEvent, { event: "hotkeyState", ...notHeld("F8") });
@@ -56,6 +57,19 @@ try {
   assert.ok((await request("configure", { hotkey: "F8", tapMaxDuration: -1, doubleTapWindow: 0.3 })).error);
   assert.ok((await request("setChatOpen", { isOpen: "yes" })).error);
   assert.ok((await request("unknown")).error);
+  assert.deepEqual((await request("configure", { hotkey: "F8", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, notHeld("F8"));
+  // A recorded key's binding (ADR-DESK-069) goes to the Shell, which is not here; one the helper could not have recorded is refused.
+  const recorded = await request("configure", { hotkey: "gnome:40:1:0", tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
+  assert.deepEqual(recorded.result, { hotkey: "gnome:40:1:0", held: false, canRecord: false, reason: "needsGnomeIntegration" });
+  assert.deepEqual(recorded.lastEvent, { event: "hotkeyState", ...recorded.result });
+  for (const hotkey of ["gnome:9:0:0", "gnome:40:16:0", "gnome:040:1:0", "windows:68:32:0:0", "macos:2:0"]) {
+    assert.ok((await request("configure", { hotkey, tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).error, hotkey);
+  }
+  // A recording needs a deadline; with no Shell to capture in, it is unavailable at once. captureCancel with none under way.
+  for (const deadline of [undefined, 0, -1, "1", null]) assert.ok((await request("captureKey", { deadline })).error, `deadline ${deadline}`);
+  assert.ok((await request("captureKey")).error);
+  assert.deepEqual((await request("captureKey", { deadline: 5 })).result, { ended: "unavailable", reason: "needsGnomeIntegration" });
+  assert.deepEqual((await request("captureCancel")).result, {});
   assert.deepEqual((await request("configure", { hotkey: "F8", tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, notHeld("F8"));
   const exit = once(child, "exit");
   child.stdin.end();

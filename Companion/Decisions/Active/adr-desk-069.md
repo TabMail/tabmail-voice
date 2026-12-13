@@ -15,30 +15,43 @@ about it. The app asks and shows; it predicts nothing.
 - The contract, the same for every helper: `captureKey {deadline}` (seconds from now) replies once, as the capture ends:
   `{ended: "key", hotkey, keyCode, modifiers, modifierKey, held, loses, label?, types?}`, where `hotkey` is a built-in
   id when the key is one and otherwise the helper's binding (macOS: `macos:<key code>:<modifiers>`; Windows:
-  `windows:<virtual key>:<scan code>:<extended>:<modifiers>`), which `configure`
-  takes back unchanged; `{ended: "refused", refusal}`; `{ended: "unavailable", reason}` (as `configure`'s); or `{ended:
+  `windows:<virtual key>:<scan code>:<extended>:<modifiers>`; GNOME: `gnome:<X key code>:<modifiers>:<the key's own
+  modifier bit, 0 for a key that is none>`), which `configure` takes back unchanged; `{ended: "refused", refusal}`; `{ended: "unavailable", reason}` (as `configure`'s); or `{ended:
   "cancel" | "deadline" | "focusLost"}`. `captureCancel` ends one, as does a newer `captureKey`. `configure`'s answer
   says `canRecord`. Modifiers are the shared core's bits (Control 1, Alt 2, Shift 4, Meta 8); `label` and `types` are
   what the key types alone and with them, on the current layout, only when printable. Each helper builds this reply from
   the core's outcome, mask and loss.
 - A recorded key is the physical key, matched as each helper sees it: macOS by key code, Windows by scan code and
-  extended flag (by virtual key for a key Windows gives no scan code), so it stays the key after a layout switch; its
-  `label` shows the key as it was recorded.
+  extended flag (by virtual key for a key Windows gives no scan code), GNOME by X key code (the extension holds it with
+  one Mutter accelerator per modifier mask the core makes it the key, or the key in agent mode), so it stays the key
+  after a layout switch; its `label` shows the key as it was recorded (on GNOME only for a key recorded alone: the
+  Shell reports what a press types, not what the key types without its modifiers).
 - The rules that do not depend on the OS are the shared core's (ADR-DESK-054, `native/shared/rust/src/capture.rs`):
   when a recording ends and what it ends as, the gestures a key loses, what the modifiers held at a recorded key's
   press make of it, and that its repeats and release stay the hotkey's. Each helper runs the shared cases.
 - The app's own keystrokes are told apart by where they came from, never by which key they are: Windows'
-  injected-input flag, a stamp on the events the macOS helper posts, and on GNOME a source device with no device
-  node (the virtual keyboard behind the paste).
+  injected-input flag and a stamp on the events the macOS helper posts, which then pass the hook or tap untouched.
+  **GNOME differs (master ruling, 2026-12-13):** a key the Shell holds is a Mutter accelerator, which takes the press
+  from every device, so no check of the device could let Voice's own paste through. Instead a recording refuses the
+  paste chords themselves (Control+V and Control+Shift+V, by keysym, as the paste sends them) as `notHoldable`, so no
+  recorded key is ever the paste, and the Shell checks no device: the on-screen keyboard and a remote-desktop session
+  press the dictation key too. A virtual keyboard has no device node, which is how it would have been told apart.
 - Whether the helper holds the key is its answer too: `{hotkey, held, reason}` for every `configure` (and Ubuntu's
   `requestHotkey`), sent first as a `hotkeyState` event and then as the reply, and again as an event whenever the
   helper sees it change. The reason is what the OS said (`needsAccessibility`, `hookFailed`, `needsShortcutPermission`,
   `needsGnomeIntegration`, `altGr`, `taken`). The app keeps the last answer for the key it last asked for and reads
   the events only: a reply settles after any event that followed it.
 - A refusal or a loss is said before the key is saved. A key that stops working is kept and shown as needing setup.
-- The Win key on Windows (`systemKey`) and GNOME's overlay key are refused, as is a key typed with AltGr on Windows
-  (`altGr`: it types a character there). A recording takes one key; "Record again" tries
-  another.
+- The Win key on Windows (`systemKey`) and GNOME's overlay key (Mutter's `overlay-key`, refused at its press: its
+  release never reaches a recording) are refused, as is a key typed with AltGr (`altGr`: it types a character there;
+  on GNOME AltGr itself, `ISO_Level3_Shift`, refused at its press). On GNOME the lock keys are `notHoldable` (Mutter
+  toggles a lock even for a key it holds). A recording takes one key; "Record again" tries another.
+- GNOME records in the Shell extension (version 6): a modal grab with no action allowed, so every key reaches the
+  recording and nothing else acts on it, while a window of the app's process has the focus; each key event goes to
+  `voice-hotkey`, which runs the core and ends it. A click ends it as `cancel` (no window gets a click under the grab);
+  the focus changing, a Shell dialog or a lock as `focusLost`. The trial hold takes the key's accelerators and lets
+  them go. `canRecord` is true on GNOME; other Linux desktops do not record, and an extension older than version 6
+  answers a recording `unavailable` with `needsGnomeIntegration`.
 
 **Status:** built in steps. The shared rule comes first; then the app's own keystrokes, the hold state as a reply,
 each helper's recording (macOS first), and the app's recorder.

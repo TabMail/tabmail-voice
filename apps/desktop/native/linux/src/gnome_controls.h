@@ -2,26 +2,40 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #pragma once
+#include <unistd.h>
+#include <algorithm>
+#include <cmath>
 #include "accessibility.h"
 #include "channel.h"
+#include "gnome_key_capture.h"
 #include "output.h"
 
 namespace voice {
-// The portal owns F8 and F9. The Shell extension owns Right Alt, when that is the
-// dictation key, and the temporary recording keys, and releases them all when this
-// bus client disappears.
+// The portal owns F8 and F9. The Shell extension owns Right Alt or a recorded key, when that is the
+// dictation key, the temporary recording keys and a recording of the dictation key, and releases them
+// all when this bus client disappears.
 class GnomeControls {
     Object<GDBusConnection> bus;
     Object<GCancellable> cancel = own(g_cancellable_new());
     Output& output;
     Gesture& gesture;
-    guint signal = 0;
+    guint signal = 0, captureSignal = 0;
     bool recording = false, chat = false;
-    // Right Alt: wanted, held by the Shell for this helper, and down.
+    // The dictation key the Shell holds (Right Alt, or `recorded`): wanted, held by the Shell for this helper, and down.
     bool hotkey = false, hotkeyInstalled = false, hotkeyDown = false;
+    std::optional<gnome::RecordedKey> recorded;
     // Why the Shell last let Right Alt go, when it said: "altGr". Cleared by each new request.
     const char* refused = nullptr;
     uint64_t hotkeyGeneration = 0;
+    // The recording under way (`captureKey`): its reply, the core's capture, its deadline timer; one at a time.
+    struct Recording {
+        uint64_t visit = 0;
+        Channel::Reply reply;
+        gnome::KeyCapture capture;
+        guint deadline = 0;
+    };
+    std::optional<Recording> capturing;
+    uint64_t captureGeneration = 0;
     static constexpr const char* path = "/ai/tabmail/Voice/Caret";
     static constexpr const char* interface = "ai.tabmail.Voice.Caret";
 public:
@@ -81,12 +95,32 @@ public:
                     self->emit(*result);
                 }
             }, this, nullptr);
+        // The recording's events, sent to this helper alone.
+        captureSignal = g_dbus_connection_signal_subscribe(bus.get(), "org.gnome.Shell", interface,
+            nullptr, path, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+            [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* name, GVariant* value, gpointer data) {
+                auto self = static_cast<GnomeControls*>(data);
+                const std::string signal = name;
+                if (signal == "CaptureKey" && g_variant_is_of_type(value, G_VARIANT_TYPE("(uubbbu)"))) {
+                    guint32 code, symbol, unicode; gboolean down, repeat, system;
+                    g_variant_get(value, "(uubbbu)", &code, &symbol, &down, &repeat, &system, &unicode);
+                    self->captured({code, symbol, bool(down), bool(repeat), bool(system), unicode});
+                } else if (signal == "CaptureEnded" && g_variant_is_of_type(value, G_VARIANT_TYPE("(s)"))) {
+                    const char* reason; g_variant_get(value, "(&s)", &reason);
+                    // The Shell ended it: a click (`cancel`), or Voice's window losing the keyboard.
+                    gnome::CaptureEnd end;
+                    end.kind = std::string(reason) == "cancel" ? gnome::CaptureEnd::Kind::cancel : gnome::CaptureEnd::Kind::focusLost;
+                    self->finishCapture(gnome::captureReply(end, false));
+                }
+            }, this, nullptr);
     }
     ~GnomeControls() {
         g_cancellable_cancel(cancel.get());
         setRecording(false); setChatOpen(false);
         if (hotkey) call("SetHotkey", false);
         if (signal) g_dbus_connection_signal_unsubscribe(bus.get(), signal);
+        if (captureSignal) g_dbus_connection_signal_unsubscribe(bus.get(), captureSignal);
+        if (capturing && capturing->deadline) g_source_remove(capturing->deadline);
     }
     void setRecording(bool active) {
         if (recording == active) return;
@@ -99,17 +133,19 @@ public:
         chat = open;
         call("SetChatOpen", open);
     }
-    /** Right Alt as the dictation key, held by the Shell instead of the portal. Answers whether the
-     * Shell holds it, and reports each change (`hold`). Let go, it is no longer this helper's to
-     * report: the key the app asks for next answers for itself. */
-    void setHotkey(bool wanted, Channel::Reply reply = {}) {
-        if (hotkey && !wanted) {
+    /** Right Alt, or a recorded key (`key`), as the dictation key, held by the Shell instead of the portal.
+     * Answers whether the Shell holds it, and reports each change (`hold`). Let go, it is no longer this
+     * helper's to report: the key the app asks for next answers for itself. */
+    void setHotkey(bool wanted, Channel::Reply reply = {}, std::optional<gnome::RecordedKey> key = std::nullopt) {
+        const bool other = key.has_value() != recorded.has_value() || (key && recorded && key->wire() != recorded->wire());
+        if (hotkey && (!wanted || other)) {
             hotkey = false; ++hotkeyGeneration;
             call("SetHotkey", false);
             if (hotkeyDown) hotkeyChanged(false, false, true);
             hotkeyInstalled = false;
         }
         hotkey = wanted;
+        if (wanted) recorded = key;
         if (wanted) requestHotkey(std::move(reply));
     }
     bool wantsHotkey() const { return hotkey; }
@@ -118,8 +154,14 @@ public:
         auto pending = new Pending{this, ++hotkeyGeneration, std::move(reply)};
         refused = nullptr;
         if (!bus) { answer(false, "needsGnomeIntegration", std::move(pending->reply)); delete pending; return; }
-        g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, "SetHotkey",
-            g_variant_new("(b)", true), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+        // A recorded key is held by its key code with the masks the core makes it, for dictation and agent mode.
+        GVariant* arguments = g_variant_new("(b)", true);
+        if (recorded) {
+            const auto masks = recorded->masks();
+            arguments = g_variant_new("(u@au@au)", recorded->code, maskArray(masks.dictation), maskArray(masks.agent));
+        }
+        g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, recorded ? "SetKey" : "SetHotkey",
+            arguments, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
             250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
                 std::unique_ptr<Pending> pending(static_cast<Pending*>(data));
                 Error error;
@@ -138,10 +180,10 @@ public:
                 else if (pending->reply) pending->reply(self->hotkeyAnswer(self->hotkeyInstalled, "taken"), true);
             }, pending);
     }
-    void call(const char* method, bool active) {
+    void call(const char* method, std::optional<bool> active = std::nullopt) {
         if (!bus) return;
         g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, method,
-            g_variant_new("(b)", active), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            active ? g_variant_new("(b)", *active) : nullptr, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
             250, nullptr, [](GObject* source, GAsyncResult* result, gpointer) {
                 Error error;
                 auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
@@ -149,11 +191,99 @@ public:
                 // Missing/disabled extension keeps the existing portal shortcuts.
             }, nullptr);
     }
-    /** Right Alt's hold as the app reads it (ADR-DESK-069): `reason` when not held. */
-    static nlohmann::json hotkeyAnswer(bool held, const char* reason) {
-        nlohmann::json value = {{"hotkey", "rightAlt"}, {"held", held}};
+    static GVariant* maskArray(const std::vector<uint32_t>& masks) {
+        return g_variant_new_fixed_array(G_VARIANT_TYPE_UINT32, masks.data(), masks.size(), sizeof(uint32_t));
+    }
+    /** The Shell's key's hold as the app reads it (ADR-DESK-069): `reason` when not held. */
+    nlohmann::json hotkeyAnswer(bool held, const char* reason) const {
+        nlohmann::json value = {{"hotkey", recorded ? recorded->wire() : "rightAlt"}, {"held", held},
+                                {"canRecord", gnome::canRecord(g_getenv("XDG_CURRENT_DESKTOP"))}};
         if (!held) value["reason"] = reason;
         return value;
+    }
+
+    /** `captureKey {deadline}`: records one key in the Shell while Voice's window has the focus (ADR-DESK-069), and
+     * replies once, as it ends; a newer one ends this one (`cancel`), and a dictation under way is canceled first, its
+     * gesture starting afresh (as on macOS and Windows). The Shell holds the dictation key meanwhile. */
+    void capture(double deadline, Channel::Reply reply) {
+        cancelCapture();
+        if (gesture.active()) {
+            const bool chat = gesture.chatOpen; const auto tap = gesture.tapMaxDuration, window = gesture.doubleTapWindow;
+            gesture = Gesture{}; gesture.chatOpen = chat; gesture.tapMaxDuration = tap; gesture.doubleTapWindow = window;
+            emit(Action::cancel);
+        }
+        const uint64_t visit = ++captureGeneration;
+        capturing = Recording{visit, std::move(reply), {}, 0};
+        if (!bus) { finishUnavailable(); return; }
+        const double milliseconds = std::min(std::ceil(deadline * 1000), static_cast<double>(G_MAXUINT));
+        capturing->deadline = g_timeout_add(static_cast<guint>(milliseconds), [](gpointer data) -> gboolean {
+            auto self = static_cast<GnomeControls*>(data);
+            if (self->capturing) self->capturing->deadline = 0;
+            gnome::CaptureEnd end; end.kind = gnome::CaptureEnd::Kind::deadline;
+            self->endCapture(end, false);
+            return G_SOURCE_REMOVE;
+        }, this);
+        struct Ask { GnomeControls* self; uint64_t visit; };
+        // The app's window: the helper's parent process owns it.
+        g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, "Capture",
+            g_variant_new("(u)", static_cast<guint32>(getppid())), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
+                std::unique_ptr<Ask> ask(static_cast<Ask*>(data));
+                Error error;
+                auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
+                gboolean started = false;
+                if (reply) { g_variant_get(reply, "(b)", &started); g_variant_unref(reply); }
+                if (g_error_matches(error.value, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+                auto self = ask->self;
+                if (!self->capturing || self->capturing->visit != ask->visit) return;
+                // No answer: no extension, or one older than recording. Refused: Voice's window is not in front (or the
+                // screen is locked, or a dictation holds the keyboard).
+                if (!reply) self->finishUnavailable();
+                else if (!started) { gnome::CaptureEnd end; end.kind = gnome::CaptureEnd::Kind::focusLost; self->finishCapture(gnome::captureReply(end, false)); }
+            }, new Ask{this, visit});
+    }
+    /** `captureCancel`: the recording under way ends as `cancel`. */
+    void cancelCapture() {
+        if (!capturing) return;
+        gnome::CaptureEnd end; end.kind = gnome::CaptureEnd::Kind::cancel;
+        endCapture(end, false);
+    }
+    /** A key event of the recording: the core decides; a key is tried in the Shell (the trial hold) before the reply. */
+    void captured(const gnome::KeyEvent& event) {
+        if (!capturing || capturing->capture.ended()) return;
+        const auto end = capturing->capture.feed(event);
+        if (!end) return;
+        using Kind = gnome::CaptureEnd::Kind;
+        if ((end->kind != Kind::key && end->kind != Kind::modifierKey) || gnome::builtInName(*end)) { endCapture(*end, true); return; }
+        call("EndCapture");
+        auto masks = end->key.masks();
+        masks.dictation.insert(masks.dictation.end(), masks.agent.begin(), masks.agent.end());
+        struct Trial { GnomeControls* self; uint64_t visit; gnome::CaptureEnd end; };
+        g_dbus_connection_call(bus.get(), "org.gnome.Shell", path, interface, "TryKey",
+            g_variant_new("(u@au)", end->key.code, maskArray(masks.dictation)), G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+            250, cancel.get(), [](GObject* source, GAsyncResult* result, gpointer data) {
+                std::unique_ptr<Trial> trial(static_cast<Trial*>(data));
+                Error error;
+                auto reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error.value);
+                gboolean held = false;
+                if (reply) { g_variant_get(reply, "(b)", &held); g_variant_unref(reply); }
+                if (g_error_matches(error.value, G_IO_ERROR, G_IO_ERROR_CANCELLED)) return;
+                auto self = trial->self;
+                if (self->capturing && self->capturing->visit == trial->visit) self->finishCapture(gnome::captureReply(trial->end, held));
+            }, new Trial{this, capturing->visit, *end});
+    }
+    /** The helper ends the recording: the Shell gives the keyboard back, and the reply goes. */
+    void endCapture(const gnome::CaptureEnd& end, bool held) {
+        call("EndCapture");
+        finishCapture(gnome::captureReply(end, held));
+    }
+    void finishUnavailable() { finishCapture({{"ended", "unavailable"}, {"reason", "needsGnomeIntegration"}}); }
+    void finishCapture(const nlohmann::json& value) {
+        if (!capturing) return;
+        auto reply = std::move(capturing->reply);
+        if (capturing->deadline) g_source_remove(capturing->deadline);
+        capturing.reset();
+        if (reply) reply(value, true);
     }
     void tell(const nlohmann::json& value) {
         auto event = value; event["event"] = "hotkeyState";

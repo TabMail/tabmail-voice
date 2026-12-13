@@ -11,7 +11,9 @@ class Signals {
     disconnect(id) { assert.ok(this.callbacks.delete(id)); }
     emit(name, ...args) { return [...this.callbacks.values()].filter(item => item.name === name).map(item => item.callback(this, ...args)); }
 }
-const KEY = {space: 0x20, Escape: 0xff1b, Alt_R: 0xffea, Meta_R: 0xffe8, a: 0x61, ISO_Level3_Shift: 0xfe03};
+const KEY = {space: 0x20, Escape: 0xff1b, Alt_R: 0xffea, Meta_R: 0xffe8, a: 0x61, d: 0x64, ISO_Level3_Shift: 0xfe03, Super_L: 0xffeb, Super_R: 0xffec};
+// What Clutter.keyval_name names them.
+const KEY_NAMES = new Map(Object.entries(KEY).map(([name, symbol]) => [symbol, name]));
 // Physical keys: Right Alt's code is the same whatever the layout calls it.
 const CODE = {rightAlt: 108, space: 65, a: 38};
 const FLAG_REPEATED = 8;
@@ -32,6 +34,8 @@ async function fixture(failExport = false) {
     const filters = new Map();
     let nextFilter = 0;
     let lostOwner = null, failKey = null, nextGrab = 100;
+    // Mutter's `overlay-key` setting (GNOME's default, as Ubuntu has it).
+    let overlayKey = 'Super';
     // The key event an accelerator fires on: Right Alt, named Alt_R, unless a test says otherwise.
     let pressed = {get_key_symbol: () => KEY.Alt_R, get_key_code: () => CODE.rightAlt};
     // The Shell's modal stack: the keyboard hold pushes one; a test may push the Shell's own (`shellModal`).
@@ -58,11 +62,16 @@ async function fixture(failExport = false) {
             Event: {add_filter: (stage, filter) => { assert.equal(stage, context.global.stage); filters.set(++nextFilter, filter); return nextFilter; },
                 remove_filter: id => assert.ok(filters.delete(id))},
             KEY_space: KEY.space, KEY_Escape: KEY.Escape, KEY_Alt_R: KEY.Alt_R, KEY_Meta_R: KEY.Meta_R,
+            keyval_name: symbol => KEY_NAMES.get(symbol) ?? null,
             get_current_event: () => pressed}},
         'gi://Meta': {default: {KeyBindingFlags: {IGNORE_AUTOREPEAT: 1}, external_binding_name_for_action: id => String(id)}},
         'gi://Shell': {default: {ActionMode: {NORMAL: 1, NONE: 0}, WindowTracker: {get_default: () => ({get_window_app: each => apps.get(each) ?? null})}}},
         'gi://St': {default: {ThemeContext: {get_for_stage: () => theme}}},
         'gi://Gio': {default: {BusNameWatcherFlags: {NONE: 0},
+            Settings: class {
+                constructor({schema_id: schema}) { assert.equal(schema, 'org.gnome.mutter'); }
+                get_string(key) { assert.equal(key, 'overlay-key'); return overlayKey; }
+            },
             bus_watch_name_on_connection(_bus, _name, _flags, _appeared, vanished) {lostOwner = vanished; return 1;},
             bus_unwatch_name() {lostOwner = null;},
             DBus: {session: {emit_signal: (...args) => actions.push(args)}}, DBusExportedObject: {wrapJSObject: xml => { exportXML = xml; return ({
@@ -121,7 +130,20 @@ async function fixture(failExport = false) {
         return result;
     };
     const shellModal = open => { shellModals += open ? 1 : -1; modalCount(); };
-    return {filters, theme, recording, chat, hotkey, key, pressing, modals, shellModal, added, grabs, allowed, actions, disconnectOwner: () => lostOwner(), failGrab: key => {failKey = key;}, extension, display, window, actors, apps, inputMethod, overview, sessionMode, ibus, caret, exported: () => exported, protocol: () => ({xml: exportXML, path: exportPath})};
+    const call = (method, parameters, owner = ':1.42') => {
+        let result;
+        extension[`${method}Async`](parameters, {get_sender: () => owner, return_value: value => {result = value.value[0];}});
+        return result;
+    };
+    const setKey = (code, dictation, agent = [], owner) => call('SetKey', [code, dictation, agent], owner);
+    const capture = (pid = 4242, owner) => call('Capture', [pid], owner);
+    const endCapture = owner => call('EndCapture', [], owner);
+    // A key event to the capture: `typed` is what it types.
+    const captured = (type, symbol, code, {repeated = false, typed = ''} = {}) =>
+        modals.at(-1).actor.emit(`key-${type}-event`,
+            {get_key_symbol: () => symbol, get_key_code: () => code, get_flags: () => (repeated ? FLAG_REPEATED : 0), get_key_unicode: () => typed});
+    const overlay = name => { overlayKey = name; };
+    return {setKey, capture, endCapture, captured, overlay, filters, theme, recording, chat, hotkey, key, pressing, modals, shellModal, added, grabs, allowed, actions, disconnectOwner: () => lostOwner(), failGrab: key => {failKey = key;}, extension, display, window, actors, apps, inputMethod, overview, sessionMode, ibus, caret, exported: () => exported, protocol: () => ({xml: exportXML, path: exportPath})};
 }
 
 test('Wayland caret survives delayed IBus focus-out and follows the new field', async () => {
@@ -375,7 +397,13 @@ test('exported protocol matches the native GNOME peer and unicast Action envelop
     assert.match(xml, /<method name="Holding"><arg type="b" direction="out"\/><\/method>/);
     assert.match(xml, /<method name="Focus"><arg type="t" direction="out"\/><arg type="u" direction="out"\/><\/method>/);
     assert.match(xml, /<method name="App"><arg type="t" direction="in"\/><arg type="s" direction="out"\/><arg type="s" direction="out"\/><\/method>/);
-    assert.equal(f.extension.Version(), 5);
+    assert.match(xml, /<method name="SetKey"><arg type="u" direction="in"\/><arg type="au" direction="in"\/><arg type="au" direction="in"\/><arg type="b" direction="out"\/><\/method>/);
+    assert.match(xml, /<method name="TryKey"><arg type="u" direction="in"\/><arg type="au" direction="in"\/><arg type="b" direction="out"\/><\/method>/);
+    assert.match(xml, /<method name="Capture"><arg type="u" direction="in"\/><arg type="b" direction="out"\/><\/method>/);
+    assert.match(xml, /<method name="EndCapture"><arg type="b" direction="out"\/><\/method>/);
+    assert.match(xml, /<signal name="CaptureKey"><arg type="u"\/><arg type="u"\/><arg type="b"\/><arg type="b"\/><arg type="b"\/><arg type="u"\/><\/signal>/);
+    assert.match(xml, /<signal name="CaptureEnded"><arg type="s"\/><\/signal>/);
+    assert.equal(f.extension.Version(), 6);
     assert.equal(f.recording(true), true);
     f.display.emit('accelerator-activated', [...f.grabs.keys()][0]);
     assert.deepEqual(f.actions[0].slice(0, 4), [':1.42', path, 'ai.tabmail.Voice.Caret', 'Action']);
@@ -646,4 +674,203 @@ test('a lock, a lost helper or disabling ends a hold; unlocking asks helpers aga
     assert.equal(f.modals.length, 0);
     assert.equal(f.grabs.size, 0);
     assert.deepEqual(sent(f).slice(-1), [':1.42 hotkeyUp']);
+});
+
+// The signals sent, as `<destination> <name> <values>`.
+const signals = f => f.actions.map(([destination, , , name, value]) => `${destination} ${name} ${JSON.stringify(value.value)}`);
+const D = 40; // the D key's X key code
+
+test('a recorded key is held by its key code with the helper\'s masks, for dictation and agent mode, whatever it types', async () => {
+    const f = await fixture();
+    assert.equal(f.hotkey(true), true);
+    assert.deepEqual([...f.grabs.values()], RIGHT_ALT);
+    // Another key: Right Alt is let go first, and the recorded key's accelerators name it by its code.
+    assert.equal(f.setKey(D, [1], [5]), true);
+    assert.deepEqual([...f.grabs.values()], ['<Control>0x28', '<Control><Shift>0x28']);
+    f.pressing(KEY.a, D); // a layout where the key types something else: still the key, and no AltGr refusal
+    f.display.emit('accelerator-activated', grabOf(f, '<Control>0x28'));
+    assert.deepEqual(sent(f), [':1.42 hotkeyDown']);
+    assert.equal(f.modals.length, 1, 'the keyboard is held');
+    f.key('release', KEY.a, false, D);
+    assert.deepEqual(sent(f), [':1.42 hotkeyDown', ':1.42 hotkeyUp']);
+    f.actions.length = 0;
+    f.display.emit('accelerator-activated', grabOf(f, '<Control><Shift>0x28'));
+    assert.deepEqual(sent(f), [':1.42 hotkeyAgentDown']);
+    f.key('release', KEY.a, false, D);
+    // Every modifier, and a key code below 0x10 still two digits (Mutter reads `0xa` as a keysym).
+    assert.equal(f.setKey(9 + 1, [15]), true);
+    assert.deepEqual([...f.grabs.values()], ['<Control><Alt><Shift><Super>0x0a']);
+    // Changing it while it is held ends the hold first.
+    f.display.emit('accelerator-activated', grabOf(f, '<Control><Alt><Shift><Super>0x0a'));
+    assert.equal(f.modals.length, 1);
+    f.actions.length = 0;
+    assert.equal(f.setKey(D, [0], [4]), true);
+    assert.equal(f.modals.length, 0);
+    assert.deepEqual(sent(f), [':1.42 hotkeyUp']);
+    assert.deepEqual([...f.grabs.values()], ['0x28', '<Shift>0x28']);
+    // The same key again changes nothing.
+    const ids = [...f.grabs.keys()];
+    assert.equal(f.setKey(D, [0], [4]), true);
+    assert.deepEqual([...f.grabs.keys()], ids);
+    // Right Alt again, by its keysym.
+    assert.equal(f.hotkey(true), true);
+    assert.deepEqual([...f.grabs.values()], RIGHT_ALT);
+    // No masks lets the key go.
+    assert.equal(f.setKey(D, [1]), true);
+    assert.equal(f.setKey(D, [], []), true);
+    assert.equal(f.grabs.size, 0);
+    f.extension.disable();
+});
+
+test('a recorded key the helper could not have sent, or another client\'s, is refused and changes nothing', async () => {
+    const f = await fixture();
+    assert.equal(f.setKey(D, [1]), true);
+    const held = [...f.grabs.values()];
+    const many = Array.from({length: 17}, (_, index) => index % 16);
+    for (const [code, dictation, agent] of [[7, [0], []], [256, [0], []], [1.5, [0], []], [D, [16], []], [D, [-1], []], [D, [0.5], []],
+        [D, many, []], [D, [], [4]], [D, [0], [16]]])
+        assert.equal(f.setKey(code, dictation, agent), false, `${code} ${dictation} ${agent}`);
+    assert.equal(f.setKey(D, [0], [], ':1.99'), false, 'another client');
+    assert.deepEqual([...f.grabs.values()], held);
+    f.extension.disable();
+});
+
+test('a recorded key the Shell cannot hold is refused without the AltGr signal, and the other keys stay', async () => {
+    const f = await fixture();
+    assert.equal(f.recording(true), true);
+    f.failGrab('<Control>0x28');
+    assert.equal(f.setKey(D, [1]), false);
+    assert.deepEqual([...f.grabs.values()], ['space', 'Escape']);
+    assert.deepEqual(sent(f), [], 'its refusal is the answer; hotkeyUnavailable is Right Alt\'s AltGr');
+    f.extension.disable();
+});
+
+test('the trial hold takes each accelerator and lets it go, and counts the key already held', async () => {
+    const f = await fixture();
+    assert.equal(f.extension.TryKey(D, [1, 5]), true);
+    assert.equal(f.grabs.size, 0, 'nothing kept');
+    f.failGrab('<Control><Shift>0x28');
+    assert.equal(f.extension.TryKey(D, [1, 5]), false);
+    assert.equal(f.grabs.size, 0, 'the one taken is let go');
+    f.failGrab(null);
+    assert.equal(f.setKey(D, [1], [5]), true);
+    f.failGrab('<Control>0x28'); // held already, by this extension
+    assert.equal(f.extension.TryKey(D, [1, 5]), true);
+    assert.equal(f.grabs.size, 2);
+    for (const [code, masks] of [[7, [0]], [D, []], [D, [16]], [D, 'x']]) assert.equal(f.extension.TryKey(code, masks), false);
+    f.extension.disable();
+});
+
+test('a capture streams every key to its helper under a modal grab while the app\'s window has the focus', async () => {
+    const f = await fixture();
+    assert.equal(f.capture(1), false, 'another process\'s window is in front');
+    assert.equal(f.modals.length, 0);
+    assert.equal(f.capture(4242), true);
+    assert.equal(f.modals.length, 1);
+    assert.equal(f.modals[0].params.actionMode, 0, 'no action: no accelerator and no overlay');
+    assert.equal(f.added.length, 1);
+    assert.equal(f.captured('press', KEY.d, D, {typed: 'd'})[0], true, 'kept from everyone');
+    f.captured('press', KEY.d, D, {repeated: true, typed: 'd'});
+    f.captured('release', KEY.d, D);
+    f.captured('press', KEY.Super_L, 133);
+    f.captured('press', KEY.Super_R, 134);
+    f.captured('press', 0xffe1, 50); // no character, no name
+    assert.deepEqual(signals(f), [
+        `:1.42 CaptureKey [${D},${KEY.d},true,false,false,100]`,
+        `:1.42 CaptureKey [${D},${KEY.d},true,true,false,100]`,
+        `:1.42 CaptureKey [${D},${KEY.d},false,false,false,0]`,
+        `:1.42 CaptureKey [133,${KEY.Super_L},true,false,true,0]`,
+        `:1.42 CaptureKey [134,${KEY.Super_R},true,false,true,0]`,
+        `:1.42 CaptureKey [50,${0xffe1},true,false,false,0]`,
+    ]);
+    // Another client cannot end it; the helper can, and is not told back.
+    f.actions.length = 0;
+    assert.equal(f.endCapture(':1.99'), true);
+    assert.equal(f.modals.length, 1);
+    assert.equal(f.endCapture(), true);
+    assert.equal(f.modals.length, 0);
+    assert.ok(f.added[0].destroyed);
+    assert.deepEqual(signals(f), []);
+    // With nothing held the session is anyone's again.
+    assert.equal(f.capture(4242, ':1.99'), true);
+    f.endCapture(':1.99');
+    // A setting naming one key: only that key is it. None set: no key is it.
+    f.overlay('Super_L');
+    assert.equal(f.capture(), true);
+    f.captured('press', KEY.Super_L, 133);
+    f.captured('press', KEY.Super_R, 134);
+    assert.deepEqual(signals(f), [`:1.42 CaptureKey [133,${KEY.Super_L},true,false,true,0]`, `:1.42 CaptureKey [134,${KEY.Super_R},true,false,false,0]`]);
+    f.actions.length = 0;
+    f.overlay('');
+    assert.equal(f.capture(), true);
+    f.captured('press', KEY.Super_L, 133);
+    assert.deepEqual(signals(f), [`:1.42 CaptureKey [133,${KEY.Super_L},true,false,false,0]`]);
+    f.extension.disable();
+});
+
+test('a capture ends at a click, a focus change, a Shell dialog, a lock or the helper leaving, and says why', async () => {
+    const f = await fixture();
+    const ended = () => signals(f).filter(line => line.includes('CaptureEnded'));
+    for (const signal of ['button-press-event', 'touch-event']) {
+        f.actions.length = 0;
+        assert.equal(f.capture(), true);
+        f.modals[0].actor.emit(signal);
+        assert.equal(f.modals.length, 0);
+        assert.deepEqual(ended(), [':1.42 CaptureEnded ["cancel"]']);
+    }
+    f.actions.length = 0;
+    assert.equal(f.capture(), true);
+    const other = Object.assign(new Signals(), {get_frame_rect: f.window.get_frame_rect, get_id: () => 7001, get_pid: () => 4243});
+    f.display.focus_window = other; f.display.emit('notify::focus-window');
+    assert.equal(f.modals.length, 0);
+    assert.deepEqual(ended(), [':1.42 CaptureEnded ["focusLost"]']);
+    f.display.focus_window = f.window; f.display.emit('notify::focus-window');
+    f.actions.length = 0;
+    assert.equal(f.capture(), true);
+    const {grab} = f.modals[0];
+    grab.revoked = false; grab.emit('notify::revoked');
+    assert.equal(f.modals.length, 1, 'a grab ending under it is no revocation');
+    grab.revoked = true; grab.emit('notify::revoked');
+    assert.equal(f.modals.length, 0);
+    assert.deepEqual(ended(), [':1.42 CaptureEnded ["focusLost"]']);
+    f.actions.length = 0;
+    assert.equal(f.capture(), true);
+    f.sessionMode.isLocked = true; f.sessionMode.emit('updated');
+    assert.equal(f.modals.length, 0);
+    assert.deepEqual(ended(), [':1.42 CaptureEnded ["focusLost"]']);
+    f.sessionMode.isLocked = false; f.sessionMode.emit('updated');
+    assert.equal(f.capture(), true);
+    f.disconnectOwner();
+    assert.equal(f.modals.length, 0);
+    assert.equal(f.capture(4242, ':1.99'), true, 'the session is let go with it');
+    f.extension.disable();
+    assert.equal(f.modals.length, 0);
+});
+
+test('a capture never starts over a dictation hold, a lock, a Shell modal or another helper, and a newer one replaces it', async () => {
+    const f = await fixture();
+    assert.equal(f.hotkey(true), true);
+    f.display.emit('accelerator-activated', grabOf(f, 'Alt_R'));
+    assert.equal(f.capture(), false, 'a dictation hold');
+    f.key('release', KEY.Alt_R);
+    f.shellModal(true);
+    assert.equal(f.capture(), false, 'the Shell has the keyboard');
+    f.shellModal(false);
+    f.sessionMode.isLocked = true;
+    assert.equal(f.capture(), false, 'locked');
+    f.sessionMode.isLocked = false;
+    assert.equal(f.capture(4242, ':1.99'), false, 'another helper owns the session');
+    f.display.focus_window = null;
+    assert.equal(f.capture(), false, 'no window has the focus');
+    f.display.focus_window = f.window;
+    f.actions.length = 0;
+    assert.equal(f.capture(), true);
+    assert.equal(f.capture(), true);
+    assert.equal(f.modals.length, 1, 'one capture at a time');
+    assert.ok(f.added.at(-2).destroyed && !f.added.at(-1).destroyed);
+    assert.deepEqual(signals(f), [], 'the helper replaced it itself');
+    // The dictation key stays held through it, and after it.
+    f.endCapture();
+    assert.deepEqual([...f.grabs.values()], RIGHT_ALT);
+    f.extension.disable();
 });

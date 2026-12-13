@@ -14,6 +14,8 @@ import gi
 from gi.repository import Gio, GLib
 
 os.environ['IBUS_ADDRESS'] = os.environ['DBUS_SESSION_BUS_ADDRESS']
+# GNOME: the helper says it can record the dictation key.
+os.environ['XDG_CURRENT_DESKTOP'] = 'ubuntu:GNOME'
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 # The portal's name is held too, unanswered, so configuring F8 starts no real portal on this bus.
 for name in ['org.gnome.Shell', 'org.freedesktop.IBus', 'org.freedesktop.portal.Desktop']:
@@ -31,7 +33,7 @@ info = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="ai.tabmail.Voice.C
 <method name="SetRecording"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="SetHotkey"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <signal name="Action"><arg type="s"/></signal></interface></node>''')
-state = {'version': 5, 'rect': {'x': 120, 'y': 140, 'width': 1, 'height': 20}, 'focus': (77, 4242), 'reads': 0,
+state = {'version': 6, 'rect': {'x': 120, 'y': 140, 'width': 1, 'height': 20}, 'focus': (77, 4242), 'reads': 0,
          'recording': False, 'owner': None, 'language': 'ko', 'language_calls': 0, 'hotkey': []}
 
 
@@ -139,7 +141,7 @@ try:
         assert 'error' in hotkey.request('caretAnchor', {'window': window}), f'window {window!r} is refused'
     assert 'error' in hotkey.request('caretAnchor'), 'a caret asked for no window is refused'
     # An extension loaded before an upgrade keeps running until the next login: not ready.
-    for version in (1, 2, 4, 99):
+    for version in (1, 2, 4, 5, 99):
         state['version'] = version
         assert hotkey.request('gnomeIntegration')['result'] is False
     state['rect'] = {'x': 1, 'y': 1, 'width': -1, 'height': 20}
@@ -171,7 +173,7 @@ try:
     # Right Alt is held by the Shell, not the portal, and asked for again there; F8 lets it go.
     timing = {'tapMaxDuration': 0.3, 'doubleTapWindow': 0.4}
     # Each answer goes out first as the hotkeyState event the app reads, then as the reply (ADR-DESK-069).
-    held = {'hotkey': 'rightAlt', 'held': True}
+    held = {'hotkey': 'rightAlt', 'held': True, 'canRecord': True}
     for method, params, calls in (('configure', {'hotkey': 'rightAlt', **timing}, [True]), ('requestHotkey', None, [True, True])):
         reply = hotkey.request(method, params)
         assert reply['result'] == held, reply
@@ -179,6 +181,8 @@ try:
         assert state['hotkey'] == calls
     hotkey.request('configure', {'hotkey': 'F8', **timing})
     hotkey.until(lambda: state['hotkey'] == [True, True, False])
+    # A Shell whose extension cannot record (one loaded before an upgrade): the recording is unavailable.
+    assert hotkey.request('captureKey', {'deadline': 5})['result'] == {'ended': 'unavailable', 'reason': 'needsGnomeIntegration'}
 
     system.quiet()
     assert system.request('keyboardLanguage')['result'] == {'code': 'ko'}

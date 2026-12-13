@@ -15,8 +15,8 @@ assert actions == ["start", "finish", "start", "cancel", "startAgent", "finish",
 # not held while set up again, held again.
 held = [message for message in messages if message.get("event") == "hotkeyState"]
 assert all(message["hotkey"] == "F8" for message in held), held
-assert all(message == {"event": "hotkeyState", "hotkey": "F8", "held": False, "reason": "needsShortcutPermission"} for message in held if not message["held"]), held
-assert all(message == {"event": "hotkeyState", "hotkey": "F8", "held": True} for message in held if message["held"]), held
+assert all(message == {"event": "hotkeyState", "hotkey": "F8", "held": False, "canRecord": False, "reason": "needsShortcutPermission"} for message in held if not message["held"]), held
+assert all(message == {"event": "hotkeyState", "hotkey": "F8", "held": True, "canRecord": False} for message in held if message["held"]), held
 assert [message["held"] for message in held][-4:] == [True, False, False, True], held
 assert [message["held"] for message in held].count(True) == 2, held
 # Every requestHotkey reply (marked "replied" where it lands) comes right after the hotkeyState event

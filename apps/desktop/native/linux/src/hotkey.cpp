@@ -22,13 +22,22 @@ int main() {
                 !params.contains("doubleTapWindow") || !params["doubleTapWindow"].is_number()) throw std::runtime_error("invalid configuration");
             const auto key = params["hotkey"].get<std::string>();
             const double tap = params["tapMaxDuration"], window = params["doubleTapWindow"];
-            if ((key != "F8" && key != "F9" && key != "rightAlt") || !std::isfinite(tap) || tap < 0 || !std::isfinite(window) || window < 0)
+            // A built-in key, or a binding a `captureKey` reply gave (ADR-DESK-069).
+            const auto recorded = voice::gnome::RecordedKey::parse(key);
+            if ((key != "F8" && key != "F9" && key != "rightAlt" && !recorded) || !std::isfinite(tap) || tap < 0 || !std::isfinite(window) || window < 0)
                 throw std::runtime_error("invalid shortcut configuration");
             gesture.tapMaxDuration = tap; gesture.doubleTapWindow = window;
-            // Right Alt is a lone modifier, which the portal cannot bind; the Shell
-            // extension holds it instead.
-            if (key == "rightAlt") { portal.disable(); controls.setHotkey(true, std::move(reply)); }
+            // Right Alt is a lone modifier, which the portal cannot bind, and a recorded key is held by its
+            // key code, which the portal cannot name; the Shell extension holds them instead.
+            if (key == "rightAlt" || recorded) { portal.disable(); controls.setHotkey(true, std::move(reply), recorded); }
             else { controls.setHotkey(false); reply(portal.configure(key), true); }
+        } else if (method == "captureKey") {
+            if (!params.is_object() || !params.contains("deadline") || !params["deadline"].is_number()) throw std::runtime_error("captureKey needs a deadline");
+            const double deadline = params["deadline"];
+            if (!std::isfinite(deadline) || deadline <= 0) throw std::runtime_error("captureKey needs a deadline");
+            controls.capture(deadline, std::move(reply));
+        } else if (method == "captureCancel") {
+            controls.cancelCapture(); reply(JSON::object(), true);
         } else if (method == "requestHotkey") {
             const auto parent = params.value("parent", std::string{});
             if (!parent.empty() && (parent.size() > 32 || !parent.starts_with("x11:") || parent.size() == 4 ||
