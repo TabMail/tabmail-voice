@@ -696,7 +696,11 @@ describe("helper wire contract", () => {
     }));
 
     const handlers = registered("native/macos/Sources/VoiceHotkeyKit/HotkeyService.swift");
-    expect(new Set(sent.map((request) => request.method))).toEqual(new Set(handlers.keys()));
+    // The recorder's requests (ADR-DESK-069): the helper answers them before Settings has a recorder that sends
+    // them; the recorder's change sends them and drops this exception.
+    const recorder = ["captureKey", "captureCancel"];
+    for (const method of recorder) expect(sent.map((request) => request.method), `${method} is sent: drop the exception`).not.toContain(method);
+    expect(new Set([...sent.map((request) => request.method), ...recorder])).toEqual(new Set(handlers.keys()));
     for (const { method, params } of sent) {
       for (const param of handlers.get(method) ?? []) expect(params, `${method} without ${param}`).toContain(param);
     }

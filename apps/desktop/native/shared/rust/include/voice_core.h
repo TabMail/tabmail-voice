@@ -155,12 +155,13 @@ enum { VoiceLosesShiftAgent = 1 };
 uint32_t voice_core_capture_loses(uint32_t mask, uint32_t shiftKey);
 /* Modifiers held at a recorded key's press: 0 another shortcut, 1 the key, 2 the key in agent mode. */
 uint32_t voice_core_hotkey_match(uint32_t required, uint32_t held);
-/* A recorded key's events: a press owns the key until its release, so a matched press's repeats and
- * release are VoicePressRepeat and VoicePressRelease, and a typing press's stay VoicePressTyping,
- * whatever is held by then. */
+/* A recorded key's events (`repeat`: a key-down that is the key's auto-repeat): a press owns the key
+ * until its release, so a matched press's repeats and release are VoicePressRepeat and
+ * VoicePressRelease, and a typing press's stay VoicePressTyping, whatever is held by then. A repeat
+ * with no press seen is typing, as are its later repeats and release. */
 typedef struct { uint32_t modifiers, down; } VoicePressState;
 enum VoicePressEvent { VoicePressTyping = 0, VoicePress = 1, VoicePressAgent = 2, VoicePressRepeat = 3, VoicePressRelease = 4 };
-uint32_t voice_core_press_feed(VoicePressState *state, uint32_t down, uint32_t held);
+uint32_t voice_core_press_feed(VoicePressState *state, uint32_t down, uint32_t repeat, uint32_t held);
 
 /* Microphone sessions ABI (voice-microphone, ADR-DESK-032): zero-initialize one state per helper
  * process; its fields are reserved to the core. Caller holds exclusive access during mutation. No

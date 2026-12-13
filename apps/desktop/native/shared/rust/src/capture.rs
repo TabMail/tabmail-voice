@@ -132,7 +132,9 @@ const PRESS_RELEASE: u32 = 4;
 
 /// A press owns the key until its release: once it matched, the key's repeats and its release are
 /// the hotkey's, whatever is held by then; once it was typing (another shortcut), they are typing,
-/// whatever is held by then. A release with no press seen is typing.
+/// whatever is held by then. A release with no press seen is typing, and so is a repeat with no press seen (the key
+/// was down before the latch started, as when it became the hotkey while held): it is no press, and nor are its
+/// later repeats.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Press {
@@ -146,7 +148,7 @@ const DOWN_HOTKEY: u32 = 1;
 const DOWN_TYPING: u32 = 2;
 
 impl Press {
-    fn feed(&mut self, down: bool, held: u32) -> u32 {
+    fn feed(&mut self, down: bool, repeat: bool, held: u32) -> u32 {
         if !down {
             let was = self.down;
             self.down = UP;
@@ -160,6 +162,10 @@ impl Press {
             DOWN_HOTKEY => return PRESS_REPEAT,
             DOWN_TYPING => return PRESS_TYPING,
             _ => {}
+        }
+        if repeat {
+            self.down = DOWN_TYPING;
+            return PRESS_TYPING;
         }
         match hotkey_match(self.modifiers, held) {
             MATCH_DICTATION => {
@@ -217,11 +223,16 @@ pub extern "C" fn voice_core_hotkey_match(required: u32, held: u32) -> u32 {
     hotkey_match(required, held)
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn voice_core_press_feed(state: *mut Press, down: u32, held: u32) -> u32 {
-    if state.is_null() || down > 1 {
+pub unsafe extern "C" fn voice_core_press_feed(
+    state: *mut Press,
+    down: u32,
+    repeat: u32,
+    held: u32,
+) -> u32 {
+    if state.is_null() || down > 1 || repeat > 1 || (down == 0 && repeat == 1) {
         return PRESS_TYPING;
     }
-    unsafe { (&mut *state).feed(down != 0, held) }
+    unsafe { (&mut *state).feed(down != 0, repeat != 0, held) }
 }
 
 #[cfg(test)]
@@ -316,6 +327,7 @@ mod tests {
                     voice_core_press_feed(
                         &mut state,
                         u32::from(step["down"].as_bool().unwrap()),
+                        u32::from(step["repeat"].as_bool().unwrap_or(false)),
                         number(&step["held"]),
                     )
                 };
@@ -361,21 +373,32 @@ mod tests {
             assert_eq!(voice_core_capture_key(std::ptr::null_mut(), 0, 0), GOING);
             assert_eq!(voice_core_capture_mask(std::ptr::null()), 0);
             assert_eq!(
-                voice_core_press_feed(std::ptr::null_mut(), 1, 0),
+                voice_core_press_feed(std::ptr::null_mut(), 1, 0, 0),
                 PRESS_TYPING
             );
         }
         assert_eq!((state.held, state.pressed, state.done), (0, 0, 0));
         assert_eq!(voice_core_capture_loses(16, 0), 0);
         assert_eq!(voice_core_capture_loses(0, 2), 0);
+        // From a held press, so an invalid event read as a release (which leaves the key up) is seen.
         let mut press = Press {
             modifiers: SHIFT,
-            down: 0,
+            down: UP,
         };
         assert_eq!(
-            unsafe { voice_core_press_feed(&mut press, 2, SHIFT) },
-            PRESS_TYPING
+            unsafe { voice_core_press_feed(&mut press, 1, 0, SHIFT) },
+            PRESS
         );
-        assert_eq!(press.down, 0);
+        for (down, repeat) in [(2, 0), (1, 2), (0, 1)] {
+            assert_eq!(
+                unsafe { voice_core_press_feed(&mut press, down, repeat, SHIFT) },
+                PRESS_TYPING
+            );
+            assert_eq!(press.down, DOWN_HOTKEY);
+        }
+        assert_eq!(
+            unsafe { voice_core_press_feed(&mut press, 0, 0, SHIFT) },
+            PRESS_RELEASE
+        );
     }
 }

@@ -38,7 +38,7 @@ struct GestureTraceTests {
                 var action: PushToTalkGesture.Action?
                 switch step.event {
                 case "down", "up":
-                    action = gesture.modifierChanged(keyCode: gesture.hotkey.keyCode, isDown: step.event == "down", at: step.time, agent: step.agent ?? false)
+                    action = gesture.modifierChanged(keyCode: DictationHotkey.rightOption.keyCode, isDown: step.event == "down", at: step.time, agent: step.agent ?? false)
                 case "key":
                     let key = step.key == 32 ? PushToTalkGesture.toggleKeyCode : step.key == 27 ? PushToTalkGesture.cancelKeyCode : UInt16(0)
                     action = gesture.keyPressed(keyCode: key, isRepeat: step.repeat ?? false)

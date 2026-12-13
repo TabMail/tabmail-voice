@@ -110,8 +110,34 @@ struct HotkeyServiceTests {
     /// `configure`'s answer (ADR-DESK-069): the key asked for and whether the tap holds it; with no tap, why.
     /// The channel call itself would install a real tap in the test process, so the answer is built alone.
     @Test func theHoldAnswerNamesTheKeyAndWhyItIsNotHeld() {
-        #expect(HotkeyService.holdAnswer(hotkey: "function", held: true) == ["hotkey": "function", "held": true])
-        #expect(HotkeyService.holdAnswer(hotkey: "rightOption", held: false) == ["hotkey": "rightOption", "held": false, "reason": "needsAccessibility"])
+        #expect(HotkeyService.holdAnswer(hotkey: "function", held: true) == ["hotkey": "function", "held": true, "canRecord": true])
+        #expect(HotkeyService.holdAnswer(hotkey: "rightOption", held: false) == ["hotkey": "rightOption", "held": false, "reason": "needsAccessibility", "canRecord": true])
+    }
+
+    /// `captureKey` with no tap answers at once, unavailable, and records nothing; a request without a usable
+    /// deadline fails; `captureCancel` with none under way answers. `configure` refuses a binding this helper
+    /// could not have recorded before it touches the tap.
+    @Test func captureRequestsOverTheWire() async {
+        let lines = Lines()
+        let channel = HelperChannel(output: { lines.append($0) })
+        let monitor = HotkeyService.register(on: channel)
+        await channel.handle(line: Data(#"{"id":1,"method":"captureKey","params":{"deadline":10}}"#.utf8))
+        #expect(lines.all.contains(["id": 1, "result": ["ended": "unavailable", "reason": "needsAccessibility"]]))
+        #expect(!monitor.isCapturing)
+        for (id, params) in [(2, #"{}"#), (3, #"{"deadline":0}"#), (4, #"{"deadline":-1}"#), (5, #"{"deadline":"10"}"#)] {
+            await channel.handle(line: Data(#"{"id":\#(id),"method":"captureKey","params":\#(params)}"#.utf8))
+            #expect(lines.all.contains { $0["id"] == .number(Double(id)) && $0["error"] != nil }, "\(params)")
+        }
+        await channel.handle(line: Data(#"{"id":6,"method":"captureCancel"}"#.utf8))
+        #expect(lines.all.contains(["id": 6, "result": [:]]))
+        // A capture under way (started on the monitor: over the wire it needs a tap) ends on the request.
+        var ends: [CaptureEnd] = []
+        monitor.capture(deadline: 60) { ends.append($0) }
+        await channel.handle(line: Data(#"{"id":8,"method":"captureCancel"}"#.utf8))
+        #expect(ends == [.cancel])
+        await channel.handle(line: Data(#"{"id":7,"method":"configure","params":{"hotkey":"macos:49:0","tapMaxDuration":0.25,"doubleTapWindow":0.4}}"#.utf8))
+        #expect(lines.all.contains { $0["id"] == 7 && $0["error"] != nil })
+        #expect(!monitor.isInstalled && monitor.binding == .builtIn(.rightOption))
     }
 
     @Test func theClickTapHearsButtonsGoingDownAndPassesThemOn() async throws {
