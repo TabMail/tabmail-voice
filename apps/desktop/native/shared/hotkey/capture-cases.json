@@ -1,0 +1,770 @@
+{
+  "capture": [
+    {
+      "name": "a key alone",
+      "steps": [
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "Shift+D",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": true,
+          "outcome": null,
+          "mask": 4
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 4
+        }
+      ]
+    },
+    {
+      "name": "Ctrl+Alt+D",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 2,
+          "down": true,
+          "outcome": null,
+          "mask": 3
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 3
+        }
+      ]
+    },
+    {
+      "name": "Right Alt alone ends at its release",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": true,
+          "outcome": null,
+          "mask": 2
+        },
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "Right Shift alone",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 5,
+          "down": true,
+          "outcome": null,
+          "mask": 4
+        },
+        {
+          "event": "modifier",
+          "slot": 5,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "Ctrl+Shift with no key is refused when both are up",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": true,
+          "outcome": null,
+          "mask": 5
+        },
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": false,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": false,
+          "outcome": "modifiersOnly",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "left and right Shift are two modifiers",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": true,
+          "outcome": null,
+          "mask": 4
+        },
+        {
+          "event": "modifier",
+          "slot": 5,
+          "down": true,
+          "outcome": null,
+          "mask": 4
+        },
+        {
+          "event": "modifier",
+          "slot": 5,
+          "down": false,
+          "outcome": null,
+          "mask": 4
+        },
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": false,
+          "outcome": "modifiersOnly",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "a key pressed while one of two modifiers is still down",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": true,
+          "outcome": null,
+          "mask": 5
+        },
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": false,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 1
+        }
+      ]
+    },
+    {
+      "name": "Escape cancels",
+      "steps": [
+        {
+          "event": "key",
+          "key": "escape",
+          "outcome": "cancel",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "Shift+Escape cancels too",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": true,
+          "outcome": null,
+          "mask": 4
+        },
+        {
+          "event": "key",
+          "key": "escape",
+          "outcome": "cancel",
+          "mask": 4
+        }
+      ]
+    },
+    {
+      "name": "Space is refused",
+      "steps": [
+        {
+          "event": "key",
+          "key": "space",
+          "outcome": "gestureKey",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "Ctrl+Space is refused",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "key",
+          "key": "space",
+          "outcome": "gestureKey",
+          "mask": 1
+        }
+      ]
+    },
+    {
+      "name": "a repeat of a key down before the capture began is not a key",
+      "steps": [
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": null,
+          "mask": 0,
+          "repeat": true
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "a modifier released that was down before the capture began",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": false,
+          "outcome": null,
+          "mask": 0
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "nothing counts after the capture ended",
+      "steps": [
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 0
+        },
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": true,
+          "outcome": null,
+          "mask": 0
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": null,
+          "mask": 0
+        },
+        {
+          "event": "modifier",
+          "slot": 4,
+          "down": false,
+          "outcome": null,
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "nothing counts after a lone modifier's ending",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": true,
+          "outcome": null,
+          "mask": 2
+        },
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": null,
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "nothing counts after a modifiers-only ending",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 2,
+          "down": true,
+          "outcome": null,
+          "mask": 3
+        },
+        {
+          "event": "modifier",
+          "slot": 2,
+          "down": false,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": false,
+          "outcome": "modifiersOnly",
+          "mask": 0
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": null,
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "Command+D",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 6,
+          "down": true,
+          "outcome": null,
+          "mask": 8
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 8
+        }
+      ]
+    },
+    {
+      "name": "right Control+D",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 1,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 1
+        }
+      ]
+    },
+    {
+      "name": "right Command alone",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 7,
+          "down": true,
+          "outcome": null,
+          "mask": 8
+        },
+        {
+          "event": "modifier",
+          "slot": 7,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "a modifier's own repeats change nothing",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": true,
+          "outcome": null,
+          "mask": 2
+        },
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": true,
+          "outcome": null,
+          "mask": 2
+        },
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        }
+      ]
+    }
+  ],
+  "match": [
+    {
+      "name": "a lone key with nothing held",
+      "required": 0,
+      "held": 0,
+      "match": 1
+    },
+    {
+      "name": "a lone key with Shift is agent mode",
+      "required": 0,
+      "held": 4,
+      "match": 2
+    },
+    {
+      "name": "a lone key with Control is another shortcut",
+      "required": 0,
+      "held": 1,
+      "match": 0
+    },
+    {
+      "name": "Shift+D needs Shift",
+      "required": 4,
+      "held": 0,
+      "match": 0
+    },
+    {
+      "name": "Shift+D with Shift",
+      "required": 4,
+      "held": 4,
+      "match": 1
+    },
+    {
+      "name": "Shift+D with Control and Shift is another shortcut",
+      "required": 4,
+      "held": 5,
+      "match": 0
+    },
+    {
+      "name": "Ctrl+Alt+D exactly",
+      "required": 3,
+      "held": 3,
+      "match": 1
+    },
+    {
+      "name": "Ctrl+Alt+D with Shift is agent mode",
+      "required": 3,
+      "held": 7,
+      "match": 2
+    },
+    {
+      "name": "Ctrl+Alt+D with Ctrl alone",
+      "required": 3,
+      "held": 1,
+      "match": 0
+    },
+    {
+      "name": "Ctrl+Alt+D with Meta too",
+      "required": 3,
+      "held": 11,
+      "match": 0
+    },
+    {
+      "name": "Command+D with Command and Shift is agent mode",
+      "required": 8,
+      "held": 12,
+      "match": 2
+    },
+    {
+      "name": "unknown bits never match",
+      "required": 16,
+      "held": 16,
+      "match": 0
+    },
+    {
+      "name": "unknown held bits never match",
+      "required": 0,
+      "held": 32,
+      "match": 0
+    },
+    {
+      "name": "Control and Shift on a lone key is another shortcut, not agent mode",
+      "required": 0,
+      "held": 5,
+      "match": 0
+    },
+    {
+      "name": "Control+Alt with Shift and Command is another shortcut",
+      "required": 3,
+      "held": 15,
+      "match": 0
+    }
+  ],
+  "press": [
+    {
+      "name": "a lone key: press, repeats, release",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "held": 0,
+          "event": "press"
+        },
+        {
+          "down": true,
+          "held": 0,
+          "event": "repeat"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "release"
+        }
+      ]
+    },
+    {
+      "name": "a lone key with Shift is agent mode",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "held": 4,
+          "event": "pressAgent"
+        },
+        {
+          "down": false,
+          "held": 4,
+          "event": "release"
+        }
+      ]
+    },
+    {
+      "name": "with Control it is another shortcut, and so is its release",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "held": 1,
+          "event": "typing"
+        },
+        {
+          "down": false,
+          "held": 1,
+          "event": "typing"
+        }
+      ]
+    },
+    {
+      "name": "repeats and the release stay the hotkey's after Shift is let go",
+      "modifiers": 4,
+      "steps": [
+        {
+          "down": true,
+          "held": 4,
+          "event": "press"
+        },
+        {
+          "down": true,
+          "held": 0,
+          "event": "repeat"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "release"
+        }
+      ]
+    },
+    {
+      "name": "a release with no press is typing",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": false,
+          "held": 0,
+          "event": "typing"
+        }
+      ]
+    },
+    {
+      "name": "after a release the next press is matched afresh",
+      "modifiers": 3,
+      "steps": [
+        {
+          "down": true,
+          "held": 3,
+          "event": "press"
+        },
+        {
+          "down": false,
+          "held": 3,
+          "event": "release"
+        },
+        {
+          "down": true,
+          "held": 1,
+          "event": "typing"
+        }
+      ]
+    },
+    {
+      "name": "a typing press's repeats and release stay typing after Control is let go",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "held": 1,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 1,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 0,
+          "event": "typing"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 0,
+          "event": "press"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "release"
+        }
+      ]
+    },
+    {
+      "name": "a typing press's repeats stay typing when Control is let go and Shift is still held",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "held": 5,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 4,
+          "event": "typing"
+        },
+        {
+          "down": false,
+          "held": 4,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 4,
+          "event": "pressAgent"
+        }
+      ]
+    }
+  ],
+  "loses": [
+    {
+      "name": "a key alone loses nothing",
+      "mask": 0,
+      "shiftKey": false,
+      "loses": 0
+    },
+    {
+      "name": "Ctrl+D loses nothing",
+      "mask": 1,
+      "shiftKey": false,
+      "loses": 0
+    },
+    {
+      "name": "Shift+D loses agent mode",
+      "mask": 4,
+      "shiftKey": false,
+      "loses": 1
+    },
+    {
+      "name": "Ctrl+Shift+D loses agent mode",
+      "mask": 5,
+      "shiftKey": false,
+      "loses": 1
+    },
+    {
+      "name": "Shift alone loses agent mode",
+      "mask": 0,
+      "shiftKey": true,
+      "loses": 1
+    },
+    {
+      "name": "Right Alt alone loses nothing",
+      "mask": 0,
+      "shiftKey": false,
+      "loses": 0
+    },
+    {
+      "name": "an unknown bit beside Shift is refused",
+      "mask": 20,
+      "shiftKey": false,
+      "loses": 0
+    }
+  ]
+}
