@@ -9,7 +9,6 @@ import VoiceHelperSupport
 /// `voice-macos`'s requests, over `HelperChannel`. Rects are in screen points with the origin at the
 /// primary screen's top-left and y down: Accessibility's coordinates and Electron's alike.
 ///
-/// - `frontmostApp` → `{pid, name, bundleIdentifier, path}` or null.
 /// The screen read (`readScreen`) is not here: `voice-screen-reader`, a program of its own, serves
 /// it (`ScreenReaderService`); nor is the field read for correction learning (`focusedFieldValue`),
 /// which `voice-field-reader` serves (`FieldReaderService`).
@@ -73,7 +72,6 @@ public enum MacService {
         channel.onEnd { clipboard.handOver() }
         let preparations = PreparedClipboard(clipboard)
         let paste: @MainActor @Sendable (String) async -> Void = { await TextInserter(clipboard: clipboard, pasteKeystroke: pasteKeystroke).insert($0) }
-        channel.on("frontmostApp") { _ in await MainActorTiming.run("frontmostApp") { Apps.frontmost() } }
         channel.on("redactText") { params in
             let result = try Redactor.request(JSONEncoder().encode(params), operation: .text)
             return try JSONDecoder().decode(JSON.self, from: result)

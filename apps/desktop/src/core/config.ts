@@ -15,6 +15,11 @@ export const minimumHoldDuration = 250;
 /** A tap (released within `minimumHoldDuration`) followed by another press this soon after its
  * release starts a hands-free dictation. */
 export const doubleTapWindow = 400;
+/** Longest the pill waits, from key-down, for the caret of the app the hold captured (`TargetWindows`):
+ * past it, the pill shows at the pointer. Unloaded, the caret is known well before `minimumHoldDuration`;
+ * under load the accessibility calls slow down, and the pill then waits for its place instead of
+ * showing in the wrong one. */
+export const caretPlacingTimeout = 750;
 
 // MARK: Audio
 

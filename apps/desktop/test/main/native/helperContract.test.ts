@@ -90,7 +90,6 @@ describe("helper wire contract", () => {
     const targetWindows = new TargetWindows(helper, new ScreenReader(recordingHelper().helper), "darwin");
     const target = await targetWindows.capture();
     await targetWindows.paste("text", new AbortController().signal, target!);
-    await mac.frontmostApp();
     await mac.keyboardLanguage();
     await mac.fullUserName();
     await mac.systemEmailApp();
@@ -176,24 +175,21 @@ describe("helper wire contract", () => {
     expect(registered("native/macos/Sources/VoiceMacOSKit/MacService.swift").has("focusedFieldValue")).toBe(false);
   });
 
-  /** Values, not only names: the paste carries its text and nothing else (no restore delay), and the
-   * frontmost app's reply keeps its process as the helper answers it. */
-  test("a paste carries only its text, and the frontmost app's reply keeps its process", async () => {
+  /** Values, not only names: the paste carries its text and nothing else (no restore delay). */
+  test("a paste carries only its text", async () => {
     const calls: { method: string; params: unknown; timeout: unknown }[] = [];
     const helper = {
       request: async (method: string, params?: unknown, timeout?: unknown) => {
         calls.push({ method, params, timeout });
-        return method === "frontmostApp" ? { pid: 321 } : {};
+        return {};
       },
     } as unknown as HelperClient;
     const mac = new MacSystem(helper);
 
     await mac.paste("some text");
-    expect(await mac.frontmostApp()).toBe(321);
 
     expect(calls).toEqual([
       { method: "insert", params: { text: "some text" }, timeout: config.helperRequestTimeout },
-      { method: "frontmostApp", params: undefined, timeout: undefined },
     ]);
   });
 

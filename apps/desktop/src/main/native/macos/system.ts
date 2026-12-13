@@ -42,12 +42,6 @@ export class MacSystem {
     await this.helper.request("insert", { text }, config.helperRequestTimeout, signal);
   }
 
-  /** The process of the app in front. */
-  async frontmostApp(): Promise<number | null> {
-    const app = await this.helper.request<{ pid?: unknown } | null>("frontmostApp");
-    return typeof app?.pid === "number" ? app.pid : null;
-  }
-
   async keyboardLanguage(): Promise<string | null> {
     const reply = await this.helper.request<{ code?: unknown } | null>("keyboardLanguage");
     return keyboardLanguageCode(reply?.code);

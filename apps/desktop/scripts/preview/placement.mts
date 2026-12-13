@@ -29,12 +29,11 @@ try {
     let visible = false;
     const surface = {
       setBounds: (bounds: Rect) => window.setBounds(bounds), getBounds: () => window.getBounds(),
-      isVisible: () => visible, showInactive: () => { visible = true; window.showInactive(); }, hide: () => { visible = false; window.hide(); },
+      isVisible: () => visible, isDestroyed: () => false, showInactive: () => { visible = true; window.showInactive(); }, hide: () => { visible = false; window.hide(); },
       setOpacity: (opacity: number) => window.setOpacity(opacity), setIgnoreMouseEvents: (ignore: boolean, options?: { forward?: boolean }) => window.setIgnoreMouseEvents(ignore, options),
     };
-    const controller = new OverlayWindowController(surface, async () => ({ x, y, width: 1, height: 1 }));
+    const controller = new OverlayWindowController(surface, () => ({ x, y, width: 1, height: 1 }));
     controller.update({ kind: "arming" });
-    await new Promise<void>(queueMicrotask);
     controller.update({ kind: "listening" });
     await window.loadFile(join(root, "dist/renderer/overlay/index.html"));
     await window.webContents.executeJavaScript(`new Promise((resolve, reject) => { const started = Date.now(); const check = () => { if (window.placementReady) resolve(true); else if (Date.now() - started > 5000) reject(new Error('Renderer subscription not ready')); else setTimeout(check, 10); }; check(); })`);

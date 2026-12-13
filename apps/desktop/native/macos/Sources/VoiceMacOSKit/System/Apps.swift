@@ -18,18 +18,6 @@ enum Apps {
         var json: JSON { ["bundleIdentifier": .string(bundleIdentifier), "name": .string(name), "path": .string(path)] }
     }
 
-    /// The app in front: its process, name, bundle identifier and bundle path.
-    @MainActor
-    static func frontmost() -> JSON {
-        guard let app = NSWorkspace.shared.frontmostApplication else { return .null }
-        return [
-            "pid": .number(Double(app.processIdentifier)),
-            "name": .string(app.localizedName ?? ""),
-            "bundleIdentifier": app.bundleIdentifier.map(JSON.string) ?? .null,
-            "path": app.bundleURL.map { .string($0.path) } ?? .null,
-        ]
-    }
-
     /// The app the system opens `mailto:` links with.
     @MainActor
     static func systemEmailApp() -> App? {

@@ -4,15 +4,14 @@
 
 import { type BrowserWindow, screen } from "electron";
 import * as config from "../core/config.js";
-import type { Phase } from "../core/dictation/controller.js";
-import { elapsed, errorName, log } from "../core/log.js";
+import { isResting, type Phase } from "../core/dictation/controller.js";
 import { bubblesFitUnder, chatSide, chatWindowFrame, draggedChat, opensUpward, overlayOrigin, type Point, pillPosition, type Rect } from "../core/ui/overlayGeometry.js";
 import type { ChatPlacement, OverlayState } from "../shared/ipc.js";
 
 /** Presentation operations used by the shared placement controller. A platform may present the
  * same renderer through a native window without duplicating caret or chat placement logic. */
 export type OverlaySurface = Pick<BrowserWindow,
-  "hide" | "isVisible" | "setBounds" | "getBounds" | "setOpacity" | "setIgnoreMouseEvents" | "showInactive"
+  "hide" | "isVisible" | "setBounds" | "getBounds" | "setOpacity" | "setIgnoreMouseEvents" | "showInactive" | "isDestroyed"
 >;
 
 /** How the overlay, at the chat window's tallest size while it shows, takes clicks on the chat (and,
@@ -26,8 +25,9 @@ export type ChatHitTest = "pointer" | "frame";
 
 /**
  * Shows the overlay window, anchored at the text cursor, as the dictation goes: hidden while the
- * hold is arming (the caret is looked up then), shown from listening on using the caret if ready
- * or the fallback position otherwise, and hidden once the exit animation has played. While the chat
+ * hold is arming, shown from listening on at the caret the hold's capture found (`caret`), or the
+ * fallback position without one, and hidden once the exit animation has played. It looks nothing
+ * up: the hold stays arming for it until its place is known (`TargetWindows`). While the chat
  * window is open the overlay grows to show it over the pill, which stays where it was, and takes the
  * mouse over it. The window never takes focus, so the target field keeps it and receives the paste.
  */
@@ -38,10 +38,6 @@ export class OverlayWindowController {
   get overlayPlacement(): OverlayState["overlayPlacement"] { return this.standalone?.placement; }
   private requestedChat = false;
   private requestedPill = false;
-  private lookupGeneration = 0;
-  private lookupPending = false;
-  /** When the latest caret lookup started (`performance.now()`), for the debug log. */
-  private lookupStarted = 0;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   /** The overlay last opened above the caret's line (`opensUpward`), which the view places its tip
    * by (`tipGoesAbove`). */
@@ -87,8 +83,8 @@ export class OverlayWindowController {
 
   constructor(
     private readonly window: OverlaySurface,
-    /** The caret's rect in the app in front, in top-left screen points; null when it has none. */
-    private readonly locateCaret: () => Promise<Rect | null>,
+    /** The caret of the hold under way's target, in top-left screen points; null without one. */
+    private readonly caret: () => Rect | null,
     /** Optional platform restriction, such as regions outside Windows Start/Search. */
     private readonly placementArea?: (workArea: Rect) => Rect | null,
     /** A platform's safe position when global caret coordinates are unavailable. */
@@ -128,7 +124,8 @@ export class OverlayWindowController {
    * and whether agent mode's bubbles go under it. The paste history opens by it, as the chat window
    * does (ADR-DESK-043). */
   get pillPlace(): { pill: Point; workArea: Rect; bubblesUnder: boolean } {
-    const anchor = this.anchor ?? this.pointer();
+    // No hold under way: the last hold's caret is not this place.
+    const anchor = this.anchor ?? (this.phase.kind === "idle" ? null : this.caret()) ?? this.pointer();
     const workArea = this.workArea(anchor);
     return { pill: pillPosition(anchor, workArea), workArea, bubblesUnder: bubblesFitUnder(anchor, config.pillHeight, workArea) };
   }
@@ -146,6 +143,8 @@ export class OverlayWindowController {
   /** Shows the overlay for `phase`, and the chat window over its pill while it is open (`chatOpen`),
    * where it opened: a follow-up's pill shows under it. */
   update(phase: Phase, chatOpen = false): void {
+    // Closed at quit, or for Restart to Update, while a hold's late phase or place still arrives.
+    if (this.window.isDestroyed()) return;
     this.requestedChat = chatOpen;
     this.requestedPill = phase.kind !== "idle" && phase.kind !== "arming";
     this.phase = phase;
@@ -169,16 +168,12 @@ export class OverlayWindowController {
           this.window.hide();
         }, config.overlayDismissDuration);
         this.anchor = null;
-        this.lookupGeneration += 1;
-        this.lookupPending = false;
         return;
       case "notPasted":
         // Not pasted where the user spoke: the note goes where the user is now, at the mouse
         // pointer (ADR-DESK-042), and takes clicks once the page says where it is, or at once.
         if (this.note) return;
         this.cancelHide();
-        this.lookupGeneration += 1;
-        this.lookupPending = false;
         this.anchor = this.pointer();
         this.note = true;
         this.takesClicks = false;
@@ -190,17 +185,10 @@ export class OverlayWindowController {
         // window just closed stays up, transparent, while its page draws it closed.
         this.cancelHide();
         if (!this.chatClosing) this.window.hide();
-        this.lookUpCaret();
+        this.anchor = null;
         return;
       default:
         if (this.window.isVisible() && !this.chatClosing) return;
-        if (this.lookupPending) {
-          // The reveal must not wait for accessibility. Keep this hold at its fallback
-          // position rather than jumping when a late caret lookup eventually finishes.
-          log.debug(() => `OverlayWindowController: shown with the caret lookup still under way after ${elapsed(this.lookupStarted)}; the pill stays at the fallback position`);
-          this.lookupGeneration += 1;
-          this.lookupPending = false;
-        }
         this.show();
     }
   }
@@ -226,7 +214,7 @@ export class OverlayWindowController {
       // A move with unchanged content dimensions need not trigger ResizeObserver again.
       // Reuse the last measured height; a changed width will send a fresh measurement.
       if (this.measuredChatHeight !== null) this.fitChat(this.measuredChatHeight);
-    } else if (this.requestedPill && !this.lookupPending) {
+    } else if (this.requestedPill) {
       this.show();
     }
   }
@@ -301,11 +289,9 @@ export class OverlayWindowController {
 
   /** Opens the chat window over the pill, which stays where it is, at the caret the request was
    * spoken over, or the pointer where it was then without one (`pillPosition`, as `position` placed
-   * it). A caret lookup still under way is dropped: the window stays where it opened. */
+   * it). */
   private showChat(): void {
-    this.lookupGeneration += 1;
-    this.lookupPending = false;
-    const anchor = this.anchor ?? this.pointer();
+    const anchor = this.anchor ?? this.caret() ?? this.pointer();
     if (!this.hasPlacementArea(anchor)) { this.window.hide(); return; }
     const workArea = this.workArea(anchor);
     if (this.standalone === null) this.position();
@@ -377,7 +363,7 @@ export class OverlayWindowController {
   }
 
   private show(): void {
-    if (!this.hasPlacementArea(this.anchor ?? this.pointer())) { this.window.hide(); return; }
+    if (!this.hasPlacementArea(this.anchor ?? this.caret() ?? this.pointer())) { this.window.hide(); return; }
     // Shown afresh, or placed again before the page drew it: transparent until the page has drawn
     // this placing (`drawn`), so it never shows the last frame it held.
     if (!this.window.isVisible() || this.chatClosing || this.awaitingDrawing) {
@@ -390,32 +376,9 @@ export class OverlayWindowController {
     this.window.showInactive();
   }
 
-  private lookUpCaret(): void {
-    this.lookupGeneration += 1;
-    const current = this.lookupGeneration;
-    this.anchor = null;
-    this.lookupPending = true;
-    // How long each lookup takes, and whether its answer came too late to be used, are logged to
-    // tune its waits from real lookups.
-    const started = performance.now();
-    this.lookupStarted = started;
-    void this.locateCaret()
-      .then(
-        (caret) => ({ caret, answer: caret === null ? "no caret" : "a caret" }),
-        (error: unknown) => ({ caret: null, answer: `an error (${errorName(error)})` }),
-      )
-      .then(({ caret, answer }) => {
-        const dropped = this.lookupGeneration !== current;
-        log.debug(() => `OverlayWindowController: caret lookup answered ${answer} after ${elapsed(started)}${dropped ? ", too late: dropped" : ""}`);
-        if (dropped) return;
-        this.anchor = caret;
-        this.lookupPending = false;
-      });
-  }
-
   private position(): void {
     // Without a caret (the app doesn't expose one), gather at the mouse pointer.
-    const anchor = this.anchor ?? this.pointer();
+    const anchor = this.anchor ?? this.caret() ?? this.pointer();
     // Where it was placed, for the chat window to open there even if the pointer moves meanwhile.
     this.anchor = anchor;
     const workArea = this.workArea(anchor);
@@ -457,6 +420,14 @@ export class OverlayWindowController {
     if (this.hideTimer !== null) clearTimeout(this.hideTimer);
     this.hideTimer = null;
   }
+}
+
+/** The phase the overlay and its page show: a hold whose place is still being found (`placing`) shows
+ * as arming, as every hold does for its first `minimumHoldDuration`, until it is known. A hold that has
+ * ended shows at once: it has nothing to place. Only the overlay is held back; the dictation itself
+ * (microphone, tips, paste) follows the real phase. */
+export function shownPhase(phase: Phase, placing: boolean): Phase {
+  return placing && !isResting(phase) ? { kind: "arming" } : phase;
 }
 
 function rounded(frame: Rect): Rect {
