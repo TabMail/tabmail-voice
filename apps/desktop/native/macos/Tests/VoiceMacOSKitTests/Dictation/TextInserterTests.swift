@@ -3,7 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import AppKit
+import Carbon.HIToolbox
 import Testing
+import VoiceHelperSupport
 @testable import VoiceMacOSKit
 
 /// Uses a private, uniquely named pasteboard and a stub keystroke, so tests never touch the
@@ -15,6 +17,18 @@ struct TextInserterTests {
 
     private func inserter(onPaste: @escaping @MainActor () -> Void = {}) -> TextInserter {
         TextInserter(clipboard: ClipboardKeeper(pasteboard: pasteboard), pasteKeystroke: { onPaste() })
+    }
+
+    /// Every key press a helper posts is made by `keystroke`: both its events carry exactly the asked flags and the
+    /// helpers' mark, so voice-hotkey lets them through untouched. Made, never posted.
+    @Test func everyPostedKeystrokeIsMarkedAsTheHelpers() throws {
+        let (down, up) = try #require(TextInserter.keystroke(CGKeyCode(kVK_ANSI_V), flags: .maskCommand))
+        for event in [down, up] {
+            #expect(PostedKeys.isOurs(event))
+            #expect(event.flags == .maskCommand)
+            #expect(event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_V))
+        }
+        #expect(down.type == .keyDown && up.type == .keyUp)
     }
 
     @Test func pastesTheTextMarkedTransient() async {

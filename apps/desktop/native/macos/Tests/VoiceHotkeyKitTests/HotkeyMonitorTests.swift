@@ -193,6 +193,38 @@ struct HotkeyMonitorTests {
     }
 
     /// Uninstalling forgets the kept key-downs: their key-ups, delivered later, reach the app.
+    /// The helpers' own keys (`PostedKeys`): the paste of the last dictation, landing during the next hold, goes on
+    /// to the app and leaves that hold alone; the same key typed by the user cancels it (`aChordCancels…`).
+    @Test func aKeyTheHelpersPostedNeitherCancelsTheHoldNorIsKept() async {
+        let (monitor, actions) = makeMonitor()
+        let letterV = UInt16(kVK_ANSI_V)
+
+        #expect(hotkey(monitor, down: true))
+        #expect(monitor.handle(.keyDown, keyCode: letterV, flags: .maskCommand, isRepeat: false, at: clock.tick(), ours: true))
+        #expect(monitor.handle(.keyUp, keyCode: letterV, flags: .maskCommand, isRepeat: false, at: clock.tick(), ours: true))
+        #expect(monitor.handle(.keyDown, keyCode: space, flags: [], isRepeat: false, at: clock.tick(), ours: true), "a Space of ours is not the gesture's")
+        #expect(monitor.handle(.keyUp, keyCode: space, flags: [], isRepeat: false, at: clock.tick(), ours: true))
+        #expect(hotkey(monitor, down: false))
+
+        #expect(await dispatched(actions) == [.start, .finish])
+    }
+
+    /// A key the helpers posted between the two taps of a double tap leaves it a double tap; a key the user
+    /// typed there does not.
+    @Test func aKeyTheHelpersPostedBetweenTwoTapsKeepsTheDoubleTap() async {
+        for ours in [true, false] {
+            let (monitor, actions) = makeMonitor()
+            #expect(hotkey(monitor, down: true, at: 10))
+            #expect(hotkey(monitor, down: false, at: 10.05))
+            #expect(monitor.handle(.keyDown, keyCode: letterA, flags: [], isRepeat: false, at: 10.1, ours: ours))
+            #expect(monitor.handle(.keyUp, keyCode: letterA, flags: [], isRepeat: false, at: 10.12, ours: ours))
+            #expect(hotkey(monitor, down: true, at: 10.2))
+            #expect(hotkey(monitor, down: false, at: 10.25))
+            let handsFree = await dispatched(actions).contains(.startHandsFree)
+            #expect(handsFree == ours, "ours: \(ours)")
+        }
+    }
+
     @Test func uninstallingForgetsTheKeptKeys() {
         let (monitor, _) = makeMonitor()
         #expect(hotkey(monitor, down: true))

@@ -35,13 +35,9 @@ struct TextInserter {
     /// TargetWindows has just checked the exact window. Construct and post key-down without
     /// suspension; event creation failure must be reported rather than counted as a paste.
     static func postTargetCommandV() async throws {
-        let source = CGEventSource(stateID: .combinedSessionState)
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
+        guard let (down, up) = keystroke(CGKeyCode(kVK_ANSI_V), flags: .maskCommand) else {
             throw HelperError("could not create paste events")
         }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
         down.post(tap: .cghidEventTap)
         try? await Task.sleep(for: HelperConfig.pasteKeystrokeGap)
         up.post(tap: .cghidEventTap)
@@ -52,17 +48,25 @@ struct TextInserter {
         await postKeystroke(CGKeyCode(kVK_ANSI_V), flags: .maskCommand)
     }
 
-    /// Posts one key press to the frontmost app, with exactly `flags` held.
-    static func postKeystroke(_ keyCode: CGKeyCode, flags: CGEventFlags) async {
+    /// One key press, with exactly `flags` held, marked as the helpers' own (`PostedKeys`) so voice-hotkey's tap lets
+    /// it through untouched. Every key event a helper posts is made here.
+    static func keystroke(_ keyCode: CGKeyCode, flags: CGEventFlags) -> (down: CGEvent, up: CGEvent)? {
         let source = CGEventSource(stateID: .combinedSessionState)
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
-        else {
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else { return nil }
+        for event in [down, up] {
+            event.flags = flags
+            PostedKeys.mark(event)
+        }
+        return (down, up)
+    }
+
+    /// Posts one key press to the frontmost app, with exactly `flags` held.
+    static func postKeystroke(_ keyCode: CGKeyCode, flags: CGEventFlags) async {
+        guard let (down, up) = keystroke(keyCode, flags: flags) else {
             HelperLog.error("TextInserter: could not create keystroke events for key \(keyCode)")
             return
         }
-        down.flags = flags
-        up.flags = flags
         down.post(tap: .cghidEventTap)
         try? await Task.sleep(for: HelperConfig.pasteKeystrokeGap)
         up.post(tap: .cghidEventTap)
