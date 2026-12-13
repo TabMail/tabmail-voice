@@ -66,8 +66,10 @@ about it. The app asks and shows; it predicts nothing.
   integration supports that GNOME); elsewhere the default key is used and the stored one kept. Settings' recorder is a
   sheet over the whole window, so nothing else in Settings acts while it is up; it shows the helper's answer, one line
   per reason, refusal and loss (each a `Record` in `config.ts`, so a new one without a line does not compile), what
-  the key types, a common app shortcut (allowed with a line) and a system shortcut (refused), both by the key's name in
-  config lists; it waits for a key for the capture deadline in `config.ts` (10 s). Escape, Cancel and a click beside
+  the key types (only when every modifier held types text: Shift, and Option on macOS; a Command or Alt chord is a
+  shortcut, though the OS's translation of it gives the plain letter), a common app shortcut (allowed with a line)
+  and a system shortcut (refused), both by the key's name in config lists written as recordings name keys; the
+  request waits the capture deadline in `config.ts` (10 s) plus a helper's answer time. Escape, Cancel and a click beside
   the sheet close it; nothing is held but the old key until Save. Under the key, Settings says the helper's own reason
   when it doesn't hold it.
 - GNOME records in the Shell extension (version 6): a modal grab with no action allowed, so every key reaches the
