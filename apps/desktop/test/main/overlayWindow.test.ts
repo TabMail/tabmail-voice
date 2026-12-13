@@ -459,6 +459,23 @@ describe("OverlayWindowController", () => {
     expect(overlay.bounds()).toEqual(atPointer);
   });
 
+  /** The hold is under way from its arming, not from its listening: a short hold placed only after its
+   * release (arming, then transcribing) and a hold failing before it listened show at its caret. */
+  test.each([
+    ["transcribing", { kind: "transcribing" }],
+    ["failed", { kind: "failed", message: "Failed." }],
+  ] as const)("a hold that goes from arming straight to %s shows at its caret", (_name, next) => {
+    const fresh = recordingWindow();
+    new OverlayWindowController(fresh.window, () => null).update(next);
+    const atPointer = fresh.bounds();
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => ({ x: 400, y: 500, width: 1, height: 16 }));
+    controller.update({ kind: "arming" });
+    controller.update(next);
+    expect(overlay.visible()).toBe(true);
+    expect(overlay.bounds()).not.toEqual(atPointer);
+  });
+
   /** Where the pill of the hold under way is, for the paste history to open by (ADR-DESK-043): at
    * the caret, as placed; the pointer's once the hold is over, or before its caret is found. */
   test("the pill's place is the caret's while a hold shows, else the pointer's", async () => {
