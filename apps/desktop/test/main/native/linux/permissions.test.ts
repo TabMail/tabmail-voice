@@ -23,7 +23,7 @@ function fixture() {
   const permissions = new LinuxPermissions(helper as unknown as HelperClient, shortcut as unknown as HelperClient, hold);
   answer(true);
   const change = vi.fn(); permissions.onChange = change;
-  return { permissions, request, change, shortcutRequest, shortcutEvent: answer, forget: () => hold.forget(), event: (granted: unknown) => event({ granted }) };
+  return { permissions, hold, request, change, shortcutRequest, shortcutEvent: answer, forget: () => hold.forget(), event: (granted: unknown) => event({ granted }) };
 }
 
 test("keyboard permission follows native grants and revocation, never truthy malformed events", () => {
@@ -76,7 +76,9 @@ test("startup restores an existing paste grant, but still requires a shortcut gr
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(f.request).toHaveBeenCalledWith("restoreInsertion", {}, 185000);
   expect(f.permissions.readAccessibility()).toBe(false);
-  f.forget(); expect(f.permissions.readAccessibility(), "an answer before the helper is asked again").toBe(false);
+  f.shortcutEvent(true); expect(f.permissions.readAccessibility(), "an answer before the helper is asked again").toBe(false);
+  f.hold.ask("rightAlt"); f.shortcutEvent(true);
+  expect(f.permissions.readAccessibility(), "the restored paste grant and the key held").toBe(true);
 });
 
 /** GNOME integration, as the app's `GnomeIntegration` reports it. */

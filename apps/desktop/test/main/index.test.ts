@@ -1142,6 +1142,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   test("on Linux, Right Alt the Shell can't hold reaches the open Settings window", async () => {
     // GNOME, where the Shell holds Right Alt.
     vi.stubEnv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME");
+    try {
     await launch("linux");
     const state = () => app.handlers.get(channels.getState)?.({}, "settings") as { hotkeyUnavailable?: boolean };
     expect(state().hotkeyUnavailable).toBeUndefined();
@@ -1159,7 +1160,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(state().hotkeyUnavailable).toBeUndefined();
     hotkey.events.get("hotkeyState")!({ event: "hotkeyState", hotkey: "F8", held: false, reason: "altGr" });
     expect(state().hotkeyUnavailable).toBeUndefined();
-    vi.unstubAllEnvs();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   test("Linux placement prefers the focused element's caret over compositor geometry; the screen is read elsewhere", async () => {
@@ -4372,6 +4373,32 @@ test("Linux helper exit invalidates established permission readiness", async () 
   insertion.onExit!();
   expect((app.trayState?.() as unknown as { accessibilityTrusted: boolean }).accessibilityTrusted).toBe(false);
   vi.unstubAllEnvs();
+});
+
+test("Linux readiness follows voice-hotkey's hold answers, whichever comes last, and its exit", async () => {
+  vi.doUnmock("../../src/core/onboarding/permissions.js");
+  // Outside GNOME: GNOME integration is not part of the permission there.
+  vi.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
+  try {
+    await launch("linux");
+    const insertion = app.helpers.get("voice-linux")!;
+    const shortcut = app.helpers.get("voice-hotkey")!;
+    const trusted = () => (app.trayState?.() as unknown as { accessibilityTrusted: boolean }).accessibilityTrusted;
+    const asked = shortcut.requests.filter(({ method }) => method === "configure").at(-1)?.params as { hotkey: string };
+    // The paste grant first; the key held last is what makes it ready.
+    insertion.events.get("insertionPermissionChanged")!({ granted: true });
+    expect(trusted()).toBe(false);
+    shortcut.events.get("hotkeyState")!({ hotkey: asked.hotkey, held: true });
+    expect(trusted()).toBe(true);
+    // The portal let the key go.
+    shortcut.events.get("hotkeyState")!({ hotkey: asked.hotkey, held: false, reason: "needsShortcutPermission" });
+    expect(trusted()).toBe(false);
+    // Held again, then the helper exits: it holds nothing until it is asked again.
+    shortcut.events.get("hotkeyState")!({ hotkey: asked.hotkey, held: true });
+    expect(trusted()).toBe(true);
+    shortcut.onExit!();
+    expect(trusted()).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
 });
 
 test("outside GNOME, Linux offers F8 and F9, with Shift for agent mode", async () => {

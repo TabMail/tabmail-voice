@@ -19,6 +19,13 @@ assert all(message == {"event": "hotkeyState", "hotkey": "F8", "held": False, "r
 assert all(message == {"event": "hotkeyState", "hotkey": "F8", "held": True} for message in held if message["held"]), held
 assert [message["held"] for message in held][-4:] == [True, False, False, True], held
 assert [message["held"] for message in held].count(True) == 2, held
+# Every requestHotkey reply (marked "replied" where it lands) comes right after the hotkeyState event
+# carrying the same answer: the app reads the event, so it must be there first.
+replies = [index for index, message in enumerate(messages) if message.get("event") == "replied"]
+assert len(replies) == 9, replies
+for index in replies:
+    before = messages[index - 1]
+    assert before.get("event") == "hotkeyState" and before["held"] == messages[index]["held"], messages[index - 2:index + 1]
 # Disabled for Right Alt: the dictation is cancelled, and nothing more is said of F8.
 assert messages[-1] == {"event": "action", "action": "cancel"}, messages[-1]
 assert not [message for message in messages if message.get("event") == "hotkeyInstallationChanged"], messages

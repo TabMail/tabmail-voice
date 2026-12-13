@@ -65,7 +65,12 @@ int main() {
     require(!portal.ready() && fixture.binds == 1); // A new session must bind; ListShortcuts cannot restore it.
     const auto authorize = [&](bool expected) {
         bool replied = false;
-        portal.authorize("", [&](auto result, bool success) { require(success && result == (expected ? nlohmann::json({{"hotkey", "F8"}, {"held", true}}) : notHeld)); replied = true; });
+        portal.authorize("", [&](auto result, bool success) {
+            require(success && result == (expected ? nlohmann::json({{"hotkey", "F8"}, {"held", true}}) : notHeld));
+            // Where the reply lands among the output: the app reads the hotkeyState event, which must come first.
+            output.send({{"event", "replied"}, {"held", result["held"]}});
+            replied = true;
+        });
         while (!replied) g_main_context_iteration(nullptr, true);
         require(portal.ready() == expected);
     };
