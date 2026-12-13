@@ -70,7 +70,7 @@ async function mode(value) {
   fixture.child.stdin.write(`${value}\n`);
   const reply = await fixture.next();
   assert.equal(reply.mode, value);
-  assert.deepEqual(await request("frontmostApp"), { window: reply.window }, "synthetic target is foreground");
+  assert.equal((await request("captureTarget"))?.window, reply.window, "synthetic target is foreground");
   return reply.window;
 }
 const timeout = setTimeout(() => {
@@ -98,7 +98,7 @@ try {
     assert.ok(background?.renderedText.includes("Before selected after."), "the native document text is read with another window in front");
     const whole = await request("readScreen", { target: captured, read: 41, wholeWindow: true, sameWindowAs: 40 });
     assert.ok(whole?.renderedText.includes("Before selected after."), "the whole background document retains its text");
-    assert.deepEqual(await request("frontmostApp"), { window: other }, "document reads leave foreground unchanged");
+    assert.equal((await request("captureTarget"))?.window, other, "document reads leave foreground unchanged");
     process.stdout.write("Windows native document background checks passed\n");
   } else {
   const caret = await request("caretAnchor", { window });
@@ -190,15 +190,17 @@ try {
   assert.deepEqual(await request("readScreen", { excludedAppIDs: ["VOICE-UI-FIXTURE.EXE"] }), { hidden: true }, "exclusion is exact and case insensitive, and says only that the screen is hidden");
   assert.deepEqual(await request("focusedFieldValue", { ...fieldParams, excludedAppIDs: ["voice-ui-fixture.exe"] }), { value: null });
   assert.ok(await request("readScreen", { excludedAppIDs: ["voice-ui-fixture"] }), "prefix does not exclude a different ID");
-  // The field reader reads the window the main helper names, the paste's own target, by its handle.
-  const front = await request("frontmostApp");
+  // The field reader reads the window the main helper captures, the paste's own target, by its handle.
+  const front = await request("captureTarget");
   assert.deepEqual(await request("focusedFieldValue", { ...fieldParams, window: front.window }), { value: "password: [redacted]" }, "the field reader reads the main helper's window");
   // The main helper reads neither the screen nor the field, and each reader nothing else.
   assert.equal((await rawRequest(helper, "readScreen", { excludedAppIDs: [], excludedHosts: [] })).error?.message, "Windows native request failed", "the main helper reads no screen");
   assert.equal((await rawRequest(helper, "focusedFieldValue", { ...fieldParams, excludedAppIDs: [], excludedHosts: [] })).error?.message, "Windows native request failed", "the main helper reads no field");
-  for (const method of ["caretAnchor", "insert", "focusedFieldValue", "frontmostApp", "microphoneStart"])
+  assert.equal((await rawRequest(helper, "frontmostApp", {})).error?.message, "Windows native request failed", "the main helper names the window in front only by a capture");
+  assert.equal((await rawRequest(helper, "caretAnchor", {})).error?.message, "Windows accessibility request failed", "a caret asked for no window is refused, never whatever is in front");
+  for (const method of ["caretAnchor", "insert", "focusedFieldValue", "captureTarget", "microphoneStart"])
     assert.equal((await rawRequest(reader, method, {})).error?.message, "Windows native request failed", `the screen reader does no ${method}`);
-  for (const method of ["caretAnchor", "insert", "readScreen", "frontmostApp", "microphoneStart"])
+  for (const method of ["caretAnchor", "insert", "readScreen", "captureTarget", "microphoneStart"])
     assert.equal((await rawRequest(fieldReader, method, {})).error?.message, "Windows native request failed", `the field reader does no ${method}`);
   }
   const exits = [once(fixture.child, "exit"), once(helper.child, "exit"), once(reader.child, "exit"), once(fieldReader.child, "exit")];
@@ -208,8 +210,10 @@ try {
   // Debug-only failure reasons are fixed phrases; anything else in the log fails these checks.
   const logged = (client) => client.errors().replaceAll("\r\n", "\n").replace(/^debug caret source: (text-pattern-caret|win32-edit-caret|accessible-caret|text-selection|focused-field-frame)\n/gmu, "")
     .replace(/^debug focusedFieldValue failed after \d+ms: shared core refused\n/gmu, "")
-    .replace(/^debug caret start: (?:no|\d+) block starts near the caret; the caret (?:ends a line|starts its text)\n/gmu, "");
-  assert.equal(logged(helper), document ? "" : "debug caret lookup: protected-field\n", "privacy refusals log only fixed categories");
+    .replace(/^debug caret start: (?:no|\d+) block starts near the caret; the caret (?:ends a line|starts its text)\n/gmu, "")
+    .replace(/^debug accessibility request caretAnchor failed after \d+ms: invalid target\n/gmu, "");
+  // The protected field's refusal, then the refused caret asked for no window.
+  assert.equal(logged(helper), document ? "" : "debug caret lookup: protected-field\ndebug caret lookup: provider-call-failed\n", "privacy refusals log only fixed categories");
   assert.equal(logged(reader), document ? "" : "debug screen access: excluded app not read\n", "the reader's privacy refusals log only fixed categories");
   assert.equal(logged(fieldReader), document ? "" : "debug screen access: excluded app not read\n", "the field reader's privacy refusals log only fixed categories");
   process.stdout.write(document ? "Windows document checks passed\n" : "Windows editable context, password, read-only, non-text and recovery checks passed\n");

@@ -69,18 +69,18 @@ try {
   const expectedWindow = Number(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
     "Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class FixtureWindow { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n); }'; $h=[FixtureWindow]::GetForegroundWindow(); $s=New-Object System.Text.StringBuilder 512; [void][FixtureWindow]::GetWindowText($h,$s,512); if($s.ToString() -ceq \"TabMail Terminal Insertion Fixture\") { $h.ToInt64() } else { exit 1 }",
   ], { encoding: "utf8", windowsHide: true, timeout: 5000 }).trim());
-  const target = await request("frontmostApp");
+  const target = await request("captureTarget");
   assert.ok(expectedWindow > 0 && target?.window === expectedWindow,
     "only the dedicated terminal fixture may receive synthetic input");
   for (const [name, text] of [["ASCII", "Synthetic terminal insertion"], ["Unicode", "Synthetic 界😀 é"]]) {
     stage = name;
     received = "";
-    assert.deepEqual(await request("frontmostApp"), target, "focus must not move");
+    assert.deepEqual(await request("captureTarget"), target, "focus must not move");
     await request("insert", { ...target, text, deadline: Date.now() + 3000 });
     const until = Date.now() + 1000;
     while (received.length < text.length && Date.now() < until) await pause(10);
     assert.ok(received === text, "terminal receives exactly the synthetic payload");
-    assert.deepEqual(await request("frontmostApp"), target, "insertion preserves focus");
+    assert.deepEqual(await request("captureTarget"), target, "insertion preserves focus");
     // A terminal's field for correction learning is the box around its cursor (its visible rows,
     // with no borders here), never its whole output.
     const field = await request("focusedFieldValue", { ...target, maxLength: 20_000, excludedAppIDs: [], excludedHosts: [] });

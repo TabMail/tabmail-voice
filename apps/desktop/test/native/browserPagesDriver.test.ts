@@ -153,8 +153,7 @@ function world(options: { platform?: string; selected?: (command: Command, text:
     started += 1;
     events.push("start helpers");
     const helpers: Helpers = {
-      main: helper("main", ["frontmostApp", "caretAnchor", "captureTarget"], (method) => {
-        if (method === "frontmostApp") return { pid: 42, window: 7 };
+      main: helper("main", ["caretAnchor", "captureTarget"], (method) => {
         if (method === "captureTarget") return options.capture === undefined ? captured : options.capture;
         const right = placed ? { x: content.x + (placed.to ?? 0) * 8, y: content.y + (placed.line ?? 0) * 20, height: 16 } : null;
         return options.anchor ? options.anchor(count(`anchor ${key()}`), right) : right;
@@ -353,6 +352,17 @@ describe("the browser-page driver", () => {
     expect(output.some((line) => line.startsWith("FAIL edge codemirror line-start caretAnchor: anchor"))).toBe(true);
   });
 
+  test("on Windows, a capture that names no window asks no caret, as the app asks none", async () => {
+    const { run, requests, output } = world({ platform: "win32", capture: null });
+    const { results } = await run("edge");
+    expect(requests.filter(({ method }) => method === "captureTarget").length).toBeGreaterThan(0);
+    expect(requests.filter(({ method }) => method === "caretAnchor")).toEqual([]);
+    const anchors = results.filter(({ key }) => key.endsWith(" caretAnchor"));
+    expect(anchors.length).toBeGreaterThan(0);
+    expect(anchors.every(({ outcome }) => outcome !== "pass")).toBe(true);
+    expect(output).toContain(`FAIL edge codemirror ${cases("codemirror")[0]!.name} caretAnchor: no caret anchor\n`);
+  });
+
   test("on Linux, a capture that names no window asks no caret of either helper, as the app asks none", async () => {
     const { run, requests, output } = world({ capture: null, shellAnchor: { x: 1, y: 2, height: 16 } });
     const { results } = await run();
@@ -372,11 +382,16 @@ describe("the browser-page driver", () => {
     expect(output).not.toContain(`FAIL edge codemirror ${first.name} caretAnchor: no caret anchor\n`);
   });
 
-  test("on Windows, activates the browser's window and asks for the window in front, judging anchors on the screen", async () => {
-    const { run, requests, windows } = world({ platform: "win32" });
+  test("on Windows, activates the browser's window and asks for the window the key-down captures, judging anchors on the screen", async () => {
+    const { run, requests, forbidden, windows } = world({ platform: "win32" });
     const { results, status } = await run("edge");
     expect(windows.every(({ activated }) => activated === 1)).toBe(true);
     const asked = (method: string) => requests.filter((each) => each.method === method);
+    // The window as the app captures it at key-down, once per case, never the one in front.
+    const anchored = results.filter(({ key }) => key.endsWith(" caretAnchor")).length;
+    expect(anchored).toBeGreaterThan(0);
+    expect(asked("captureTarget")).toEqual(Array(anchored).fill({ helper: "main", method: "captureTarget", params: {} }));
+    expect(forbidden).toEqual([]);
     expect(asked("focusedFieldValue").every(({ params }) => JSON.stringify(params) === JSON.stringify({ ...policy, window: 7, maxLength: fieldMaxLength }))).toBe(true);
     expect(asked("caretAnchor").every(({ helper, params }) => helper === "main" && JSON.stringify(params) === JSON.stringify({ window: 7 }))).toBe(true);
     // Every read right: Edge has no read recorded as always failing, so the run passes.
@@ -642,10 +657,10 @@ describe("a helper's requests", () => {
   test("each request is a JSON line with its own id, answered by the reply naming it", async () => {
     const { child, sent } = fake();
     const helper = rpc("voice-linux", child);
-    const first = helper.request("frontmostApp");
+    const first = helper.request("captureTarget");
     const second = helper.request("caretAnchor", { window: 7 });
     await tick();
-    expect(sent).toEqual([{ id: 1, method: "frontmostApp", params: {} }, { id: 2, method: "caretAnchor", params: { window: 7 } }]);
+    expect(sent).toEqual([{ id: 1, method: "captureTarget", params: {} }, { id: 2, method: "caretAnchor", params: { window: 7 } }]);
     child.stdout.write(`${JSON.stringify({ id: 2, result: { x: 1 } })}\n${JSON.stringify({ id: 1, result: { pid: 3 } })}\n`);
     await expect(first).resolves.toEqual({ pid: 3 });
     await expect(second).resolves.toEqual({ x: 1 });
@@ -656,7 +671,7 @@ describe("a helper's requests", () => {
     try {
       const { child } = fake();
       const helper = rpc("voice-linux", child);
-      const answered = helper.request("frontmostApp");
+      const answered = helper.request("captureTarget");
       const refused = helper.request("caretAnchor");
       expect(vi.getTimerCount()).toBe(2);
       child.stdout.write(`${JSON.stringify({ id: 1, result: { pid: 3 } })}\n${JSON.stringify({ id: 2, error: { message: "refused" } })}\n`);
@@ -797,8 +812,8 @@ describe("run.mjs", () => {
       appendFileSync(join(dir, "requests.log"), \`\${name} \${method} \${JSON.stringify(params)}\\n\`);
       const { browser, page, size, line: at, from, to } = state();
       const text = lines(page, size);
-      const result = method === "frontmostApp" ? { pid: 7 }
-        : method === "captureTarget" && name === "voice-linux" ? { window: 7, pid: 7, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" }
+      const result = method === "captureTarget" && name === "voice-linux" ? { window: 7, pid: 7, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" }
+        : method === "captureTarget" && name === "voice-windows" ? { window: 7, pid: 7 }
         : method === "readScreen" ? { bundleID: \`\${browser}.desktop\`, appName: browser, textBeforeCaret: \`\${text.slice(0, at).join("\\n")}\\n\${text[at].slice(0, from)}\`, selectedText: text[at].slice(from, to), textAfterCaret: \`\${text[at].slice(to)}\\n\${text.slice(at + 1).join("\\n")}\` }
         : method === "focusedFieldValue" ? { value: text.join("\\n") }
         : method === "caretAnchor" && (name === "voice-linux" || name === "voice-windows") ? { x: 5 + to * 8, y: 9 + at * 20, height: 16 }

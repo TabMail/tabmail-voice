@@ -75,7 +75,7 @@ try {
     // app runs it. A terminal is told by its program's name, so that mode runs a copy named as one.
     fixture = client(mode.startsWith("terminal-") ? await terminalCopy() : process.argv[3], [mode]);
     const initial = await fixture.next();
-    assert.deepEqual(await request("frontmostApp"), { window: initial.window }, `${mode}: fixture owns foreground`);
+    assert.equal((await request("captureTarget"))?.window, initial.window, `${mode}: fixture owns foreground`);
     fixture.child.stdin.write("reset\n"); await fixture.next();
     const context = await request("readScreen", exclusions);
     const refused = mode.startsWith("page-") && mode !== "page-no-address";

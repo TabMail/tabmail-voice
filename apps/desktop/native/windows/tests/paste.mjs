@@ -170,7 +170,7 @@ try {
   await command("lock");
   const canceled = request("insert", params());
   helper.stdin.write(`${JSON.stringify({ method: "cancel", params: { id: canceled.id } })}\n`);
-  await request("frontmostApp").result; // stdin barrier after the cancellation, before unlocking.
+  await request("captureTarget").result; // stdin barrier after the cancellation, before unlocking.
   await command("unlock");
   assert.ok((await canceled.result).error, "cancel before mutation refused");
   assert.equal((await command("value")).text, "Before selected after.");
@@ -221,7 +221,7 @@ try {
   assert.ok((await expired.result).error, "the clipboard wait does not authorize insertion after its deadline");
   assert.equal((await command("value")).text, "Before selected after.", "expired request never sends input");
   assert.deepEqual(await command("clipboard"), original, "expired request leaves the clipboard intact");
-  assert.equal((await request("frontmostApp").result).result.window, window, "helper remains available after a refused late insertion");
+  assert.equal((await request("captureTarget").result).result.window, window, "helper remains available after a refused late insertion");
   // A captured target restores the original window even when another window of the same app
   // takes focus. The text goes to the original field, not the newer foreground window.
   await command("editable");
@@ -231,7 +231,7 @@ try {
   const restored = await request("insert", { target, text: "Synthetic inserted text", deadline: Date.now() + 2000 }).result;
   assert.equal(restored.error, undefined, "the captured original window is restored for paste");
   await until("the target window receives its paste", "Before Synthetic inserted text after.");
-  assert.equal((await request("frontmostApp").result).result.window, window);
+  assert.equal((await request("captureTarget").result).result.window, window);
   const exits = [once(fixture, "exit"), once(helper, "exit")];
   fixture.stdin.end(); helper.stdin.end();
   for (const exit of exits) assert.deepEqual(await exit, [0, null]);

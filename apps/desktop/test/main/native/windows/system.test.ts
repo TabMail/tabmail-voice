@@ -26,8 +26,11 @@ test("missing or malformed caret geometry does not reach Electron", async () => 
     mocks.request.mockResolvedValue(rect);
     expect(await system.caretAnchor(101)).toBeNull();
   }
-  expect(await system.caretAnchor(0)).toBeNull();
   expect(mocks.convert).not.toHaveBeenCalled();
+  // A window that is not a positive safe integer asks the helper nothing.
+  mocks.request.mockReset();
+  for (const window of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) expect(await system.caretAnchor(window)).toBeNull();
+  expect(mocks.request).not.toHaveBeenCalled();
 });
 
 test("paste carries the original target, deadline and cancellation, and no restore delay", async () => {
@@ -51,12 +54,3 @@ test("paste refuses ambiguous targets before any helper mutation", async () => {
   expect(mocks.request).not.toHaveBeenCalled();
 });
 
-test("foreground caret is one native request and retains physical-to-DIP conversion", async () => {
-  const physical = { x: 150, y: 300, width: 1, height: 30 };
-  const points = { x: 100, y: 200, width: 1, height: 20 };
-  mocks.request.mockResolvedValue(physical);
-  mocks.convert.mockReturnValue(points);
-  expect(await system.caretAnchor()).toEqual(points);
-  expect(mocks.request.mock.calls).toEqual([["caretAnchor", {}]]);
-  expect(mocks.convert).toHaveBeenCalledWith(null, physical);
-});
