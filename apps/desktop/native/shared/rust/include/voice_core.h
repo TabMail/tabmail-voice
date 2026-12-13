@@ -134,9 +134,10 @@ uint32_t voice_core_gesture_owns(const VoiceGestureState *state, uint32_t key);
 void voice_core_gesture_ended(VoiceGestureState *state);
 
 /* The dictation key's recording and press (ADR-DESK-069): zero-initialize one VoiceCaptureState per
- * recording and one VoicePressState per recorded key that is no modifier (set its modifiers). Fields
- * are reserved to the core; caller holds exclusive access during mutation. No allocation, callbacks
- * or retained pointers. Invalid scalar events do not mutate.
+ * recording and one VoicePressState per recorded key that is no modifier, while that key is up. Fields
+ * are reserved to the core, but for VoicePressState.modifiers, which the caller sets once; caller holds
+ * exclusive access during mutation. No allocation, callbacks or retained pointers. Invalid scalar
+ * events do not mutate (a press's held modifiers with an unknown bit are no invalid event: they never match).
  * Modifier slots: 2 * bit index + side (Control 0-1, Alt 2-3, Shift 4-5, Meta 6-7; side 0 left).
  * Masks: Control 1, Alt 2, Shift 4, Meta 8, either side. Keys: 0 other, 1 Space, 2 Escape.
  * A capture event returns 0 while it goes on, otherwise VoiceCaptureOutcome; it ends once. */
