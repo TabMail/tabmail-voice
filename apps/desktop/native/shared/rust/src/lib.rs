@@ -4,6 +4,7 @@
 
 mod address;
 mod blocks;
+mod capture;
 mod context;
 mod ffi;
 mod gesture;

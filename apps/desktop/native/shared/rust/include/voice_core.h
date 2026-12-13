@@ -133,6 +133,31 @@ uint32_t voice_core_gesture_key(VoiceGestureState *state, uint32_t key, uint32_t
 uint32_t voice_core_gesture_owns(const VoiceGestureState *state, uint32_t key);
 void voice_core_gesture_ended(VoiceGestureState *state);
 
+/* The dictation key's recording and press (ADR-DESK-069): zero-initialize one VoiceCaptureState per
+ * recording and one VoicePressState per recorded key that is no modifier (set its modifiers). Fields
+ * are reserved to the core; caller holds exclusive access during mutation. No allocation, callbacks
+ * or retained pointers. Invalid scalar events do not mutate.
+ * Modifier slots: 2 * bit index + side (Control 0-1, Alt 2-3, Shift 4-5, Meta 6-7; side 0 left).
+ * Masks: Control 1, Alt 2, Shift 4, Meta 8, either side. Keys: 0 other, 1 Space, 2 Escape.
+ * A capture event returns 0 while it goes on, otherwise VoiceCaptureOutcome; it ends once. */
+typedef struct { uint32_t held, pressed, done; } VoiceCaptureState;
+enum VoiceCaptureOutcome {
+    VoiceCaptureKey = 1, VoiceCaptureLoneModifier = 2, VoiceCaptureCancel = 3,
+    VoiceCaptureRefusedGestureKey = 4, VoiceCaptureRefusedModifiersOnly = 5
+};
+uint32_t voice_core_capture_modifier(VoiceCaptureState *state, uint32_t slot, uint32_t down);
+uint32_t voice_core_capture_key(VoiceCaptureState *state, uint32_t key, uint32_t repeat);
+/* The modifiers held now (the key's, when a capture ends on VoiceCaptureKey). */
+uint32_t voice_core_capture_mask(const VoiceCaptureState *state);
+/* Gestures a recorded key loses: VoiceLosesShiftAgent when its mask has Shift or it is a Shift key. */
+enum { VoiceLosesShiftAgent = 1 };
+uint32_t voice_core_capture_loses(uint32_t mask, uint32_t shiftKey);
+/* Modifiers held at a recorded key's press: 0 another shortcut, 1 the key, 2 the key in agent mode. */
+uint32_t voice_core_hotkey_match(uint32_t required, uint32_t held);
+typedef struct { uint32_t modifiers, down; } VoicePressState;
+enum VoicePressEvent { VoicePressTyping = 0, VoicePress = 1, VoicePressAgent = 2, VoicePressRepeat = 3, VoicePressRelease = 4 };
+uint32_t voice_core_press_feed(VoicePressState *state, uint32_t down, uint32_t held);
+
 /* Microphone sessions ABI (voice-microphone, ADR-DESK-032): zero-initialize one state per helper
  * process; its fields are reserved to the core. Caller holds exclusive access during mutation. No
  * allocation, callbacks, or retained pointers. Sessions are positive; any other number changes
