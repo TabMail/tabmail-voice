@@ -371,6 +371,18 @@ private:
             return owner->pageHost(node.Get());
         }
         std::optional<Node> copy(const Node& root, uint64_t ms) const { return owner->lookCopy(root.Get(), ms); }
+        // A live tree's walk, through the raw view.
+        ComPtr<IUIAutomationTreeWalker> walker;
+        std::optional<Node> firstChild(const Node& node) const {
+            Node child;
+            require(walker->GetFirstChildElement(node.Get(), &child));
+            return child ? std::optional<Node>(child) : std::nullopt;
+        }
+        std::optional<Node> nextSibling(const Node& node) const {
+            Node next;
+            require(walker->GetNextSiblingElement(node.Get(), &next));
+            return next ? std::optional<Node>(next) : std::nullopt;
+        }
         static std::vector<Node> children(const Node& node) {
             std::vector<Node> result;
             ComPtr<IUIAutomationElementArray> found;
@@ -386,7 +398,11 @@ private:
         }
     };
     using PageTree = LookTree<LookElements>;
-    PageTree pageTree(ULONGLONG started, std::optional<ULONGLONG> budget) { return PageTree(LookElements{this}, started, budget); }
+    PageTree pageTree(ULONGLONG started, std::optional<ULONGLONG> budget, bool live = false) {
+        ComPtr<IUIAutomationTreeWalker> walker;
+        if (live) require(automation->get_RawViewWalker(&walker));
+        return PageTree(LookElements{this, walker}, started, budget, live);
+    }
     // `root`'s raw-view subtree with each element's password flag and control type, in one call that may take at most
     // `ms`; none when the provider did not finish in time. UI Automation's time limit is per call, set on the client
     // for this call only and put back after it.
@@ -428,7 +444,8 @@ private:
     }
     bool refusedPages(HWND window, IUIAutomationElement* focus, const ScreenExclusions& exclusions,
                       std::optional<ULONGLONG> budget, bool field, std::optional<PageHost>* focusedPage = nullptr) {
-        auto tree = pageTree(GetTickCount64(), budget);
+        const auto started = GetTickCount64();
+        auto tree = pageTree(started, budget);
         ComPtr<IUIAutomationTreeWalker> walker;
         require(automation->get_RawViewWalker(&walker));
         ComPtr<IUIAutomationElement> node = focus;
@@ -454,7 +471,10 @@ private:
         if (field) {
             ComPtr<IUIAutomationElement> root;
             require(automation->ElementFromHandle(window, &root));
-            if (root && walk::lookForExcludedPage(tree, root, exclusions, false) == walk::PageLook::excluded) {
+            // The window look never goes inside a page: it walks live, in the same time, so the provider is never
+            // asked to copy every page in the window (this runs on every correction poll).
+            auto windowLook = pageTree(started, budget, true);
+            if (root && walk::lookForExcludedPage(windowLook, root, exclusions, false) == walk::PageLook::excluded) {
                 std::cerr << "debug screen access: excluded or unknown page not read\n";
                 return true;
             }

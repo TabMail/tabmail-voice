@@ -18,17 +18,21 @@ namespace voice {
 // That one call cannot be stopped partway, so it gets what is left of the look's time (`budget`; `Uia::uncapped`
 // for a look with none): a copy the provider does not finish in time ends the look not seen whole, as running out
 // of time does. The copy is held only while the look lives.
+// A `live` tree makes no copy: it asks the provider for each element as it goes, cut by its time and the node budget.
+// That is for a look that never goes inside a page (a field read's look over its window, on every correction poll):
+// a copy of its root would have the provider serialize every page in the window, which the look would then skip.
 //
 // `Uia` gives: `Node`; `now()` in ms; `key(node)`, the element's identity while the look holds it;
 // `password(node, cached)` and `page(node, cached)`, from the copy when `cached`, else asked of the provider;
-// `copy(node, ms)`, the subtree copy or none when the call ran out of time; `children(copy)`, from the copy; and
-// `uncapped()`, the call's time for a look with no time of its own.
+// `copy(node, ms)`, the subtree copy or none when the call ran out of time; `children(copy)`, from the copy;
+// `firstChild(node)` and `nextSibling(node)`, asked of the provider (a live tree's walk); and `uncapped()`, the
+// call's time for a look with no time of its own.
 template<class Uia>
 class LookTree {
 public:
     using Node = typename Uia::Node;
-    LookTree(Uia uia, uint64_t started, std::optional<uint64_t> budget)
-        : uia(std::move(uia)), started(started), budget(budget) {}
+    LookTree(Uia uia, uint64_t started, std::optional<uint64_t> budget, bool live = false)
+        : uia(std::move(uia)), started(started), budget(budget), live(live) {}
     // A password element seen during the look (for the reason a refusal logs).
     bool protectedNode = false;
     // The subtree copy ran out of time.
@@ -42,6 +46,12 @@ public:
     auto page(const Node& node) { return uia.page(node, inCopy(node)); }
     std::vector<Node> children(const Node& node, size_t limit) {
         if (!limit || !withinBudget()) return {};
+        if (live) {
+            std::vector<Node> result;
+            for (auto child = uia.firstChild(node); child && result.size() < limit && withinBudget(); child = uia.nextSibling(*child))
+                result.push_back(*child);
+            return result;
+        }
         std::optional<Node> source;
         if (inCopy(node)) source = node;
         for (const auto& [root, copy] : copies)
@@ -68,6 +78,7 @@ private:
     Uia uia;
     uint64_t started;
     std::optional<uint64_t> budget;
+    bool live;
     // The look's roots, each with its copy; the roots are held for the same reason as `copied`.
     std::vector<std::pair<Node, Node>> copies;
     // Every element read from a copy, held while the look lives: an element the walk let go of could otherwise

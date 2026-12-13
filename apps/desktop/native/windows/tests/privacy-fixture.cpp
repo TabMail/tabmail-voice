@@ -39,12 +39,15 @@ bool frameworkFails = false;
 // field read's looks for an excluded page may.
 constexpr DWORD slowPasswordAnswerMs = 50;
 constexpr int slowFieldElements = 20;
+// How long a slow field takes to say whether it is enabled, asked after the field read's looks: longer than
+// those looks' time, so a time limit a look left on the client would end the read.
+constexpr DWORD slowEnabledAnswerMs = 600;
 struct Node;
 std::vector<std::unique_ptr<Node>> nodes;
 struct Node final : IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, IValueProvider {
     int id, parent = -1;
     CONTROLTYPEID type = UIA_TextControlTypeId;
-    bool password = false, forbidden = false, unknownAddress = false, readOnly = false, thin = false, rawOnly = false, outside = false, placeFails = false, slow = false;
+    bool password = false, forbidden = false, unknownAddress = false, readOnly = false, thin = false, rawOnly = false, outside = false, placeFails = false, slow = false, slowEnabled = false;
     std::wstring text = L"Synthetic safe label", address;
     std::vector<int> children;
     explicit Node(int index) : id(index) {}
@@ -82,7 +85,10 @@ struct Node final : IRawElementProviderSimple, IRawElementProviderFragment, IRaw
             if (slow) Sleep(slowPasswordAnswerMs);
             boolean(password);
         } else if (property == UIA_IsControlElementPropertyId || property == UIA_IsContentElementPropertyId) boolean(!rawOnly);
-        else if (property == UIA_IsEnabledPropertyId || property == UIA_IsKeyboardFocusablePropertyId) boolean(true);
+        else if (property == UIA_IsEnabledPropertyId || property == UIA_IsKeyboardFocusablePropertyId) {
+            if (slowEnabled && property == UIA_IsEnabledPropertyId) Sleep(slowEnabledAnswerMs);
+            boolean(true);
+        }
         else if (property == UIA_IsOffscreenPropertyId) boolean(false);
         else if (property == UIA_HasKeyboardFocusPropertyId) boolean(id == focus);
         else if (property == UIA_ControlTypePropertyId) number(type);
@@ -228,6 +234,11 @@ void configure(const std::string& mode) {
         // refused for corrections, however long the look for a password inside it takes.
         nodes.at(1)->type = UIA_EditControlTypeId;
         for (int i = 0; i < slowFieldElements; ++i) nodes.at(add(1, UIA_GroupControlTypeId))->slow = true;
+    } else if (mode == "slow-enabled-field") {
+        // A field slow to say it is enabled, which the field read asks after its 200 ms looks: read, not
+        // failed, so the looks' time limit on the client ends with them.
+        nodes.at(1)->type = UIA_EditControlTypeId;
+        nodes.at(1)->slowEnabled = true;
     } else if (mode == "large-window-field") {
         // A field in a window that holds more than the look takes in: not refused for corrections.
         nodes.at(1)->type = UIA_EditControlTypeId;
