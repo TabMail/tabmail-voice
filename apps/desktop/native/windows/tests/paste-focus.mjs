@@ -36,7 +36,7 @@ async function command(value) {
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 try {
   const { window } = await fixture.next();
-  assert.deepEqual((await request("frontmostApp")).result, { window });
+  assert.equal((await request("captureTarget")).result?.window, window);
   await command("seed");
   const initial = await command("stats");
   assert.equal(initial.focus, 1);
@@ -68,7 +68,7 @@ try {
   assert.ok(result.error, `changed UIA identity refuses the old insertion: ${JSON.stringify(after)}`);
   assert.equal(after.firstExact && after.secondEmpty && after.clipboardOriginal, true,
     "neither recipient nor clipboard changes after focus moves");
-  assert.deepEqual((await request("frontmostApp")).result, { window }, "top-level window remains unchanged");
+  assert.equal((await request("captureTarget")).result?.window, window, "top-level window remains unchanged");
   process.stdout.write("Same-HWND UIA focus refusal, recipients and clipboard checks passed\n");
 } finally {
   clearTimeout(timeout);

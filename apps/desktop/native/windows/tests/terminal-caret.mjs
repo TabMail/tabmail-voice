@@ -66,13 +66,13 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 try {
   process.stdout.write("\nSynthetic terminal caret: ");
   await settle();
-  const target = await request("frontmostApp");
+  const target = await request("captureTarget");
   assert.ok(target?.window, "terminal must be foreground");
   const first = await request("caretAnchor", target);
   assert.ok(first && first.height > 0, "Terminal's collapsed selection exposes a caret");
   process.stdout.write("ABCDEF");
   await settle();
-  const second = await request("caretAnchor");
+  const second = await request("caretAnchor", target);
   assert.ok(second, "caret remains available after terminal output");
   assert.ok(second.x > first.x, "caret tracks new characters independently of mouse position");
   assert.equal(second.y, first.y, "short output stays on the same line");
@@ -87,7 +87,7 @@ try {
   const field = await request("focusedFieldValue", { ...target, maxLength: 20_000, excludedAppIDs: [], excludedHosts: [] });
   assert.ok(typeof field?.value === "string" && field.value.includes("Synthetic next line:"),
     "a terminal's field is the box around its cursor");
-  assert.deepEqual(await request("frontmostApp"), target, "helper never activates a different window");
+  assert.deepEqual(await request("captureTarget"), target, "helper never activates a different window");
   // Fill the display with synthetic rows before requesting screen text. The
   // historical sentinel must be in scrollback, never in the shared viewport.
   assert.ok(Number.isInteger(process.stdout.rows) && process.stdout.rows > 3 && process.stdout.rows < 500,
@@ -104,7 +104,7 @@ try {
     if (blankRows) process.stdout.write("\r\n".repeat(blankRows) + `\x1b[${blankRows}A\r`);
     process.stdout.write(probe);
     await settle();
-    assert.deepEqual(await request("frontmostApp"), target, "terminal retains focus before viewport read");
+    assert.deepEqual(await request("captureTarget"), target, "terminal retains focus before viewport read");
     const screen = await request("readScreen", { excludedAppIDs: [], excludedHosts: [] });
     assert.ok(screen?.terminalViewport, "production dispatch returns the shared terminal viewport");
     const viewport = screen.terminalViewport;
@@ -126,7 +126,7 @@ try {
     }
     assert.equal(screen.selectedText, "", "collapsed caret does not invent a selection");
     assert.equal(viewport.selectionComplete, true, "empty native selection is established");
-    assert.deepEqual(await request("frontmostApp"), target, "viewport acquisition never activates another window");
+    assert.deepEqual(await request("captureTarget"), target, "viewport acquisition never activates another window");
   }
   process.stdout.write("\nTERMINAL_CARET_AND_VIEWPORT_PASS\n");
 } finally {

@@ -110,7 +110,7 @@ function record(stage, screen) {
 try {
   process.stdout.write("\x1b[2J\x1b[3J\x1b[H" + duplicate);
   await pause(500);
-  const target = await request("frontmostApp");
+  const target = await request("captureTarget");
   const initial = await read();
   assert.ok(initial?.terminalViewport, "focus the right Windows Terminal pane before starting");
   record("duplicate-splits", initial);
@@ -159,7 +159,7 @@ try {
   assert.equal(left.terminalViewport.selectedText, "");
   assert.equal(left.terminalViewport.selectionComplete, true);
   assert.equal(left.selectionRedacted, false);
-  assert.deepEqual(await request("frontmostApp"), target, "helper never changes foreground window");
+  assert.deepEqual(await request("captureTarget"), target, "helper never changes foreground window");
   evidence.passed = true;
 } catch (error) {
   evidence.error = error.stack;

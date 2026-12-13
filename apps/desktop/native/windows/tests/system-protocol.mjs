@@ -78,10 +78,12 @@ try {
   assert.ok((await request("wordFrequencies", { folder: lists, words: [1] })).error);
   assert.ok((await request("wordFrequencies", { folder: "dictionary", words: ["Today"] })).error);
   assert.ok((await request("wordFrequencies", { folder: join(lists, "missing"), words: ["Today"] })).error);
-  const front = (await request("frontmostApp")).result;
-  assert.ok(front === null || (Number.isSafeInteger(front.window) && front.window > 0));
+  const front = (await request("captureTarget")).result;
+  assert.ok(front === null || (Number.isSafeInteger(front.window) && front.window > 0 && Number.isSafeInteger(front.pid) && front.pid > 0));
+  assert.ok((await request("frontmostApp")).error, "the window in front is named only by a capture");
   assert.deepEqual((await request("caretAnchor", { window: 0 })).result, null);
   assert.ok((await request("caretAnchor", { window: "not a window" })).error);
+  assert.ok((await request("caretAnchor", {})).error, "a caret asked for no window is refused, never whatever is in front");
   for (const policy of [{}, { excludedAppIDs: [] }, { excludedHosts: [] }, { excludedAppIDs: null, excludedHosts: [] }, { excludedAppIDs: "app.exe", excludedHosts: [] }, { excludedAppIDs: ["app.exe", 2], excludedHosts: [] }, { excludedAppIDs: [], excludedHosts: ["example.com", 2] }]) {
     assert.ok((await request("readScreen", policy)).error, "screen policy must be explicit and entirely valid");
     assert.ok((await request("focusedFieldValue", { window: 0, maxLength: 20_000, ...policy })).error, "field policy must be explicit and entirely valid");
@@ -125,7 +127,7 @@ try {
   assert.equal(fieldReader.stderr.replaceAll("\r\n", "\n").replace(/^debug focusedFieldValue failed after \d+ms: (invalid screen policy|shared core refused|invalid target)\n/gmu, ""), "",
     "refused field policies log only their fixed debug reason");
   assert.equal(helper.stderr.replaceAll("\r\n", "\n").replace(/^debug accessibility request (caretAnchor|insert) failed after \d+ms: invalid target\n/gmu, ""),
-    "debug caret lookup: foreground-changed\ndebug caret lookup: provider-call-failed\n", "invalid caret requests log only fixed categories");
+    "debug caret lookup: foreground-changed\ndebug caret lookup: provider-call-failed\ndebug caret lookup: provider-call-failed\n", "invalid caret requests log only fixed categories");
   process.stdout.write("system identity, refusal, malformed input, recovery and EOF checks passed\n");
 } finally {
   clearTimeout(timeout);

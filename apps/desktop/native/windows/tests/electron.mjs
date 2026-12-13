@@ -135,10 +135,11 @@ async function main() {
     window.show(); window.focus();
     const fixtureHandle = window.getNativeWindowHandle().readBigUInt64LE();
     // Consecutive GUI fixtures can briefly inherit the preceding process's
-    // foreground transition. Establish our own window before testing providers;
-    // frontmostApp reads only Win32 window metadata and does not warm UIA.
-    for (let attempt = 0; attempt < 20; attempt++) {
-      if (BigInt((await request("frontmostApp")).window) === fixtureHandle) break;
+    // foreground transition. Establish our own window before testing providers.
+    // The helper is this fixture's child, so its capture names the window before
+    // this one, never this fixture's (as it never names Voice's own): the fixture
+    // asks Electron whether its window has the focus, which warms no UIA.
+    for (let attempt = 0; attempt < 20 && !window.isFocused(); attempt++) {
       window.focus();
       await delay(50);
     }
@@ -146,8 +147,9 @@ async function main() {
     await focus("editor", 7, 15);
     // No accessibility override or preliminary caret/context request: the foreground
     // observer must initiate activation before the first dictation's native lookup.
-    const { window: target } = await request("frontmostApp");
-    assert.equal(BigInt(target), window.getNativeWindowHandle().readBigUInt64LE(), "fixture owns foreground focus before the accessibility assertions");
+    assert.ok(window.isFocused(), "fixture owns foreground focus before the accessibility assertions");
+    // The window a hold over this field would capture, by its handle, as the app asks for it.
+    const target = Number(fixtureHandle);
     // Dictation starts its context read while the overlay looks up the caret.
     // Both requests must complete; a busy rejection silently puts the overlay at the mouse.
     const [concurrentContext, concurrentCaret] = await Promise.all([

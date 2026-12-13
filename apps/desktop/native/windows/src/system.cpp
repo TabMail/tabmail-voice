@@ -37,12 +37,6 @@ JSON handle(const std::string& method, const JSON& params) {
     if (method == "wordFrequencies") return voice::core::request(params, voice_core_word_frequencies_json);
     if (method == "appInfo") return voice::privacy::appInfo(params);
     if (method == "shellExclusionBounds") return voice::shellExclusionBounds();
-    if (method == "frontmostApp") {
-        const HWND window = GetForegroundWindow();
-        if (!window) return nullptr;
-        // A window identity detects switching between documents in the same application too.
-        return {{"window", reinterpret_cast<uintptr_t>(window)}};
-    }
     if (method == "keyboardLanguage") {
         const HWND window = GetForegroundWindow();
         if (!window) return {{"code", nullptr}};
@@ -74,12 +68,10 @@ public:
             voice::COM com;
             while (true) {
                 JSON input;
-                HWND requestedWindow = nullptr;
                 {
                     std::unique_lock lock(mutex);
                     changed.wait(lock, [this] { return !queue.empty(); });
                     input = std::move(queue.front().input);
-                    requestedWindow = queue.front().window;
                     queue.pop_front();
                     active = true;
                     busyUntil = GetTickCount64() + voice::HelperConfig::accessibilityWatchdogMs;
@@ -92,22 +84,18 @@ public:
                 try {
                     const auto params = input.value("params", JSON::object());
                     const auto method = input["method"].get<std::string>();
-                    HWND window = requestedWindow;
-                    // A foreground caret request captures its HWND at enqueue time, so
-                    // callers need no preliminary IPC that another request could overtake.
-                    const bool foregroundCaret = method == "caretAnchor" && params.is_object() && !params.contains("window");
-                    if (!foregroundCaret) {
-                        if (params.is_object() && params.contains("target")) {
-                            const auto target = voice::core::request({{"targetWindow", params["target"]}}, voice_core_request_json);
-                            if (!target["window"].is_number_unsigned()) throw std::runtime_error("invalid window target");
-                            window = reinterpret_cast<HWND>(target["window"].get<uintptr_t>());
-                            if (!IsWindow(window) || voice::windowProcess(window) != target["pid"].get<DWORD>()) throw std::runtime_error("target window gone");
-                        } else {
+                    // Every request names its window (a caret, the hold's captured one), never whatever is in front.
+                    HWND window = nullptr;
+                    if (params.is_object() && params.contains("target")) {
+                        const auto target = voice::core::request({{"targetWindow", params["target"]}}, voice_core_request_json);
+                        if (!target["window"].is_number_unsigned()) throw std::runtime_error("invalid window target");
+                        window = reinterpret_cast<HWND>(target["window"].get<uintptr_t>());
+                        if (!IsWindow(window) || voice::windowProcess(window) != target["pid"].get<DWORD>()) throw std::runtime_error("target window gone");
+                    } else {
                         if (!params.is_object() || !params.contains("window") || !params["window"].is_number_unsigned()) {
                             throw std::runtime_error("invalid target");
                         }
                         window = reinterpret_cast<HWND>(params["window"].get<uintptr_t>());
-                        }
                     }
                     JSON result;
                     if (method == "insert") {
@@ -177,7 +165,7 @@ public:
             this->output.send({{"id", input["id"]}, {"error", {{"message", "Windows accessibility helper busy"}}}});
             return;
         }
-        queue.push_back({std::move(input), GetForegroundWindow()});
+        queue.push_back({std::move(input)});
         changed.notify_one();
     }
     void finish() {
@@ -199,7 +187,7 @@ private:
     voice::ClipboardKeeper& clipboard;
     std::mutex mutex;
     std::condition_variable changed;
-    struct Request { JSON input; HWND window; };
+    struct Request { JSON input; };
     std::deque<Request> queue;
     ULONGLONG busyUntil = 0; // Protected with active by mutex.
     bool active = false;
