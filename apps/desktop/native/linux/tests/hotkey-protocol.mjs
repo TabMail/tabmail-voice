@@ -65,6 +65,15 @@ try {
   for (const hotkey of ["gnome:9:0:0", "gnome:40:16:0", "gnome:040:1:0", "windows:68:32:0:0", "macos:2:0"]) {
     assert.ok((await request("configure", { hotkey, tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).error, hotkey);
   }
+  // `shell`: the app says the Shell holds the key (a GNOME the extension supports): F8 and F9 go to the Shell too, never
+  // the portal, and answer by name; `shell: false` is the portal again. Anything but a boolean is refused.
+  const shellEight = await request("configure", { hotkey: "F8", shell: true, tapMaxDuration: 0.2, doubleTapWindow: 0.3 });
+  assert.deepEqual(shellEight.result, { hotkey: "F8", held: false, canRecord: false, reason: "needsGnomeIntegration" });
+  assert.deepEqual(shellEight.lastEvent, { event: "hotkeyState", ...shellEight.result });
+  assert.deepEqual((await request("configure", { hotkey: "F9", shell: true, tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result,
+    { hotkey: "F9", held: false, canRecord: false, reason: "needsGnomeIntegration" });
+  assert.deepEqual((await request("configure", { hotkey: "F9", shell: false, tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).result, notHeld("F9"));
+  for (const shell of ["yes", 1, null]) assert.ok((await request("configure", { hotkey: "F8", shell, tapMaxDuration: 0.2, doubleTapWindow: 0.3 })).error, `shell ${shell}`);
   // A recording needs a deadline; with no Shell to capture in, it is unavailable at once. captureCancel with none under way.
   for (const deadline of [undefined, 0, -1, "1", null]) assert.ok((await request("captureKey", { deadline })).error, `deadline ${deadline}`);
   assert.ok((await request("captureKey")).error);

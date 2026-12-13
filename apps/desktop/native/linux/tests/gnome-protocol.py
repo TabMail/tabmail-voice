@@ -32,9 +32,10 @@ info = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="ai.tabmail.Voice.C
 <method name="Focus"><arg type="t" direction="out"/><arg type="u" direction="out"/></method>
 <method name="SetRecording"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="SetHotkey"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+<method name="SetKey"><arg type="u" direction="in"/><arg type="au" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/></method>
 <signal name="Action"><arg type="s"/></signal></interface></node>''')
 state = {'version': 6, 'rect': {'x': 120, 'y': 140, 'width': 1, 'height': 20}, 'focus': (77, 4242), 'reads': 0,
-         'recording': False, 'owner': None, 'language': 'ko', 'language_calls': 0, 'hotkey': []}
+         'recording': False, 'owner': None, 'language': 'ko', 'language_calls': 0, 'hotkey': [], 'keys': []}
 
 
 def shell_call(_bus, sender, _path, _interface, method, args, invocation):
@@ -47,6 +48,9 @@ def shell_call(_bus, sender, _path, _interface, method, args, invocation):
         invocation.return_value(GLib.Variant('(tu)', state['focus']))
     elif method == 'SetHotkey':
         state['hotkey'].append(args.unpack()[0])
+        invocation.return_value(GLib.Variant('(b)', (True,)))
+    elif method == 'SetKey':
+        state['keys'].append(args.unpack())
         invocation.return_value(GLib.Variant('(b)', (True,)))
     else:
         assert method == 'SetRecording'
@@ -179,9 +183,17 @@ try:
         assert reply['result'] == held, reply
         assert hotkey.messages[hotkey.messages.index(reply) - 1] == {'event': 'hotkeyState', **held}, hotkey.messages
         assert state['hotkey'] == calls
+    # Where the app says the Shell holds keys (`shell`), F8 is the Shell's too, by its key code with the masks of the key
+    # alone and of agent mode, answered by name; Right Alt is let go first.
+    reply = hotkey.request('configure', {'hotkey': 'F8', 'shell': True, **timing})
+    shell_f8 = {'hotkey': 'F8', 'held': True, 'canRecord': True}
+    assert reply['result'] == shell_f8, reply
+    assert hotkey.messages[hotkey.messages.index(reply) - 1] == {'event': 'hotkeyState', **shell_f8}, hotkey.messages
+    assert state['hotkey'] == [True, True, False] and state['keys'] == [(74, [0], [4])], state
     reply = hotkey.request('configure', {'hotkey': 'F8', **timing})
-    hotkey.until(lambda: state['hotkey'] == [True, True, False])
-    # F8 is the portal's, unanswered here; GNOME still records, whichever key is set.
+    hotkey.until(lambda: state['hotkey'] == [True, True, False, False])
+    assert state['keys'] == [(74, [0], [4])], state
+    # Without `shell`, F8 is the portal's, unanswered here; GNOME still records, whichever key is set.
     f8 = {'hotkey': 'F8', 'held': False, 'canRecord': True, 'reason': 'needsShortcutPermission'}
     assert reply['result'] == f8, reply
     assert hotkey.messages[hotkey.messages.index(reply) - 1] == {'event': 'hotkeyState', **f8}, hotkey.messages

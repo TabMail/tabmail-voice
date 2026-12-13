@@ -272,6 +272,8 @@ function launch(): void {
     ? new HelperClient({ name: "voice-accessibility-activator", executable: join(helpers, "voice-windows.exe"), args: ["--accessibility-activator"] })
     : null;
   const gnomeIntegration = isGnome ? new GnomeIntegration(hotkeyHelper) : null;
+  // Whether the extension held the key in the last `configure` (GNOME only), so a change of holder configures again.
+  let shellHoldsKey: boolean | undefined;
   // Whether voice-hotkey holds the dictation key: its last answer about the key last asked for.
   const hotkeyHold = new HotkeyHold();
   const linuxPermissions = process.platform === "linux" ? new LinuxPermissions(nativeHelper, hotkeyHelper, hotkeyHold, () => {
@@ -335,6 +337,8 @@ function launch(): void {
   if (gnomeIntegration) gnomeIntegration.onChange = () => {
     // Right Alt can never be held on a GNOME the extension doesn't support: F8 there (owner, 2026-10-05).
     settings.offerHotkeys(gnomeIntegration.state === "unsupported" ? portalHotkeys : gnomeHotkeys, gnomeIntegration.state === "unsupported" ? null : "gnome");
+    // The key's holder follows: the extension where GNOME integration is supported, else the portal.
+    if (gnomeIntegration.holdsKeys !== shellHoldsKey) configureHotkey(settings.hotkey);
     permissions.refresh();
     pushSettingsWindows();
   };
@@ -615,10 +619,11 @@ function launch(): void {
   /** Ubuntu's keyboard permission: GNOME integration where it is GNOME, the dictation shortcut, and
    * keyboard interaction. */
   function linuxKeyboardPermission(): NonNullable<WelcomeState["keyboardPermission"]> {
-    // The portal holds F8 and F9; the Shell holds Right Alt and every recorded key (ADR-DESK-069).
-    const steps = settings.hotkey !== "F8" && settings.hotkey !== "F9" ? "allow keyboard interaction in the next system prompt" : "approve the dictation shortcut, then allow keyboard interaction in the next system prompt";
     // A GNOME the integration doesn't support goes without it, as other desktops do.
     const integration = gnomeIntegration?.state === "unsupported" ? null : gnomeIntegration;
+    // Where GNOME integration is supported the Shell holds every key, F8 and F9 too; elsewhere the portal holds F8 or F9,
+    // the only keys there, and its shortcut has an approval of its own (ADR-DESK-069).
+    const steps = integration ? "allow keyboard interaction in the next system prompt" : "approve the dictation shortcut, then allow keyboard interaction in the next system prompt";
     return {
       title: "Shortcut and keyboard control",
       // Without GNOME integration, Space does not switch modes while dictating.
@@ -933,7 +938,10 @@ function launch(): void {
 
   function configureHotkey(hotkey: Hotkey): void {
     hotkeyHold.ask(hotkey);
-    sendHotkeyState<unknown>("configure", { hotkey: hotkeyWire(hotkey), tapMaxDuration: config.minimumHoldDuration / 1000, doubleTapWindow: config.doubleTapWindow / 1000 })
+    // GNOME: `shell` says whether the extension holds the key, F8 and F9 too, or the portal does (ADR-DESK-069).
+    shellHoldsKey = gnomeIntegration?.holdsKeys;
+    const holder = shellHoldsKey === undefined ? {} : { shell: shellHoldsKey };
+    sendHotkeyState<unknown>("configure", { hotkey: hotkeyWire(hotkey), ...holder, tapMaxDuration: config.minimumHoldDuration / 1000, doubleTapWindow: config.doubleTapWindow / 1000 })
       .then((reply) => {
         // The hold itself is read from the `hotkeyState` event written before this reply.
         const { held, reason } = (reply ?? {}) as { held?: unknown; reason?: unknown };

@@ -56,8 +56,9 @@ updated extensions may require logging out and back in. Settings checks the live
 extension protocol (`Version`, now 6) before reporting Enabled; files on disk alone are insufficient,
 and an older extension the Shell still runs after an upgrade reads as needing a log-out.
 GNOME version validation remains enabled. Allow Keyboard Control in the welcome guide
-or Settings enables it first. F8 and F9, through the portal, remain available as
-dictation keys, but the keyboard permission on GNOME needs the extension either way.
+or Settings enables it first. F8 and F9 remain available as dictation keys; on a GNOME
+the extension supports, it holds them too, by key code (`SetKey`), and the portal binds them
+only on a GNOME it doesn't support (ADR-DESK-069).
 
 For development only, copy the extension directory into
 `${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/`, log out and back in,

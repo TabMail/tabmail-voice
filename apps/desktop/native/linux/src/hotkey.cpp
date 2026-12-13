@@ -22,14 +22,20 @@ int main() {
                 !params.contains("doubleTapWindow") || !params["doubleTapWindow"].is_number()) throw std::runtime_error("invalid configuration");
             const auto key = params["hotkey"].get<std::string>();
             const double tap = params["tapMaxDuration"], window = params["doubleTapWindow"];
+            // `shell`: whether the GNOME extension holds the key (a GNOME it supports), else the portal (ADR-DESK-069).
+            if (params.contains("shell") && !params["shell"].is_boolean()) throw std::runtime_error("invalid shortcut configuration");
+            const bool shell = params.value("shell", false);
             // A built-in key, or a binding a `captureKey` reply gave (ADR-DESK-069).
             const auto recorded = voice::gnome::RecordedKey::parse(key);
             if ((key != "F8" && key != "F9" && key != "rightAlt" && !recorded) || !std::isfinite(tap) || tap < 0 || !std::isfinite(window) || window < 0)
                 throw std::runtime_error("invalid shortcut configuration");
             gesture.tapMaxDuration = tap; gesture.doubleTapWindow = window;
-            // Right Alt is a lone modifier, which the portal cannot bind, and a recorded key is held by its
-            // key code, which the portal cannot name; the Shell extension holds them instead.
-            if (key == "rightAlt" || recorded) { portal.disable(); controls.setHotkey(true, std::move(reply), recorded); }
+            // Right Alt is a lone modifier, which the portal cannot bind, and a recorded key is held by its key code,
+            // which the portal cannot name; the Shell extension holds them. Where it holds keys it holds F8 and F9 too,
+            // by key code: one holder, so a recorded chord on the same key never meets a binding of Voice's own, and
+            // switching keys is one request (the portal lets its bindings go some time after its session closes).
+            const auto held = recorded ? recorded : shell ? voice::gnome::builtInKey(key) : std::nullopt;
+            if (key == "rightAlt" || held) { portal.disable(); controls.setHotkey(true, std::move(reply), held, key); }
             else { controls.setHotkey(false); reply(portal.configure(key), true); }
         } else if (method == "captureKey") {
             if (!params.is_object() || !params.contains("deadline") || !params["deadline"].is_number()) throw std::runtime_error("captureKey needs a deadline");

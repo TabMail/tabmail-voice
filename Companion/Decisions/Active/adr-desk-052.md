@@ -80,3 +80,9 @@ A stored Right Alt choice is kept and returns once GNOME integration is supporte
 
 ---
 
+**Amendment (2026-12-13, #494) — F8 and F9 held by the extension too where it is supported.** On a GNOME the
+integration supports, the extension holds every dictation key, F8 and F9 included (by X key code, through `SetKey`), and
+the portal binds F8 or F9 only on a GNOME it doesn't support and on other desktops (ADR-DESK-069, "One holder on
+GNOME"). F8 then needs GNOME integration as Right Alt does, which the keyboard permission already required, and the
+welcome guide asks for no shortcut approval there. Settings names Ctrl+Shift+F8 as cancel only where the portal holds
+the key: elsewhere Escape cancels and Space switches modes, as with Right Alt.

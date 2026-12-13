@@ -352,6 +352,14 @@ void reply() {
     CaptureEnd rightAltKey = modifier; rightAltKey.key = {rightAlt.code, 0, alt}; rightAltKey.symbol = keysym::altR;
     check(captureReply(rightAltKey, true).at("hotkey") == "rightAlt", "Right Alt alone");
     check(builtInName(rightAltKey) && builtInName(keyEnd(0, keysym::f8, 0, f8.code)), "built-ins");
+    // Where the Shell holds F8 and F9, it holds them by key code as a recording of the key alone would be: the key
+    // codes the recording sees for them, the masks of a key alone, no other name.
+    check(builtInKey("F8") && builtInKey("F8")->wire() == "gnome:74:0:0" && builtInKey("F9") && builtInKey("F9")->wire() == "gnome:75:0:0",
+          "the built-in F keys' key codes");
+    check(builtInKey("F8")->code == f8.code && builtInKey("F9")->code == f9.code, "the recording's F8 and F9 codes");
+    check(builtInKey("F8")->masks().dictation == std::vector<uint32_t>{0} && builtInKey("F8")->masks().agent == std::vector<uint32_t>{shift},
+          "F8's masks: alone, and Shift for agent mode");
+    check(!builtInKey("rightAlt") && !builtInKey("F10") && !builtInKey("gnome:74:0:0"), "no other built-in key code");
     {
         // Right Alt with Shift held before the recording types Meta_R: still Right Alt alone, whose binding the wire
         // would refuse as a recorded key. Meta_R on another key is a recorded Alt key the wire reads back.

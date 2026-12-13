@@ -53,11 +53,21 @@ about it. The app asks and shows; it predicts nothing.
   toggles a lock even for a key it holds), as is a key beyond the X range (8 to 255: the binding names an X key code, and whether Mutter can hold a
   longer one is unmeasured; a modifier there is only a chord's mask, and records, and a key there that types F8, F9 or
   Right Alt records as that built-in), and any key no binding names (the Escape or Space key remapped to type something else,
-  Right Alt's key typing Left Alt), so `configure` takes back every key a recording gives. While F8 or F9 is the
-  dictation key, the portal holds that key alone, with Shift and with Control+Shift, so a recorded chord on the same
-  key the trial hold finds taken (Shift+F8, and Control+F8, whose agent mode is Control+Shift+F8): it is, by Voice;
-  switch to the other F key first, then record. A
+  Right Alt's key typing Left Alt), so `configure` takes back every key a recording gives. A
   recording takes one key; "Record again" tries another.
+- **One holder on GNOME (amended 2026-12-13, #494).** Where GNOME integration is supported (every state but
+  `unsupported`, so also before it is turned on and while the app checks), the extension holds F8 and F9 too: by X key
+  code (74, 75) with the masks of the key alone (dictation, and Shift for agent mode), through the same `SetKey` as a
+  recorded key, and the helper answers by the built-in's name. The app says which holder in `configure`
+  (`shell: true|false`, the same test that offers Right Alt) and configures again when it changes; the portal binds F8
+  or F9 only where `shell` is false. Before integration is on, F8 answers `needsGnomeIntegration` as Right Alt does,
+  which the keyboard permission already required. So a recorded chord on the same key (Shift+F8, Control+F8) meets
+  only bindings of this one holder (the trial hold counts the extension's own as holdable), and switching keys is one
+  request. Two holders would race: Mutter resolves the portal's keysym and the extension's key code to one combo, and
+  the portal lets its bindings go some time after its session closes, with no signal to wait on. The portal's
+  Control+Shift cancel binding is not kept: Escape and Space are the extension's recording keys during every
+  dictation (ADR-DESK-052). The limit: F8 is the key at code 74, as a recorded key is its key code, so a layout that
+  moves the F8 keysym to another key no longer moves the dictation key (the portal bound the keysym).
 - The app stores a recorded key as `{holder, binding, name, loses}`: the binding the reply gave, which `configure`
   takes back and nothing else reads; the name the app gives it at the recording, from the reply's key code, modifiers
   and `label` (a key-code table for keys that type nothing, else what the key types alone; on GNOME a chord's key by
