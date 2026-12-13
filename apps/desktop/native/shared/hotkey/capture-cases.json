@@ -314,6 +314,151 @@
           "mask": 0
         }
       ]
+    },
+    {
+      "name": "nothing counts after a lone modifier's ending",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": true,
+          "outcome": null,
+          "mask": 2
+        },
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": null,
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "nothing counts after a modifiers-only ending",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 2,
+          "down": true,
+          "outcome": null,
+          "mask": 3
+        },
+        {
+          "event": "modifier",
+          "slot": 2,
+          "down": false,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "modifier",
+          "slot": 0,
+          "down": false,
+          "outcome": "modifiersOnly",
+          "mask": 0
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": null,
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "Command+D",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 6,
+          "down": true,
+          "outcome": null,
+          "mask": 8
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 8
+        }
+      ]
+    },
+    {
+      "name": "right Control+D",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 1,
+          "down": true,
+          "outcome": null,
+          "mask": 1
+        },
+        {
+          "event": "key",
+          "key": "other",
+          "outcome": "key",
+          "mask": 1
+        }
+      ]
+    },
+    {
+      "name": "right Command alone",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 7,
+          "down": true,
+          "outcome": null,
+          "mask": 8
+        },
+        {
+          "event": "modifier",
+          "slot": 7,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "name": "a modifier's own repeats change nothing",
+      "steps": [
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": true,
+          "outcome": null,
+          "mask": 2
+        },
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": true,
+          "outcome": null,
+          "mask": 2
+        },
+        {
+          "event": "modifier",
+          "slot": 3,
+          "down": false,
+          "outcome": "loneModifier",
+          "mask": 0
+        }
+      ]
     }
   ],
   "match": [
@@ -393,6 +538,18 @@
       "name": "unknown held bits never match",
       "required": 0,
       "held": 32,
+      "match": 0
+    },
+    {
+      "name": "Control and Shift on a lone key is another shortcut, not agent mode",
+      "required": 0,
+      "held": 5,
+      "match": 0
+    },
+    {
+      "name": "Control+Alt with Shift and Command is another shortcut",
+      "required": 3,
+      "held": 15,
       "match": 0
     }
   ],
@@ -502,6 +659,68 @@
           "event": "typing"
         }
       ]
+    },
+    {
+      "name": "a typing press's repeats and release stay typing after Control is let go",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "held": 1,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 1,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 0,
+          "event": "typing"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 0,
+          "event": "press"
+        },
+        {
+          "down": false,
+          "held": 0,
+          "event": "release"
+        }
+      ]
+    },
+    {
+      "name": "a typing press's repeats stay typing when Control is let go and Shift is still held",
+      "modifiers": 0,
+      "steps": [
+        {
+          "down": true,
+          "held": 5,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 4,
+          "event": "typing"
+        },
+        {
+          "down": false,
+          "held": 4,
+          "event": "typing"
+        },
+        {
+          "down": true,
+          "held": 4,
+          "event": "pressAgent"
+        }
+      ]
     }
   ],
   "loses": [
@@ -538,6 +757,12 @@
     {
       "name": "Right Alt alone loses nothing",
       "mask": 0,
+      "shiftKey": false,
+      "loses": 0
+    },
+    {
+      "name": "an unknown bit beside Shift is refused",
+      "mask": 20,
       "shiftKey": false,
       "loses": 0
     }

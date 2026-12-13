@@ -130,8 +130,9 @@ const PRESS_AGENT: u32 = 2;
 const PRESS_REPEAT: u32 = 3;
 const PRESS_RELEASE: u32 = 4;
 
-/// Once its press matched, the key's repeats and its release are the hotkey's, whatever is held
-/// by then; a release without that press is typing.
+/// A press owns the key until its release: once it matched, the key's repeats and its release are
+/// the hotkey's, whatever is held by then; once it was typing (another shortcut), they are typing,
+/// whatever is held by then. A release with no press seen is typing.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Press {
@@ -139,28 +140,40 @@ pub struct Press {
     down: u32,
 }
 
+// `Press.down`: the key is up, or down since a press that matched, or down since a typing press.
+const UP: u32 = 0;
+const DOWN_HOTKEY: u32 = 1;
+const DOWN_TYPING: u32 = 2;
+
 impl Press {
     fn feed(&mut self, down: bool, held: u32) -> u32 {
         if !down {
-            if self.down == 0 {
-                return PRESS_TYPING;
-            }
-            self.down = 0;
-            return PRESS_RELEASE;
+            let was = self.down;
+            self.down = UP;
+            return if was == DOWN_HOTKEY {
+                PRESS_RELEASE
+            } else {
+                PRESS_TYPING
+            };
         }
-        if self.down != 0 {
-            return PRESS_REPEAT;
+        match self.down {
+            DOWN_HOTKEY => return PRESS_REPEAT,
+            DOWN_TYPING => return PRESS_TYPING,
+            _ => {}
         }
         match hotkey_match(self.modifiers, held) {
             MATCH_DICTATION => {
-                self.down = 1;
+                self.down = DOWN_HOTKEY;
                 PRESS
             }
             MATCH_AGENT => {
-                self.down = 1;
+                self.down = DOWN_HOTKEY;
                 PRESS_AGENT
             }
-            _ => PRESS_TYPING,
+            _ => {
+                self.down = DOWN_TYPING;
+                PRESS_TYPING
+            }
         }
     }
 }
@@ -276,7 +289,9 @@ mod tests {
 
     #[test]
     fn match_cases() {
-        for case in cases()["match"].as_array().unwrap() {
+        let cases = cases()["match"].as_array().unwrap().clone();
+        assert!(!cases.is_empty());
+        for case in cases {
             assert_eq!(
                 voice_core_hotkey_match(number(&case["required"]), number(&case["held"])),
                 number(&case["match"]),
@@ -289,7 +304,9 @@ mod tests {
     #[test]
     fn press_traces() {
         let events = ["typing", "press", "pressAgent", "repeat", "release"];
-        for trace in cases()["press"].as_array().unwrap() {
+        let traces = cases()["press"].as_array().unwrap().clone();
+        assert!(!traces.is_empty());
+        for trace in traces {
             let mut state = Press {
                 modifiers: number(&trace["modifiers"]),
                 down: 0,
@@ -314,7 +331,9 @@ mod tests {
 
     #[test]
     fn loses_cases() {
-        for case in cases()["loses"].as_array().unwrap() {
+        let cases = cases()["loses"].as_array().unwrap().clone();
+        assert!(!cases.is_empty());
+        for case in cases {
             assert_eq!(
                 voice_core_capture_loses(
                     number(&case["mask"]),
@@ -339,6 +358,7 @@ mod tests {
                 voice_core_capture_modifier(std::ptr::null_mut(), 0, 1),
                 GOING
             );
+            assert_eq!(voice_core_capture_key(std::ptr::null_mut(), 0, 0), GOING);
             assert_eq!(voice_core_capture_mask(std::ptr::null()), 0);
             assert_eq!(
                 voice_core_press_feed(std::ptr::null_mut(), 1, 0),
