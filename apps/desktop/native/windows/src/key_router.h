@@ -4,6 +4,7 @@
 
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -75,7 +76,7 @@ struct RecordedKey {
         }
         RecordedKey key{static_cast<unsigned>(parts[0]), static_cast<unsigned>(parts[1]), parts[2] == 1,
                         static_cast<uint32_t>(parts[3])};
-        if (parts[0] == 0 || parts[0] > 0xfe || parts[1] > 0xffff || parts[2] > 1 || parts[3] > 0xf) return std::nullopt;
+        if (parts[0] == 0 || parts[0] > 0xfe || parts[1] > 0xffff || parts[2] > 1 || parts[3] > 0x7) return std::nullopt; // no Meta: the Win key is refused
         if (key.key == vk::space || key.key == vk::escape || key.key == vk::leftWin || key.key == vk::rightWin ||
             key.key == vk::shift || key.key == vk::control || key.key == vk::menu) {
             return std::nullopt;
@@ -135,9 +136,32 @@ public:
 
     bool capturing() const { return isCapturing; }
 
+    // `configure`'s answer: whether it took the binding, and the cancel of a dictation the change ended.
+    struct Configured {
+        bool accepted = false;
+        std::optional<Action> cancel;
+    };
+    // `configure`: a built-in id (`rightControl`, `rightAlt`) or a recorded binding, and the gesture's durations
+    // (seconds, finite, not negative). Only a change binds again and starts the gesture over.
+    Configured configure(const std::string& hotkey, double tap, double window) {
+        Configured result;
+        const auto key = RecordedKey::parse(hotkey);
+        if ((hotkey != "rightControl" && hotkey != "rightAlt" && !key) || !std::isfinite(tap) || tap < 0 ||
+            !std::isfinite(window) || window < 0) {
+            return result;
+        }
+        result.accepted = true;
+        if (hotkey == boundHotkey && gesture.tapMaxDuration == tap && gesture.doubleTapWindow == window) return result;
+        if (key) bind(*key);
+        else bind(hotkey == "rightAlt" ? vk::rightAlt : vk::rightControl);
+        result.cancel = restart(tap, window);
+        boundHotkey = hotkey;
+        return result;
+    }
+
     // The dictation key: a built-in one (Right Control or Right Alt) or a recorded one, a recorded modifier key held as
-    // the built-in ones are. The press latch starts over: a key held now finishes nothing, and its repeats start
-    // nothing. The caller restarts the gesture.
+    // the built-in ones are. The press latch starts over: a recorded key that is no modifier, held now, finishes
+    // nothing, and its repeats start nothing. `configure` restarts the gesture.
     void bind(unsigned builtIn) {
         recorded.reset();
         modifier.selected = builtIn;
@@ -218,6 +242,7 @@ private:
     bool altGrSeen = false; // AltGr went down during the recording
     bool altGrHeld = false; // AltGr's Control is down
     std::optional<CaptureEnd> pending; // how a key ended the recording, not yet answered
+    std::string boundHotkey;           // what `configure` last bound
     bool altMasked = false; // the menu mask key was sent since the last physical release of the selected Alt
 
     void resetPress() {
@@ -306,8 +331,12 @@ private:
         return routed;
     }
 
+    // The physical key, as macOS matches key codes: after a layout switch it is still the key, and its label shows it
+    // as recorded. A key Windows gives no scan code is matched by its virtual key.
     bool matchesRecorded(const KeyEvent& event) const {
-        return recorded && event.key == recorded->key && event.scan == recorded->scan && event.extended == recorded->extended;
+        if (!recorded) return false;
+        if (recorded->scan == 0) return event.scan == 0 && event.key == recorded->key;
+        return event.scan == recorded->scan && event.extended == recorded->extended;
     }
 
     void hold(const KeyEvent& event, Routed& routed) {
@@ -318,7 +347,11 @@ private:
         const bool isAlt = key == vk::leftAlt || key == vk::rightAlt;
         // Whichever key is selected now, a physical Alt release ends the hold altMasked is for.
         if (up && isAlt && !injected) altMasked = false;
-        if (modifier.bypass(key, down, injected)) return;
+        if (modifier.bypass(key, down, injected)) {
+            // The key goes on to the system: the marks a recording or a hold left on it go with its release.
+            if (up && !injected) pressed[key] = swallowed[key] = false;
+            return;
+        }
         // Windows passes on the key event of a hook that answers too late (under heavy load), so the key-down reaches
         // the system anyway. Swallowing the key-up then leaves the system holding the key, and every paste after it
         // sees a modifier held. So a key-up goes through when the system holds the key.
@@ -342,6 +375,9 @@ private:
             switch (outcome) {
             case VoicePress:
             case VoicePressAgent:
+                // Its Alt went on to the app: with the key kept, the Alt's release alone would open the menu bar of
+                // the app in front (Control with Alt opens none).
+                if ((event.heldSlots & 0b1100u) && !(event.heldSlots & 0b11u) && !altMasked) routed.maskAlt = true;
                 routed.owns = true;
                 swallowed[key] = true;
                 routed.action = gesture.modifier(true, event.now, outcome == VoicePressAgent);

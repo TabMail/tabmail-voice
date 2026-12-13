@@ -8,6 +8,7 @@
 #include "capture_reply.h"
 #include "key_router.h"
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -32,7 +33,7 @@ struct Physical { unsigned key, scan; bool extended; };
 const Physical slotKeys[8] = {{0xa2, 0x1d, false}, {0xa3, 0x1d, true}, {0xa4, 0x38, false}, {0xa5, 0x38, true},
                               {0xa0, 0x2a, false}, {0xa1, 0x36, false}, {0x5b, 0x5b, true}, {0x5c, 0x5c, true}};
 constexpr Physical letterD{0x44, 0x20, false}, letterE{0x45, 0x12, false}, space{0x20, 0x39, false},
-    escape{0x1b, 0x01, false}, fakeControl{0xa2, 0x21d, false}, f13{0x7c, 0x64, false};
+    escape{0x1b, 0x01, false}, fakeControl{0xa2, 0x21d, false}, f13{0x7c, 0x64, false}, letterF{0x46, 0x21, false};
 const Physical& leftControl = slotKeys[0];
 const Physical& rightControl = slotKeys[1];
 const Physical& leftAlt = slotKeys[2];
@@ -217,6 +218,44 @@ void windowsOnlyCaptures() {
         check(routed.end && routed.end->kind == Kind::modifierKey && sameKey(routed.end->key, rightAlt, 0), "Right Alt alone");
     }
     {
+        // AltGr let go before the key, with Shift still held: Shift+E, no character typed with AltGr.
+        Harness harness;
+        harness.router.startCapture();
+        harness.feed(fakeControl, true);
+        harness.feed(rightAlt, true);
+        harness.feed(leftShift, true);
+        harness.feed(fakeControl, false);
+        harness.feed(rightAlt, false);
+        const Routed routed = harness.feed(letterE, true);
+        check(routed.end && routed.end->kind == Kind::key && sameKey(routed.end->key, letterE, 4), "Shift+E after AltGr is let go");
+    }
+    {
+        // Keys a recording kept and the hook passes on after it (a Shift, a key under AltGr) leave no mark: the next
+        // recording reads them afresh, and the next press goes to the app.
+        Harness harness;
+        harness.router.startCapture();
+        harness.feed(leftShift, true);
+        check(harness.feed(letterD, true).end.has_value(), "Shift+D ends the first");
+        harness.feed(letterD, false);
+        harness.feed(leftShift, false);
+        harness.router.startCapture();
+        harness.feed(leftShift, true);
+        const Routed again = harness.feed(letterF, true);
+        check(again.end && again.end->kind == Kind::key && sameKey(again.end->key, letterF, 4), "Record again: Shift+F");
+    }
+    {
+        Harness harness;
+        harness.router.bind(voice::vk::rightAlt);
+        harness.router.startCapture();
+        harness.feed(leftControl, true);
+        harness.feed(rightAlt, true);
+        check(harness.feed(letterE, true).end.has_value(), "Control+Right Alt+E ends it");
+        harness.feed(letterE, false);
+        harness.feed(rightAlt, false);
+        harness.feed(leftControl, false);
+        check(!harness.feed(letterE, true).owns && harness.actions.empty(), "the next E goes to the app");
+    }
+    {
         // AltGr's Control injected (as some layouts send it) still marks AltGr.
         Harness harness;
         harness.router.startCapture();
@@ -297,12 +336,48 @@ void windowsOnlyCaptures() {
 
 void recordedKeys() {
     {
-        // A recorded key matches on its scan code and extended flag too.
+        // A recorded key is the physical key: its scan code and extended flag.
         Harness harness;
         harness.router.bind(RecordedKey{0x0d, 0x1c, true, 0}); // keypad Enter
         check(!harness.feed({0x0d, 0x1c, false}, true).owns, "Enter is not keypad Enter");
         harness.feed({0x0d, 0x1c, false}, false);
         check(harness.feed({0x0d, 0x1c, true}, true).owns && harness.actions == std::vector<Action>{Action::start}, "keypad Enter is");
+    }
+    {
+        // After a layout switch (US to German) the key recorded as Y sends Z: it is still the key; Y elsewhere is not.
+        Harness harness;
+        harness.router.bind(RecordedKey{0x59, 0x15, false, 0});
+        check(!harness.feed({0x59, 0x2c, false}, true).owns, "Y in another place is not the key");
+        harness.feed({0x59, 0x2c, false}, false);
+        check(harness.feed({0x5a, 0x15, false}, true).owns && harness.actions == std::vector<Action>{Action::start}, "the same key as Z is");
+    }
+    {
+        // A key Windows gives no scan code is matched by its virtual key.
+        Harness harness;
+        harness.router.bind(RecordedKey{0xb3, 0, false, 0});
+        check(!harness.feed({0xb2, 0, false}, true).owns, "another key with no scan code is not the key");
+        check(harness.feed({0xb3, 0, false}, true).owns && harness.actions == std::vector<Action>{Action::start}, "its own virtual key is");
+    }
+    {
+        // A recorded Alt+key's press masks the Alt (whose release alone would open the app's menu bar), once a hold;
+        // Control+Alt opens no menu bar.
+        Harness harness;
+        harness.router.bind(RecordedKey{letterD.key, letterD.scan, false, 2});
+        harness.feed(leftAlt, true);
+        check(harness.feed(letterD, true).maskAlt, "Alt+D asks for the mask");
+        harness.router.altMaskSent();
+        harness.feed(letterD, false);
+        check(!harness.feed(letterD, true).maskAlt, "not again in the same Alt hold");
+        harness.feed(letterD, false);
+        harness.feed(leftAlt, false);
+        harness.feed(leftAlt, true);
+        check(harness.feed(letterD, true).maskAlt, "the next Alt hold asks again");
+        Harness control;
+        control.router.bind(RecordedKey{letterD.key, letterD.scan, false, 3});
+        control.feed(leftControl, true);
+        control.feed(leftAlt, true);
+        const Routed routed = control.feed(letterD, true);
+        check(routed.owns && !routed.maskAlt, "Control+Alt+D needs none");
     }
     {
         // A recorded modifier key is held by its own side; a recorded Shift is the key, not agent mode.
@@ -367,6 +442,29 @@ void recordedKeys() {
     }
 }
 
+// `configure`: what it takes, and that only a change starts the key over.
+void configure() {
+    Harness harness;
+    check(harness.router.configure("windows:68:32:0:4", 0.2, 0.3).accepted, "a recorded binding");
+    harness.feed(leftShift, true);
+    check(harness.feed(letterD, true).owns && harness.actions == std::vector<Action>{Action::start}, "it holds Shift+D (its Shift is the key's)");
+    const auto same = harness.router.configure("windows:68:32:0:4", 0.2, 0.3);
+    check(same.accepted && !same.cancel, "the same binding again cancels nothing");
+    check(harness.feed(letterD, true).owns && harness.actions.size() == 1, "and the hold goes on");
+    const auto changed = harness.router.configure("windows:68:32:0:4", 0.25, 0.3);
+    check(changed.accepted && changed.cancel == Action::cancel, "a change cancels the dictation");
+    for (const char* refused : {"function", "windows:32:57:0:0", "", "rightOption"}) {
+        check(!harness.router.configure(refused, 0.2, 0.3).accepted, std::string("refused: ") + refused);
+    }
+    check(!harness.router.configure("rightControl", -1, 0.3).accepted && !harness.router.configure("rightControl", 0.2, NAN).accepted, "bad durations");
+    check(harness.router.configure("rightAlt", 0.2, 0.3).accepted, "a built-in key");
+    harness.feed(letterD, false);
+    harness.feed(leftShift, false);
+    check(!harness.feed(letterD, true).owns, "D is typing again");
+    harness.feed(rightAlt, true);
+    check(harness.actions.back() == Action::start, "Right Alt is the key");
+}
+
 // The built-in keys through the router, as the hook held them before recording existed.
 void builtInKeys() {
     {
@@ -409,7 +507,7 @@ void wire() {
     check(parsed && sameKey(*parsed, {0x0d, 0x1c, true}, 5), "the wire parses back");
     check(RecordedKey::parse("windows:162:29:0:0").has_value(), "Left Control alone");
     for (const char* refused : {"windows:13:28:1", "windows:13:28:1:5:0", "macos:2:0", "windows:013:28:1:5", "windows:13:28:2:0",
-                                "windows:13:28:1:16", "windows:0:28:0:0", "windows:255:28:0:0", "windows:13:65536:0:0",
+                                "windows:13:28:1:16", "windows:13:28:1:8", "windows:0:28:0:0", "windows:255:28:0:0", "windows:13:65536:0:0",
                                 "windows:13:280000:0:0", "windows:13::0:0", "windows:-1:28:0:0", "windows:13:28:1:5 ",
                                 "windows:32:57:0:0", "windows:27:1:0:0", "windows:91:91:1:0", "windows:16:42:0:0",
                                 "windows:17:29:0:0", "windows:18:56:0:0", "windows:162:541:0:0", "windows:160:42:0:1",
@@ -466,6 +564,7 @@ int main(int argc, char** argv) {
         sharedPressCases(cases.at("press"));
         windowsOnlyCaptures();
         recordedKeys();
+        configure();
         builtInKeys();
         wire();
         replies();

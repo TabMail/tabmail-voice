@@ -31,7 +31,6 @@ HHOOK mouseHook = nullptr;
 HWINEVENTHOOK foregroundHook = nullptr;
 std::atomic<unsigned> queuedRequests{0};
 voice::KeyRouter router;
-std::string boundHotkey; // what `configure` last bound
 // The app's main process, which owns every window of the app: a recording takes keys only while one is in front.
 DWORD appProcess = 0;
 // The recording under way: its `captureKey` request, answered when it ends, and its deadline's thread timer, started
@@ -161,23 +160,13 @@ std::optional<JSON> handle(const JSON& id, const std::string& method, const JSON
     if (method == "configure") {
         if (!params.is_object()) throw std::runtime_error("configure needs parameters");
         const auto hotkey = params.value("hotkey", std::string());
-        const auto recorded = voice::RecordedKey::parse(hotkey);
-        if ((hotkey != "rightControl" && hotkey != "rightAlt" && !recorded) ||
-            !params.contains("tapMaxDuration") || !params["tapMaxDuration"].is_number() ||
+        if (!params.contains("tapMaxDuration") || !params["tapMaxDuration"].is_number() ||
             !params.contains("doubleTapWindow") || !params["doubleTapWindow"].is_number()) {
-            throw std::runtime_error("configure needs a supported hotkey and gesture durations");
+            throw std::runtime_error("configure needs a hotkey and gesture durations");
         }
-        const double tap = params["tapMaxDuration"].get<double>();
-        const double window = params["doubleTapWindow"].get<double>();
-        if (!std::isfinite(tap) || tap < 0 || !std::isfinite(window) || window < 0) {
-            throw std::runtime_error("gesture durations must be finite and nonnegative");
-        }
-        if (boundHotkey != hotkey || router.gesture.tapMaxDuration != tap || router.gesture.doubleTapWindow != window) {
-            if (recorded) router.bind(*recorded);
-            else router.bind(hotkey == "rightAlt" ? voice::vk::rightAlt : voice::vk::rightControl);
-            if (auto cancel = router.restart(tap, window)) emit(*cancel);
-            boundHotkey = hotkey;
-        }
+        const auto configured = router.configure(hotkey, params["tapMaxDuration"].get<double>(), params["doubleTapWindow"].get<double>());
+        if (!configured.accepted) throw std::runtime_error("configure needs a supported hotkey and finite, nonnegative durations");
+        if (configured.cancel) emit(*configured.cancel);
         if (!hook) router.modifier.seedControls((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0, (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0);
         if (!hook) router.modifier.seedShifts((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0, (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0);
         if (!hook) hook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard, GetModuleHandleW(nullptr), 0);
