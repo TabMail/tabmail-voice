@@ -218,3 +218,46 @@ refused read ends the correction watch, so corrections in a browser editor were 
 - **Consequences:** after a dictation into a large editor, the correction watch's reads, one at a
   time half a second apart, each take as long as the look needs. A slow provider is asked for its
   elements for longer, never for more of them.
+
+**Amendment 2026-12-12: on Windows, a look's elements come from one copy call, bounded in time.**
+On Windows, each element a look asks UI Automation for is a call into the browser's process. In the Windows 11
+ARM64 test VM, on the browser pages (Edge and Firefox, 933 looks for a password inside a field), walking element
+by element took 118.6 s in all: 2.4 s for a 1,250-element editor. Asking each parent for its children in one call
+saved nothing (one call per element still, since each element must be asked for its children). One raw-view subtree
+copy per look, carrying each element's password flag and control type, took 13.5 s in all: 0.3 s for the same
+editor. The checks before a read's walk took a median 4.7 s (at most 12.7 s), far past the app's `contextWait`, so
+on a long page a dictation had no screen context.
+- **Decision:** a look (`LookTree`, `native/windows/src/look_tree.h`) gets its elements from ONE call:
+  - the first time it asks for an element's children, it copies that element's whole raw-view subtree with the
+    metadata the checks read;
+  - the shared walk then reads the copy;
+  - only a document is asked what page it is;
+  - the rules stay the Rust core's (ADR-DESK-054); no provider-side search replaces them.
+- **The bound:** that one call cannot be stopped partway, so it gets a time limit, IUIAutomation2's per-call
+  `TransactionTimeout`, set for that call only:
+  - a look with a time limit passes on what is left of it;
+  - a look with none passes `lookCopyMs`, the app's `fieldReaderTimeout`, so the copy never refuses a field the
+    app would still have waited for (the 2026-11-06 amendment stands);
+  - a copy that runs out of time ends the look not seen whole, as running out of time always has;
+  - the element budget (`nodeBudget`) cuts the walk through the copy as it cut the walk through the provider;
+    the copy itself is the whole raw-view subtree, bounded only by its time limit.
+- **Not for a look that never goes inside a page:** a field read's look over its window (on every correction
+  poll, ADR-DESK-047) walks live, element by element, in the same time as before. A copy of the window would have
+  the browser serialize every page in it, which that look skips.
+- **Trade-offs:**
+  - a stop (`readScreenStop`) now waits for a copy call in flight, at most its time limit. At the measured rate,
+    about 24 s for a field at the full element budget, where a stop used to land between elements; a new read
+    restarts the busy reader, as before;
+  - the copy holds the whole raw-view subtree in the reader while the look lives;
+  - every helper's UI Automation client (`voice::Automation`: the reader, the field reader, and voice-windows' caret
+    lookup and paste focus checks) is now a `CUIAutomation8`, for IUIAutomation2. That also ends any call a provider
+    never answers at UI Automation's default time limits (2 s to connect, 20 s a call), instead of waiting forever.
+- **Privacy (owner ruling 2026-12-12: structure yes, content never):**
+  - the copy holds structure only, for every element in it: its place in the tree, its password flag and its
+    control type. That includes the elements below a password element or an excluded page, which the walk
+    element by element never visited.
+  - it never holds a name, a value or text. The reader may come across content as it walks, but no content
+    passes up beyond what the privacy rules already allow;
+  - the shared walk still never asks for a password element's children, and refuses an excluded page as before;
+  - the privacy fixture (`tests/privacy-fixture.cpp`) counts every content request on a protected element (name,
+    value, text) as a forbidden read. It no longer counts moving into one, which is structure.

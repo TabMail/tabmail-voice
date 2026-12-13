@@ -69,11 +69,11 @@ try {
     "page-under-thin-part", "page-in-text", "page-in-control", "text-full", "password-window", "password-row", "password-link", "password-link-raw",
     "password-web-control", "password-focus", "page-focus", "page-focus-child", "page-in-focus", "page-outside-focus", "page-frame", "page-row",
     "page-link", "page-unknown", "page-no-address", "page-address-bar", "page-gecko", "page-ie", "page-no-framework", "page-framework-fails",
-    "open-page", "open-page-focus", "text-document", "slow-field"];
+    "open-page", "open-page-focus", "text-document", "slow-field", "slow-enabled-field", "field-beside-page", "terminal-slow-window"];
   for (const mode of modes) {
     // The fixture's process is no known browser: a page is told by its web framework, whichever
     // app runs it. A terminal is told by its program's name, so that mode runs a copy named as one.
-    fixture = client(mode === "terminal-wide" ? await terminalCopy() : process.argv[3], [mode]);
+    fixture = client(mode.startsWith("terminal-") ? await terminalCopy() : process.argv[3], [mode]);
     const initial = await fixture.next();
     assert.deepEqual(await request("frontmostApp"), { window: initial.window }, `${mode}: fixture owns foreground`);
     fixture.child.stdin.write("reset\n"); await fixture.next();
@@ -99,6 +99,7 @@ try {
       process.stderr.write(`${mode}: ${JSON.stringify(await fixture.next())}\n${helper.errors()}${reader.errors()}${fieldReader.errors()}`);
     }
     if (mode === "terminal-wide") assert.equal(context, null, "a terminal window not looked through whole is not read");
+    else if (mode === "terminal-slow-window") { /* this mode checks the field read below, not the screen read */ }
     else if (refused) assert.deepEqual(context, { hidden: true }, `${mode}: entire reply refused, and reported as hidden`);
     else {
       assert.ok(context, `${mode}: safe context remains available`);
@@ -106,7 +107,7 @@ try {
       if (mode === "password-focus") {
         assert.deepEqual([context.textBeforeCaret, context.selectedText, context.textAfterCaret], ["", "", ""]);
         assert.ok(context.renderedText.includes("» ‸"), "protected focus is marker only");
-      } else if (!["large-window-field", "large-focus", "slow-field"].includes(mode)) assert.ok(context.renderedText.includes("Synthetic safe label"), `${mode}: safe siblings retained`);
+      } else if (!["large-window-field", "large-focus", "slow-field", "slow-enabled-field", "field-beside-page", "terminal-slow-window"].includes(mode)) assert.ok(context.renderedText.includes("Synthetic safe label"), `${mode}: safe siblings retained`);
       if (mode === "row-hidden") assert.ok(context.renderedText.includes("| Synthetic cell text") && !context.renderedText.includes("Synthetic hidden text"), "a row's block leaves out a cell in a box that shows nothing");
       if (mode === "hidden-box") {
         assert.ok(context.renderedText.includes("Synthetic hidden-box text"), "a container that shows nothing is walked into");
@@ -163,6 +164,26 @@ try {
       // (no text pattern, no Win32 edit), so going on answers null.
       assert.equal(await request("focusedFieldValue", { ...exclusions, window: initial.window, maxLength: 20000 }), null,
         "a field in a window too large to look through whole is not refused for corrections");
+    }
+    if (mode === "slow-enabled-field") {
+      // `request` fails on an error reply: a time limit left on the client by a look would end this read.
+      assert.equal(await request("focusedFieldValue", { ...exclusions, window: initial.window, maxLength: 20000 }), null,
+        "a field slow to answer after the field read's looks is still read");
+    }
+    if (mode === "field-beside-page") {
+      fixture.child.stdin.write("reset\n"); await fixture.next();
+      assert.equal(await request("focusedFieldValue", { ...exclusions, window: initial.window, maxLength: 20000 }), null,
+        "a field beside an allowed page is read");
+      fixture.child.stdin.write("stats\n");
+      assert.equal((await fixture.next()).insidePageReads, 0,
+        "the field read's look over its window asks nothing of the elements inside an allowed page (no copy of the window)");
+    }
+    if (mode === "terminal-slow-window") {
+      // The window's copy would take 150 x 50 ms; the terminal field read gives it 1 s.
+      const started = Date.now();
+      assert.deepEqual(await request("focusedFieldValue", { ...exclusions, window: initial.window, maxLength: 20000 }), { value: null },
+        "a terminal field read whose window copy runs out of time reads nothing");
+      assert.ok(Date.now() - started < 3500, `a copy is cut at its time limit, not waited for (${Date.now() - started} ms)`);
     }
     if (mode === "slow-field") {
       // As above, going on answers null; a field refused for how long its look took answers { value: null }.

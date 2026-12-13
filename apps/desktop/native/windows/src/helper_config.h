@@ -16,6 +16,13 @@ inline constexpr unsigned long long contextSelectionScanMs = 200;
 // Longest one accessibility request may run before the helper ends itself, so a provider that
 // stops answering can't hold the queue (ms).
 inline constexpr unsigned long long accessibilityWatchdogMs = 2500;
+// Longest the one call that copies a look's elements may take when the look has no time limit of its own (ms;
+// `LookTree`, ADR-DESK-053 amendment 2026-12-12). The copy is the root's whole subtree, so this is its only bound; the
+// core's element budget cuts only the walk through it. It is the app's `fieldReaderTimeout` (src/core/config.ts), the
+// longest the app waits for a field read, so the copy never refuses a field the app would still have waited for; no
+// screen read waits that long. A stop cannot cut the call short, so this is also the longest a stopped read can keep
+// the reader.
+inline constexpr uint32_t lookCopyMs = 30000;
 // Longest a terminal's field read for corrections may take (ms), in voice-field-reader: the app
 // asks for one every half second while it watches the field, and a read cut short gives no field.
 inline constexpr unsigned long long terminalFieldReadMs = 1000;
