@@ -51,7 +51,8 @@ about it. The app asks and shows; it predicts nothing.
   release never reaches a recording) are refused, as is a key typed with AltGr (`altGr`: it types a character there;
   on GNOME AltGr itself, `ISO_Level3_Shift`, refused at its press). On GNOME the lock keys are `notHoldable` (Mutter
   toggles a lock even for a key it holds), as is a key beyond the X range (8 to 255: the binding names an X key code, and whether Mutter can hold a
-  longer one is unmeasured; a modifier there is only a chord's mask, and records), and any key no binding names (the Escape or Space key remapped to type something else,
+  longer one is unmeasured; a modifier there is only a chord's mask, and records, and a key there that types F8, F9 or
+  Right Alt records as that built-in), and any key no binding names (the Escape or Space key remapped to type something else,
   Right Alt's key typing Left Alt), so `configure` takes back every key a recording gives. While F8 or F9 is the
   dictation key, the portal holds that key alone, with Shift and with Control+Shift, so a recorded chord on the same
   key the trial hold finds taken (Shift+F8, and Control+F8, whose agent mode is Control+Shift+F8): it is, by Voice;
