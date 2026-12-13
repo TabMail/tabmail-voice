@@ -24,6 +24,7 @@ int main() {
         check(typedText(us, d, 0) == "d", "D alone types d");
         check(typedText(us, d, 4) == "D", "with Shift, D");
         check(!typedText(us, d, 1), "with Control, a control character: nothing printable");
+        check(!typedText(us, {0x08, 0x0e, false, 0}, 1), "Control+Backspace gives DEL: nothing printable");
         check(typedText(international, q, 3) == "\xc3\xa4", "AltGr (Control+Alt) Q types a-umlaut on US-International");
         check(!typedText(international, quote, 0), "a dead key types nothing yet");
         check(typedText(international, d, 0) == "d", "and is left pending: D still types d alone");

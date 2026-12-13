@@ -394,6 +394,8 @@ void recordedKeys() {
         Harness harness;
         harness.router.bind(RecordedKey{0xb3, 0, false, 0});
         check(!harness.feed({0xb2, 0, false}, true).owns, "another key with no scan code is not the key");
+        check(!harness.feed({0xb3, 0x22, true}, true).owns, "its virtual key with a scan code is not the key");
+        harness.feed({0xb3, 0x22, true}, false);
         check(harness.feed({0xb3, 0, false}, true).owns && harness.actions == std::vector<Action>{Action::start}, "its own virtual key is");
     }
     {
@@ -416,6 +418,19 @@ void recordedKeys() {
         control.feed(leftAlt, true);
         const Routed routed = control.feed(letterD, true);
         check(routed.owns && !routed.maskAlt, "Control+Alt+D needs none");
+        // Right-side modifiers count as the left ones: Right Alt (on a layout with no AltGr) asks for the mask, and
+        // Right Control with Left Alt asks for none.
+        Harness right;
+        right.router.bind(RecordedKey{letterD.key, letterD.scan, false, 2});
+        right.feed(rightAlt, true);
+        const Routed withRightAlt = right.feed(letterD, true);
+        check(withRightAlt.owns && withRightAlt.maskAlt, "Right Alt+D asks for the mask");
+        Harness rightControl3;
+        rightControl3.router.bind(RecordedKey{letterD.key, letterD.scan, false, 3});
+        rightControl3.feed(rightControl, true);
+        rightControl3.feed(leftAlt, true);
+        const Routed withRightControl = rightControl3.feed(letterD, true);
+        check(withRightControl.owns && !withRightControl.maskAlt, "Right Control+Left Alt+D needs none");
         Harness plain;
         plain.router.bind(RecordedKey{letterD.key, letterD.scan, false, 0});
         const Routed alone = plain.feed(letterD, true);
@@ -471,6 +486,26 @@ void recordedKeys() {
         harness.feed(leftControl, true);
         harness.feed(leftAlt, true);
         check(harness.feed(letterE, true).owns && harness.actions == std::vector<Action>{Action::start}, "Left Control+Left Alt+E is");
+    }
+    {
+        // A recorded key held with right-side modifiers: Right Control is Control, Right Shift is agent mode.
+        Harness control;
+        control.router.bind(RecordedKey{letterD.key, letterD.scan, false, 1});
+        control.feed(rightControl, true);
+        check(control.feed(letterD, true).owns && control.actions == std::vector<Action>{Action::start}, "Right Control+D");
+        Harness shift;
+        shift.router.bind(RecordedKey{letterD.key, letterD.scan, false, 0});
+        shift.feed(rightShift, true);
+        check(shift.feed(letterD, true).owns && shift.actions == std::vector<Action>{Action::startAgent}, "Right Shift+D is agent mode");
+    }
+    {
+        // A recorded key whose key-down reached the system (a hook answering late): its release goes on, or the key
+        // would stay down, and the dictation still finishes.
+        Harness harness;
+        harness.router.bind(RecordedKey{letterD.key, letterD.scan, false, 0});
+        harness.feed(letterD, true);
+        const Routed release = harness.feed(letterD, false, true);
+        check(!release.owns && harness.actions == std::vector<Action>{Action::start, Action::finish}, "the leaked release goes on");
     }
     {
         // After a modifier release the hook never saw, the recorded key works: the held modifiers are the system's.
