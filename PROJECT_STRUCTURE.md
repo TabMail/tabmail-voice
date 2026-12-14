@@ -69,7 +69,7 @@ window, ADR-DESK-011/033/036/055): [the dictation flow](Companion/Memory/Current
 
 Talks to the TabMail backend (`/dictation/transcribe`, `X-Client-Type: voice`) with a Supabase
 JWT from `auth.tabmail.ai`. Settings has a "Debug mode" switch, shown only to allowed accounts (ADR-DESK-018): it sends
-dictation to dev.tabmail.ai and shows the menu's Start Dictation and debug items.
+dictation to api.tabmail.dev, signs in at the dev project, and shows the menu's Start Dictation and debug items.
 Packaged macOS (universal, Apple silicon and Intel; each Mac app reads the feed of the architecture it runs as) and Windows builds update themselves from `cdn.tabmail.ai/releases/voice/<os>-<arch>/`
 (`latest-mac.yml`, `latest.yml` on Windows) with `electron-updater`, sending no installation ID (ADR-DESK-041,
 ADR-DESK-050). On Linux apt updates the package from the signed repository at `cdn.tabmail.ai/releases/voice`,

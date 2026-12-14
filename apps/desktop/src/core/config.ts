@@ -289,7 +289,7 @@ export const cleanupFieldMaxLength = 30_000;
 // MARK: Backend
 
 export const productionBackendURL = "https://api.tabmail.ai";
-export const developmentBackendURL = "https://dev.tabmail.ai";
+export const developmentBackendURL = "https://api.tabmail.dev";
 export const transcribePath = "dictation/transcribe";
 export const completionsPath = "completions/chat";
 /** The key-down warm-up's request (`TranscriptionClient.warmUp`), and the longest it may take. */
@@ -574,7 +574,7 @@ export const promptHistoryIDMaxLength = 100;
 /** The relay's socket, and the development one debug mode uses (ADR-DESK-018); each gives its connect
  * pass at `/ws/pass` on the same host, over HTTPS. */
 export const deviceSyncURL = "wss://sync.tabmail.ai/ws";
-export const deviceSyncDevelopmentURL = "wss://sync-dev.tabmail.ai/ws";
+export const deviceSyncDevelopmentURL = "wss://sync.tabmail.dev/ws";
 /** The longest the relay may stay silent on a request for a connect pass (ms). */
 export const deviceSyncPassTimeout = 15_000;
 /** How often the connection is kept alive (ms). */
@@ -665,11 +665,25 @@ export const thunderbirdChatTimeout = 15_000;
 /** How often those waits check. */
 export const thunderbirdPollInterval = 100;
 
-// MARK: Account (Supabase auth at auth.tabmail.ai)
+// MARK: Account (Supabase auth)
 
-export const authBaseURL = "https://auth.tabmail.ai";
-/** Supabase publishable key: public by design, shipped in every TabMail client. */
-export const authPublishableKey = "sb_publishable_1mtT87g-94P0yxFgM19Itw_P3ih9PUD";
+/** A sign-in project: its host and its Supabase publishable key (public by design, shipped in every
+ * TabMail client; it names the project, the session decides what a caller may do). */
+export interface AuthProject {
+  readonly baseURL: string;
+  readonly publishableKey: string;
+}
+
+export const productionAuth: AuthProject = {
+  baseURL: "https://auth.tabmail.ai",
+  publishableKey: "sb_publishable_1mtT87g-94P0yxFgM19Itw_P3ih9PUD",
+};
+/** Debug mode's sign-in project, at the dev project's own host (a sign-in name on the dev domain would
+ * need a paid add-on). The development servers accept only its sessions. */
+export const developmentAuth: AuthProject = {
+  baseURL: "https://oyvjfhhkhsbgqwsgtrzd.supabase.co",
+  publishableKey: "sb_publishable_orr_g_XrZXc2BC6GCmA3Ww_XDzqzUXi",
+};
 export const authRequestTimeout = 15_000;
 /** Refresh the access token when it expires within this many seconds. */
 export const tokenRefreshLeewaySeconds = 60;

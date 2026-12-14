@@ -585,8 +585,8 @@ export class AppSettings extends Observable {
     return connectorIDs.filter((connector) => this.isConnectorEnabled(connector));
   }
 
-  /** Debug mode: dictation goes to dev.tabmail.ai (the development server) instead of
-   * api.tabmail.ai, and the menu shows its debug items. On only while the account signed in
+  /** Debug mode: dictation goes to api.tabmail.dev (the development server) instead of
+   * api.tabmail.ai, sign-in goes to the dev project, and the menu shows its debug items. On only while the account signed in
    * (`email`) is one `DebugAccess` allows, so a switch left on by an allowed account does nothing
    * for any other. */
   isDebugMode(email: string | null): boolean {

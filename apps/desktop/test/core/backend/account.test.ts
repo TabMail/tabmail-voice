@@ -11,7 +11,7 @@ import { redirectServers } from "../../support/redirectServers.js";
 import { deferred, Fixtures, InMemorySessionStore, StubTransport } from "../../support/stubs.js";
 
 function client(stub: StubTransport, key = "pk"): AuthClient {
-  return new AuthClient(stub.transport, "https://auth.example.com", key);
+  return new AuthClient(stub.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: key }));
 }
 
 async function authError(promise: Promise<unknown>): Promise<AuthError | undefined> {
@@ -35,6 +35,49 @@ describe("AuthClient", () => {
     expect(new URL(stub.requests[0]?.url ?? "").pathname).toBe("/auth/v1/otp");
     expect(stub.requests[0]?.headers.apikey).toBe("pk");
     expect(stub.body(0)).toEqual({ email: Fixtures.email, create_user: false });
+  });
+
+  /** Debug mode's sign-in project is chosen per email (ADR-DESK-018, dev environment): the email being
+   * signed in for the code and its check, the session's own for a refresh. */
+  test("each call goes to the project named for its email, with that project's key", async () => {
+    const stub = new StubTransport();
+    stub.enqueue(200, {});
+    stub.enqueue(200, Fixtures.sessionJSON({ access: "a", refresh: "r" }));
+    stub.enqueue(200, Fixtures.sessionJSON({ access: "a2", refresh: "r2" }));
+    const asked: string[] = [];
+    const projects = new AuthClient(stub.transport, (email) => {
+      asked.push(email);
+      return email === Fixtures.email
+        ? { baseURL: "https://dev-project.example.com", publishableKey: "dev-key" }
+        : { baseURL: "https://auth.example.com", publishableKey: "pk" };
+    });
+
+    await projects.sendCode(Fixtures.email);
+    const session = await projects.verify(Fixtures.email, "123456");
+    await projects.refresh(session);
+    await expect(projects.sendCode("other@example.com")).rejects.toThrow();
+
+    expect(asked).toEqual([Fixtures.email, Fixtures.email, Fixtures.email, "other@example.com"]);
+    expect(stub.requests.map((request) => request.url)).toEqual([
+      "https://dev-project.example.com/auth/v1/otp",
+      "https://dev-project.example.com/auth/v1/verify",
+      "https://dev-project.example.com/auth/v1/token?grant_type=refresh_token",
+      "https://auth.example.com/auth/v1/otp",
+    ]);
+    expect(stub.requests.map((request) => [request.headers.apikey, request.headers.Authorization])).toEqual([
+      ["dev-key", "Bearer dev-key"],
+      ["dev-key", "Bearer dev-key"],
+      ["dev-key", "Bearer dev-key"],
+      ["pk", "Bearer pk"],
+    ]);
+  });
+
+  test("without a project chooser every call goes to production's sign-in project", async () => {
+    const stub = new StubTransport();
+    stub.enqueue(200, {});
+    await new AuthClient(stub.transport).sendCode(Fixtures.email);
+    expect(stub.requests[0]?.url).toBe(`${config.productionAuth.baseURL}/auth/v1/otp`);
+    expect(stub.requests[0]?.headers.apikey).toBe(config.productionAuth.publishableKey);
   });
 
   test("sendCode reports an unknown email", async () => {
@@ -374,7 +417,7 @@ describe("a token refresh answered with a redirect", () => {
       const before = structuredClone(session);
       const store = new InMemorySessionStore(session);
       const clear = vi.spyOn(store, "clear");
-      const account = new AccountModel(new AuthClient(liveTransport, servers.firstOrigin, "publishable-key"), store);
+      const account = new AccountModel(new AuthClient(liveTransport, () => ({ baseURL: servers.firstOrigin, publishableKey: "publishable-key" })), store);
       const refreshRequest = ["POST", "/auth/v1/token?grant_type=refresh_token", { refresh_token: session.refreshToken }];
 
       const failure = await account.validToken().then(() => null, (error: unknown) => (error instanceof TransportError ? error.reason : error));

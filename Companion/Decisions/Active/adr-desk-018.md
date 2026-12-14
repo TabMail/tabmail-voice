@@ -70,3 +70,17 @@ temporary folder is replaced by a folder of recordings.
   (its error type only, no path), never thrown or shown.
 - The census found no other audio written to disk: the controller's `keepRecording` (debug mode only)
   is the one writer; the microphone check, onboarding and the native helpers keep audio in memory.
+
+**Amendment, dev environment (debug mode signs in at the dev project):** the development servers live on
+the dev domain (`api.tabmail.dev`, `sync.tabmail.dev`) and accept only sessions from the dev sign-in project,
+so debug mode also picks where an account signs in. `AuthClient` asks for each call's project by email:
+`AppSettings.isDebugMode` of the email being signed in for `sendCode` and `verify`, then of the session's own
+email for `refresh` (`config.developmentAuth` when on, `config.productionAuth` otherwise).
+
+- **Why the email and not only the switch:** with no account signed in `isDebugMode(null)` is false, and the
+  switch is hidden then, so a switch left on by an allowed account must not send any other account to the dev
+  project. The email typed into sign-in is known at the first request, so the same rule applies to it.
+- **Switching debug mode while signed in** leaves a session the other servers refuse: the next refresh goes to
+  the other project, is refused, and ends the session (`refreshRejected`), so the user signs in again. Staff
+  only; nothing else is lost.
+- Only the dev project's publishable key ships, never a secret key.

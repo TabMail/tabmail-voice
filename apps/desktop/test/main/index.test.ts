@@ -2132,6 +2132,23 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect((await import("../../src/core/log.js")).isDebugLogging()).toBe(false);
   });
 
+  /** Debug mode signs in at the dev project, the development servers' own (ADR-DESK-018, dev
+   * environment): only for an account debug mode is on for, by the email being signed in, so a switch left
+   * on sends no other account there, and with the switch off every account signs in at production. */
+  test.each([
+    { debugMode: true, email: "tester@tabmail.ai", project: "development" },
+    { debugMode: true, email: "tester@example.com", project: "production" },
+    { debugMode: false, email: "tester@tabmail.ai", project: "production" },
+  ] as const)("with debug mode $debugMode, $email signs in at $project", async ({ debugMode, email, project }) => {
+    app.stored.set("debugMode", debugMode);
+    await launch("darwin");
+    const base = (project === "development" ? config.developmentAuth : config.productionAuth).baseURL;
+    app.verifiesAs = { id: "user", email };
+    await send({ type: "sendCode", email });
+    await send({ type: "verify", email, code: "123456" });
+    expect(app.requests.filter((url) => url.includes("/auth/v1/"))).toEqual([`${base}/auth/v1/otp`, `${base}/auth/v1/verify`]);
+  });
+
   /** The debug items and the recordings follow debug mode in a packaged build (ADR-DESK-018,
    * amended 2026-10-27 and 2026-10-29): the menu shows them while it is on, a dictation keeps its audio
    * (each in its own file) only if it started with it on, and no recording outlives debug mode or the

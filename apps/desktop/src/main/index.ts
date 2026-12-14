@@ -251,7 +251,12 @@ function launch(): void {
   // at every request: a hold or agent request under way stops at its next one. Signing in and updates
   // work as ever; Settings › Memory searches nothing and sets no size limit (below).
   const aiTransport: HTTPTransport = aiGatedTransport(liveTransport, settings);
-  const account = new AccountModel(new AuthClient(liveTransport), new KeychainSessionStore());
+  // Debug mode signs in at the dev project, for an account debug mode is on for (ADR-DESK-018): the email
+  // being signed in, then the session's own for its refreshes.
+  const account = new AccountModel(
+    new AuthClient(liveTransport, (email) => (settings.isDebugMode(email) ? config.developmentAuth : config.productionAuth)),
+    new KeychainSessionStore(),
+  );
 
   const helpers = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "dist"), "helpers");
   const hotkeyHelper = new HelperClient({ name: "voice-hotkey", executable: join(helpers, process.platform === "win32" ? "voice-hotkey.exe" : "voice-hotkey") });

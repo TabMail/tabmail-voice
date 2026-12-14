@@ -67,17 +67,18 @@ export class AuthError extends Error {
   }
 }
 
-/** Supabase GoTrue email-code sign-in and token refresh (same flow as iOS `TabMailAuthService`). */
+/** Supabase GoTrue email-code sign-in and token refresh (same flow as iOS `TabMailAuthService`). Each call
+ * goes to the project `projectFor` names for the email it is about: the one being signed in, or the
+ * session's own. */
 export class AuthClient {
   constructor(
     private readonly transport: HTTPTransport,
-    readonly baseURL: string = config.authBaseURL,
-    readonly publishableKey: string = config.authPublishableKey,
+    private readonly projectFor: (email: string) => config.AuthProject = () => config.productionAuth,
   ) {}
 
   /** Emails a one-time code. Existing accounts only: sign-up happens on tabmail.ai. */
   async sendCode(email: string): Promise<void> {
-    const { body, status } = await this.post("auth/v1/otp", { email, create_user: false });
+    const { body, status } = await this.post(this.projectFor(email), "auth/v1/otp", { email, create_user: false });
     if (status !== 200) {
       const message = AuthClient.errorMessage(body) ?? `Couldn't send the code (HTTP ${status}).`;
       if (message.includes("not found") || message.includes("not allowed") || message.includes("Signups")) {
@@ -88,7 +89,7 @@ export class AuthClient {
   }
 
   async verify(email: string, code: string): Promise<TabMailSession> {
-    const { body, status } = await this.post("auth/v1/verify", { email, token: code, type: "email" });
+    const { body, status } = await this.post(this.projectFor(email), "auth/v1/verify", { email, token: code, type: "email" });
     if (status !== 200) {
       const message = AuthClient.errorMessage(body) ?? `Verification failed (HTTP ${status}).`;
       if (message.includes("Invalid") || message.includes("expired")) throw new AuthError("invalidCode");
@@ -98,7 +99,8 @@ export class AuthClient {
   }
 
   async refresh(session: TabMailSession): Promise<TabMailSession> {
-    const { body, status } = await this.post("auth/v1/token?grant_type=refresh_token", { refresh_token: session.refreshToken });
+    const project = this.projectFor(session.userEmail);
+    const { body, status } = await this.post(project, "auth/v1/token?grant_type=refresh_token", { refresh_token: session.refreshToken });
     if ([400, 401, 403].includes(status)) throw new AuthError("refreshRejected");
     if (status !== 200) throw new AuthError("failed", `Couldn't refresh your session (HTTP ${status}).`);
     const refreshed = sessionFromWire(parse(body));
@@ -106,15 +108,15 @@ export class AuthClient {
     return refreshed;
   }
 
-  private async post(path: string, body: Record<string, unknown>): Promise<{ body: string; status: number }> {
+  private async post(project: config.AuthProject, path: string, body: Record<string, unknown>): Promise<{ body: string; status: number }> {
     const response = await this.transport({
       method: "POST",
-      url: `${this.baseURL.replace(/\/+$/, "")}/${path}`,
+      url: `${project.baseURL.replace(/\/+$/, "")}/${path}`,
       timeout: config.authRequestTimeout,
       headers: {
         "Content-Type": "application/json",
-        apikey: this.publishableKey,
-        Authorization: `Bearer ${this.publishableKey}`,
+        apikey: project.publishableKey,
+        Authorization: `Bearer ${project.publishableKey}`,
       },
       body: JSON.stringify(body),
     });
