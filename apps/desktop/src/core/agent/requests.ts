@@ -11,6 +11,7 @@ import { elapsed, log } from "../log.js";
 import type { ScreenContext } from "../dictation/screenContext.js";
 import { trimWhitespace } from "../util/text.js";
 import { AgentError, type AgentToolID, agentToolIDs, agentTools, screenVariables } from "./tools.js";
+import { PrivacyFilterError, type PrivacyToolLoop } from "../privacyFilter/loop.js";
 
 /** The user's knowledge base and writing style (`UserPrompts`), as they were when the request
  * started: a change meanwhile applies to the next one (ADR-DESK-063). */
@@ -48,7 +49,14 @@ export const DesktopAgent = {
    * with a Compose) is held instead: checked first, so one that can't complete fails before the
    * others run, then the others run and the loop goes on, the model told the call is held
    * (`agentWritingHeld`). A later terminal call replaces it, and once the loop ends the held call
-   * runs, whatever the model replies (owner, 2026-10-19: "let the loop finish"). */
+   * runs, whatever the model replies (owner, 2026-10-19: "let the loop finish").
+   *
+   * `privacy` is the request's privacy filter, on the chat's context: the message is filtered once and
+   * resent so every round; each round's calls are restored once, before any of them runs, the model's
+   * form staying in the state the backend replays; the round's outputs are filtered together before
+   * they are added; the reply is restored on the path that uses it. A refusal of the filter, or a
+   * writing tool's arguments that cannot be restored, ends the request (`privacyStopped`): nothing is
+   * pasted, stored or shown, and the actions earlier rounds took stand. */
   async run(
     request: string,
     context: ScreenContext | null,
@@ -60,10 +68,40 @@ export const DesktopAgent = {
     client: CompletionsClient,
     account: AccountModel,
     userID: string | null,
+    privacy: PrivacyToolLoop,
+    onServerTool: (event: ServerToolEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<AgentOutcome> {
+    try {
+      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal);
+    } catch (error) {
+      if (error instanceof PrivacyFilterError) {
+        log.debug(`DesktopAgent: the privacy filter stopped the request (${error.code})`);
+        throw new AgentError("privacyStopped");
+      }
+      throw error;
+    }
+  },
+
+  async loop(
+    request: string,
+    context: ScreenContext | null,
+    screenHidden: boolean,
+    conversation: string,
+    userName: string,
+    personalization: Personalization,
+    tools: ToolRegistry,
+    client: CompletionsClient,
+    account: AccountModel,
+    userID: string | null,
+    privacy: PrivacyToolLoop,
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
   ): Promise<AgentOutcome> {
     const message = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization, tools.names);
+    // Filtered once, here, so the screen render's caret and selection markers are taken out first; every send
+    // (`CompletionsClient.send`) then resends this filtered form after the chain's check.
+    privacy.prepare(message, [], ["screen_text"]);
     let state: unknown;
     let round = 0;
     let held: { call: ToolCall; round: number } | undefined;
@@ -76,11 +114,11 @@ export const DesktopAgent = {
       // A request canceled while a tool ran (the chat window closed as it asked) asks nothing more.
       signal?.throwIfAborted();
       const started = performance.now();
-      const result = await withFreshToken(account, userID, (token) => client.round(message, tools.names, state, token, signal, onServerTool));
+      const result = await withFreshToken(account, userID, (token) => client.round(message, privacy, tools.names, state, token, signal, onServerTool));
       log.debug(() => `DesktopAgent: round ${round} answered in ${elapsed(started)}`);
       if (result.kind === "reply") {
         if (held !== undefined) return finish(held.call, held.round);
-        const text = trimWhitespace(result.text);
+        const text = trimWhitespace(privacy.restoredReply(result.text));
         if (text === "") throw new AgentError("noText");
         const reply = await tools.respond(text, round);
         signal?.throwIfAborted();
@@ -89,22 +127,41 @@ export const DesktopAgent = {
       const called = round;
       round += 1;
       const isTerminal = (call: ToolCall) => tools.get(call.function.name)?.terminal === true;
-      const terminal = result.calls.find(isTerminal);
-      if (terminal !== undefined) {
-        if (result.calls.every(isTerminal)) return finish(terminal, called);
-        tools.get(terminal.function.name)?.check?.(terminal);
-        held = { call: terminal, round: called };
+      // Every call restored once, before any runs. Arguments that are not a JSON object hold no value to
+      // restore: the call goes on as written, and its tool refuses them as it always has. Otherwise a writing
+      // call that cannot be restored ends the request, and any other refused call gets its refusal as its
+      // result and does not run.
+      const prepared = result.calls.map((call) => {
+        const ready = privacy.preparedCall(call);
+        if ("refused" in ready && ready.code === "undecodable") return { call, ready: { call } };
+        if ("refused" in ready && isTerminal(call)) throw new PrivacyFilterError("unresolvedAnswer");
+        return { call, ready };
+      });
+      const terminal = prepared.find(({ call }) => isTerminal(call));
+      if (terminal !== undefined && "call" in terminal.ready) {
+        if (prepared.every(({ call }) => isTerminal(call))) return finish(terminal.ready.call, called);
+        tools.get(terminal.call.function.name)?.check?.(terminal.ready.call);
+        held = { call: terminal.ready.call, round: called };
       }
       // The state is JSON the round checked is there; its history must be a list to add to.
       const fields = result.state as Record<string, unknown>;
       if (!Array.isArray(fields.harmony_messages)) throw new BackendError("invalidResponse");
       const added: unknown[] = [...fields.harmony_messages];
-      for (const call of result.calls) {
+      const outputs: string[] = [];
+      for (const { call, ready } of prepared) {
         signal?.throwIfAborted();
-        const output = isTerminal(call) ? config.agentWritingHeld : (await tools.execute(call, called)).text;
+        let output: string;
+        if (isTerminal(call)) output = config.agentWritingHeld;
+        else if ("refused" in ready) output = ready.refused;
+        else output = (await tools.execute(ready.call, called)).text;
         signal?.throwIfAborted();
-        added.push({ role: "tool", content: output, tool_call_id: call.id });
+        outputs.push(output);
       }
+      // The round's outputs filtered together, in one call, as the model will read them.
+      // `screen_read` returns the screen render, markers and all.
+      const marked = prepared.flatMap(({ call }, index) => (call.function.name === config.screenReadTool ? [index] : []));
+      const filtered = privacy.round(outputs, privacy.recorder(), marked);
+      prepared.forEach(({ call }, index) => added.push({ role: "tool", content: filtered[index], tool_call_id: call.id }));
       state = { ...fields, harmony_messages: added, current_round: round };
     }
   },

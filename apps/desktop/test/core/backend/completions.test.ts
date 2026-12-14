@@ -9,6 +9,10 @@ import { liveTransport, TransportError } from "../../../src/core/backend/http.js
 import * as config from "../../../src/core/config.js";
 import { redirectServers } from "../../support/redirectServers.js";
 import { Fixtures, StubTransport } from "../../support/stubs.js";
+import { bundledEngine, PrivacyLoopScope, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+
+/** A request's privacy loop on its own context, as the polish and a single request use. */
+const privacyLoop = () => new PrivacyToolLoop(PrivacyLoopScope.single(bundledEngine()));
 
 const baseURL = "https://api.example.com";
 const message: CompletionsMessage = { role: "system", content: "system_prompt_example", vars: { dictation: "hello world", app_name: "Example" } };
@@ -33,7 +37,7 @@ describe("CompletionsClient", () => {
     stub.enqueue(200, Fixtures.completionsStream(`{"assistant":"Hello, world.","thinking":"","token_usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}`));
 
     const earliest = Date.now();
-    const reply = await makeClient(stub).complete(message, "token-abc");
+    const reply = await makeClient(stub).complete(message, privacyLoop(), "token-abc");
     const latest = Date.now();
 
     expect(reply).toBe("Hello, world.");
@@ -66,7 +70,7 @@ describe("CompletionsClient", () => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.reply("answer"));
 
-    await makeClient(stub).complete(message, "token-abc");
+    await makeClient(stub).complete(message, privacyLoop(), "token-abc");
 
     expect(stub.body(0).disable_tools).toBe(true);
     expect(stub.body(0)).not.toHaveProperty("available_tools");
@@ -75,7 +79,7 @@ describe("CompletionsClient", () => {
   test("the time zone is the system's by default", async () => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.reply("Hello."));
-    await new CompletionsClient(baseURL, "v", stub.transport).complete(message, "t");
+    await new CompletionsClient(baseURL, "v", stub.transport).complete(message, privacyLoop(), "t");
     expect(stub.body(0).client_timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 
@@ -83,7 +87,7 @@ describe("CompletionsClient", () => {
   test("a stream error fails", async () => {
     const stub = new StubTransport();
     stub.enqueue(200, ': primer\n\nevent: keepalive\ndata: {}\n\nevent: error\ndata: {"error":"internal_error"}\n\nevent: keepalive\ndata: {}\n\n');
-    const error = await backendError(makeClient(stub).complete(message, "t"));
+    const error = await backendError(makeClient(stub).complete(message, privacyLoop(), "t"));
     expect([error.kind, error.status]).toEqual(["failed", 200]);
   });
 
@@ -91,14 +95,14 @@ describe("CompletionsClient", () => {
   test("a final carrying an error fails", async () => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(`{"error":"Requested prompt is not available for this client platform."}`));
-    const error = await backendError(makeClient(stub).complete(message, "t"));
+    const error = await backendError(makeClient(stub).complete(message, privacyLoop(), "t"));
     expect([error.kind, error.status]).toEqual(["failed", 200]);
   });
 
   test("a stream without final is invalid", async () => {
     const stub = new StubTransport();
     stub.enqueue(200, ": primer\n\nevent: keepalive\ndata: {}\n\n");
-    expect((await backendError(makeClient(stub).complete(message, "t"))).kind).toBe("invalidResponse");
+    expect((await backendError(makeClient(stub).complete(message, privacyLoop(), "t"))).kind).toBe("invalidResponse");
   });
 
   test.each([
@@ -111,7 +115,7 @@ describe("CompletionsClient", () => {
   ])("maps HTTP %i %s", async (status, code, kind, failedStatus) => {
     const stub = new StubTransport();
     stub.enqueue(status, { error: code });
-    const error = await backendError(makeClient(stub).complete(message, "t"));
+    const error = await backendError(makeClient(stub).complete(message, privacyLoop(), "t"));
     expect([error.kind, error.status]).toEqual([kind, failedStatus]);
   });
 
@@ -122,7 +126,7 @@ describe("CompletionsClient", () => {
   ])("an HTTP %i without an error code keeps its status", async (status, body, kind, failedStatus) => {
     const stub = new StubTransport();
     stub.enqueue(status, body);
-    const error = await backendError(makeClient(stub).complete(message, "t"));
+    const error = await backendError(makeClient(stub).complete(message, privacyLoop(), "t"));
     expect([error.kind, error.status]).toEqual([kind, failedStatus]);
   });
 
@@ -130,7 +134,7 @@ describe("CompletionsClient", () => {
   test("uses the last final even when other events follow", async () => {
     const stub = new StubTransport();
     stub.enqueue(200, `${Fixtures.completionsStream(`{"assistant":"Earlier."}`)}event: final\ndata: {"assistant":"Latest."}\n\nevent: keepalive\ndata: {}\n\n`);
-    expect(await makeClient(stub).complete(message, "t")).toBe("Latest.");
+    expect(await makeClient(stub).complete(message, privacyLoop(), "t")).toBe("Latest.");
   });
 
   /** A final event exists, but malformed JSON, a wrong field type or a missing reply cannot succeed. */
@@ -141,7 +145,7 @@ describe("CompletionsClient", () => {
   ])("a final of %s fails", async (payload, kind, failedStatus) => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(payload));
-    const error = await backendError(makeClient(stub).complete(message, "t"));
+    const error = await backendError(makeClient(stub).complete(message, privacyLoop(), "t"));
     expect([error.kind, error.status]).toEqual([kind, failedStatus]);
   });
 
@@ -149,7 +153,7 @@ describe("CompletionsClient", () => {
   test.each(["\u0085", " ", " "])("keeps U+%s in the reply", async (separator) => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(`{"assistant":"Alpha${separator}beta"}`));
-    expect(await makeClient(stub).complete(message, "t")).toBe(`Alpha${separator}beta`);
+    expect(await makeClient(stub).complete(message, privacyLoop(), "t")).toBe(`Alpha${separator}beta`);
   });
 });
 
@@ -161,7 +165,7 @@ describe("a tool-loop round", () => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.reply("Friday is the 3rd."));
 
-    expect(await makeClient(stub).round(message, tools, undefined, "token-abc")).toEqual({ kind: "reply", text: "Friday is the 3rd." });
+    expect(await makeClient(stub).round(message, privacyLoop(), tools, undefined, "token-abc")).toEqual({ kind: "reply", text: "Friday is the 3rd." });
 
     const body = stub.body(0);
     expect(body.disable_tools).toBe(false);
@@ -183,8 +187,8 @@ describe("a tool-loop round", () => {
     stub.enqueue(200, Fixtures.reply("Done."));
     const client = makeClient(stub);
 
-    await client.round(message, ["date_to_day", "search_web", "web_read"], undefined, "t");
-    await client.round(message, ["date_to_day", "web_read"], undefined, "t");
+    await client.round(message, privacyLoop(), ["date_to_day", "search_web", "web_read"], undefined, "t");
+    await client.round(message, privacyLoop(), ["date_to_day", "web_read"], undefined, "t");
 
     expect(stub.body(0).web_search_enabled).toBe(true);
     expect(stub.body(1).web_search_enabled).toBe(false);
@@ -199,11 +203,11 @@ describe("a tool-loop round", () => {
     stub.enqueue(200, Fixtures.reply("Done."));
     const client = makeClient(stub);
 
-    const round = await client.round(message, tools, undefined, "t");
+    const round = await client.round(message, privacyLoop(), tools, undefined, "t");
     expect(round).toEqual({ kind: "toolCalls", calls: [{ id: "call_1", type: "function", function: { name: "example_read", arguments: '{"day":"friday"}' } }], state });
     if (round.kind !== "toolCalls") return;
 
-    await client.round(message, tools, round.state, "t");
+    await client.round(message, privacyLoop(), tools, round.state, "t");
     expect(stub.body(1).conversation_state).toEqual(state);
     expect(stub.body(1).disable_tools).toBe(false);
     expect(stub.requests[1]?.headers["X-Client-Protocol"]).toBe("1.11.4");
@@ -214,7 +218,7 @@ describe("a tool-loop round", () => {
   test.each([undefined, null])("tool calls with the state %s fail", async (state) => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(JSON.stringify({ tool_calls: [{ id: "call_1", function: { name: "example_read", arguments: "{}" } }], conversation_state: state })));
-    expect((await backendError(makeClient(stub).round(message, tools, undefined, "t"))).kind).toBe("invalidResponse");
+    expect((await backendError(makeClient(stub).round(message, privacyLoop(), tools, undefined, "t"))).kind).toBe("invalidResponse");
   });
 
   /** Tool calls the app can't read (an id, name or arguments missing or not a string) fail. */
@@ -228,7 +232,7 @@ describe("a tool-loop round", () => {
   ])("a round calling %s fails", async (payload) => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(payload.replace(/}$/, `,"conversation_state":{"harmony_messages":[]}}`)));
-    expect((await backendError(makeClient(stub).round(message, tools, undefined, "t"))).kind).toBe("invalidResponse");
+    expect((await backendError(makeClient(stub).round(message, privacyLoop(), tools, undefined, "t"))).kind).toBe("invalidResponse");
   });
 
   /** No tool calls: the reply is the round's, and without one it fails as a prompt without tools
@@ -239,13 +243,13 @@ describe("a tool-loop round", () => {
   ])("a round with %s replies", async (payload, text) => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(payload));
-    expect(await makeClient(stub).round(message, tools, undefined, "t")).toEqual({ kind: "reply", text });
+    expect(await makeClient(stub).round(message, privacyLoop(), tools, undefined, "t")).toEqual({ kind: "reply", text });
   });
 
   test.each([`{}`, `{"tool_calls":[]}`])("a round of %s without a reply fails", async (payload) => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(payload));
-    const error = await backendError(makeClient(stub).round(message, tools, undefined, "t"));
+    const error = await backendError(makeClient(stub).round(message, privacyLoop(), tools, undefined, "t"));
     expect([error.kind, error.status]).toEqual(["failed", 200]);
   });
 
@@ -253,7 +257,7 @@ describe("a tool-loop round", () => {
   test("a round carrying an error fails", async () => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.completionsStream(`{"error":"Tool loop limit reached.","tool_calls":[{"id":"call_1","function":{"name":"example_read","arguments":"{}"}}],"conversation_state":{}}`));
-    const error = await backendError(makeClient(stub).round(message, tools, undefined, "t"));
+    const error = await backendError(makeClient(stub).round(message, privacyLoop(), tools, undefined, "t"));
     expect([error.kind, error.status]).toEqual(["failed", 200]);
   });
 });
@@ -300,7 +304,7 @@ describe("an agent round answered with a redirect", () => {
 
   async function round(origin: string, heard: ServerToolEvent[]) {
     const client = new CompletionsClient(origin, "test-version", liveTransport, () => "Europe/Example");
-    return client.round(message, tools, undefined, "synthetic-access", new AbortController().signal, (event) => heard.push(event));
+    return client.round(message, privacyLoop(), tools, undefined, "synthetic-access", new AbortController().signal, (event) => heard.push(event));
   }
 
   describe.each([301, 302, 303, 307, 308])("%i", (status) => {

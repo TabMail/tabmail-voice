@@ -4644,6 +4644,110 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(controller.chat?.turns.map((turn) => turn.request)).toEqual(["second account question"]);
       });
 
+      /** The chat's privacy filter context: a value the chat hid keeps its placeholder in a follow-up, whose
+       * `conversation` holds it bare; a new chat, and the first request after the account changes, start a new one;
+       * a first request that failed leaves its context to the next request, unless the chat is closed first. */
+      describe("the chat's privacy context", () => {
+        const cued = "Your verification code is 482193";
+        const repeat = "Is 482193 right";
+        const tagOf = (index: number) => /\[CODE_[^\]\s]+\]/.exec(String(completionsVars(index)?.user_request))?.[0];
+
+        async function ask(spoken: string): Promise<DictationController> {
+          queue(spoken, "answer", answer);
+          const { controller } = await carryOut(selectionScreen(""));
+          opened.push(controller);
+          return controller;
+        }
+
+        async function askAgain(controller: DictationController, spoken: string): Promise<void> {
+          queue(spoken, "answer", answer);
+          await holdAndRelease(controller, "agent");
+          expect(await eventually(() => settled(controller) && completions.requests.length === 2)).toBe(true);
+        }
+
+        test("a follow-up hides a value the chat already hid with the same placeholder", async () => {
+          const controller = await ask(cued);
+          queue(repeat, "answer", answer);
+          await followUp(controller);
+
+          const tag = tagOf(0);
+          expect(tag).toBeDefined();
+          expect(completionsVars(1)?.user_request).toBe(`Is ${tag} right`);
+          expect(completions.requests[1]?.body).not.toContain("482193");
+        });
+
+        test("a new chat starts a new context: the repeat, with no cue, is sent as it is (control)", async () => {
+          const controller = await ask(cued);
+          controller.closeChat();
+          await askAgain(controller, repeat);
+
+          expect(completionsVars(1)?.user_request).toBe(repeat);
+        });
+
+        test("a chat a written follow-up closed leaves no context: the next request's new chat sends the repeat as it is", async () => {
+          const controller = await ask(cued);
+          queue("write it here", "compose", "Done.");
+          await followUp(controller);
+          expect(controller.chat).toBeNull();
+          queue(repeat, "answer", answer);
+          await holdAndRelease(controller, "agent");
+          expect(await eventually(() => settled(controller) && completions.requests.length === 3)).toBe(true);
+
+          expect(completionsVars(2)?.user_request).toBe(repeat);
+        });
+
+        test("an account change while dictating releases a failed request's context; a dictation alone does not (control)", async () => {
+          for (const change of [false, true]) {
+            completions = new StubTransport();
+            const account = signedIn(auth);
+            transcription.enqueue(200, { text: cued });
+            completions.enqueue(500, "");
+            const { controller } = await carryOut(selectionScreen(""), undefined, () => {}, { account });
+            opened.push(controller);
+            expect(controller.chat).toBeNull();
+            transcription.enqueue(200, { text: "a note", cleaned_text: "A note." });
+            await holdAndRelease(controller);
+            expect(await eventually(() => settled(controller))).toBe(true);
+            expect(controller.mode).toBe("dictation");
+            if (change) {
+              auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
+              await account.verify(Fixtures.email, "123456");
+            }
+            await askAgain(controller, repeat);
+
+            expect(completionsVars(1)?.user_request).toBe(change ? repeat : `Is ${tagOf(0) ?? "no placeholder"} right`);
+          }
+        });
+
+        test("the first request after the account changes starts a new context", async () => {
+          const account = signedIn(auth);
+          queue(cued, "answer", answer);
+          const { controller } = await carryOut(selectionScreen(""), undefined, () => {}, { account });
+          opened.push(controller);
+          auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
+          await account.verify(Fixtures.email, "123456");
+          await askAgain(controller, repeat);
+
+          expect(completionsVars(1)?.user_request).toBe(repeat);
+        });
+
+        test("a failed first request leaves its context to the next request; closing the chat releases it (control)", async () => {
+          for (const close of [false, true]) {
+            completions = new StubTransport();
+            transcription.enqueue(200, { text: cued });
+            completions.enqueue(500, "");
+            const { controller } = await carryOut(selectionScreen(""));
+            opened.push(controller);
+            expect(controller.phase.kind).toBe("failed");
+            expect(controller.chat).toBeNull();
+            if (close) controller.closeChat();
+            await askAgain(controller, repeat);
+
+            expect(completionsVars(1)?.user_request).toBe(close ? repeat : `Is ${tagOf(0) ?? "no placeholder"} right`);
+          }
+        });
+      });
+
       /** Signing straight into another account, without signing out, ends the conversation too. */
       test("signing into another account ends the conversation", async () => {
         const account = signedIn(auth);

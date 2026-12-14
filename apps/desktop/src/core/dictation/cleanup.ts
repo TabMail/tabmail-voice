@@ -6,7 +6,7 @@ import type { CleanupVariables } from "../backend/transcription.js";
 import * as config from "../config.js";
 import { log } from "../log.js";
 import { unspacedScript } from "./chunkJoin.js";
-import type { ScreenContext, TerminalViewport } from "./screenContext.js";
+import { caretMarker, focusedLinePrefix, lineBreak, screenMarkerOffsets, type ScreenContext, type TerminalViewport } from "./screenContext.js";
 import { charCount, trimWhitespace } from "../util/text.js";
 
 /**
@@ -99,17 +99,11 @@ function withinLimit(value: string): string {
   return value.slice(0, characters.segment(value).containing(config.cleanupFieldMaxLength)?.index);
 }
 
-/** How the helper marks the caret in the rendered screen (`ScreenContext.caretMarker`), and the
- * prefix of the focused field's lines, where the caret is. */
-const caretMarker = "‸";
-const focusedLinePrefix = "» ";
 /** The prefix of another field's lines: where a terminal without tmux keeps its lines. */
 const fieldLinePrefix = "> ";
 
 const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** Lines split as the helper's Swift does: a CRLF is one character there, not a line break. */
-const lineBreak = /(?<!\r)\n/;
 
 /** The screen within `config.cleanupContextBefore` before the caret and `config.cleanupContextAfter`
  * after it, cut between characters: the paragraph the dictation lands in and what is around it, with
@@ -227,11 +221,5 @@ function focusedLines(text: string): string {
 /** Where the caret marker is on the focused field's lines, or -1: a marker elsewhere is the page's
  * own text. */
 function markerIndex(rendered: string): number {
-  let lineStart = 0;
-  for (const line of rendered.split(lineBreak)) {
-    const at = line.startsWith(focusedLinePrefix) ? line.indexOf(caretMarker) : -1;
-    if (at !== -1) return lineStart + at;
-    lineStart += line.length + 1;
-  }
-  return -1;
+  return screenMarkerOffsets(rendered)[0] ?? -1;
 }

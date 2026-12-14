@@ -16,6 +16,7 @@ import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
+import { bundledEngine, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../privacyFilter/loop.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
 import { DictationCleanup, spacedFromCaret } from "./cleanup.js";
@@ -182,6 +183,11 @@ export class DictationController extends Observable {
   private currentTip: DictationTip | null = null;
   private emailApp: EmailApp | null = null;
   private currentChat: AgentChat | null = null;
+  /** The open chat's privacy filter context, never persisted and never on `AgentChat` (plain data the renderer gets):
+   * its requests hide a value the chat already hid with the same placeholder. Created by the first agent request,
+   * released wherever the chat goes and when the account changes. A first request that failed leaves it for the next
+   * one when its empty chat window closes (`teardown`), so a value it sent bare stays known. */
+  private chatPrivacy: PrivacySessionContext | null = null;
   /** The bubbles whose tools ran, the most recent first: for the app's life, never saved. */
   private recent: BubbleKey[] = [];
   /** The apps whose tools run now: one at a time, as the answer's tools run in turn. */
@@ -800,7 +806,12 @@ export class DictationController extends Observable {
     const vocabulary = await this.vocabulary(settings.dictionary, cleans);
     return {
       send: (flac, signal) => sendForHold(release, account, userID, (token) => client.transcribe(flac, language, vocabulary, token, signal, cleanup)),
-      polish: cleanup ? (text, signal) => sendForHold(release, account, userID, (token) => completions.complete({ role: "system", content: DictationCleanup.prompt, vars: { ...cleanup, dictation: text } }, token, signal)) : null,
+      polish: cleanup ? (text, signal) => {
+        // Its own context: a retry after a refreshed token resends the filtered message, and the reply is restored with it.
+        const privacy = new PrivacyToolLoop(PrivacyLoopScope.single(bundledEngine()));
+        const message = { role: "system", content: DictationCleanup.prompt, vars: { ...cleanup, dictation: text } };
+        return sendForHold(release, account, userID, (token) => completions.complete(message, privacy, token, signal));
+      } : null,
     };
   }
 
@@ -913,9 +924,11 @@ export class DictationController extends Observable {
         // What the tools work with, from the settings read at key-down: a change meanwhile applies next time.
         const toolSettings: ToolSettings = { eventDuration: settings.eventDuration };
         const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal);
+        this.chatPrivacy ??= new PrivacySessionContext(bundledEngine());
+        const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
         const { tool, text } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
-          client, account, userID, (event) => registry.serverEvent(event), signal,
+          client, account, userID, privacy, (event) => registry.serverEvent(event), signal,
         );
         if (!isCurrent()) return;
         if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), settings.memorySizeLimit);
@@ -1894,6 +1907,8 @@ export class DictationController extends Observable {
   /** Escape or the window's close button: the conversation is gone, and a follow-up under way is
    * canceled. */
   closeChat(): void {
+    // A failed first request's context goes too, with no chat window open.
+    this.chatPrivacy = null;
     if (this.currentChat === null) return;
     this.endConversation();
     log.debug("DictationController: chat window closed");
@@ -1918,6 +1933,12 @@ export class DictationController extends Observable {
    * through `kb_add`, `kb_del` and Settings: memory keeps the requests, and `memory_search` finds them
    * (ADR-DESK-063). */
   private dropChat(): void {
+    this.chatPrivacy = null;
+    this.hideChat();
+  }
+
+  /** The chat window closes, its privacy context kept. */
+  private hideChat(): void {
     cancelTimer(this.chatCloseTimer);
     this.chatCloseTimer = null;
     this.setChat(null);
@@ -1928,6 +1949,8 @@ export class DictationController extends Observable {
   private accountChanged(): void {
     // No agent request from before writes to the knowledge base (root ADR-035).
     this.deps.prompts.accountChanged();
+    // Nothing the filter learned under one account hides a value under the next, in any mode.
+    this.chatPrivacy = null;
     // A dictation never reaches the chat (one is open only after an agent request, and every request
     // while it is open is one): it goes on, its transcription and cleanup both from the account signed
     // in at the upload.
@@ -1983,8 +2006,9 @@ export class DictationController extends Observable {
     const chat = this.currentChat;
     if (chat !== null && (chat.pendingRequest !== null || chat.questions.length > 0)) this.setChat({ ...chat, pendingRequest: null, questions: [], activity: null });
     // A chat window a tool opened with nothing in it yet goes, whether the request failed, was
-    // canceled or ended with the account: the pill says what failed, and the next hold dictates.
-    if (this.currentChat?.turns.length === 0) this.dropChat();
+    // canceled or ended with the account: the pill says what failed, and the next hold dictates. Its privacy context
+    // stays for the next request, which may retry what this one sent.
+    if (this.currentChat?.turns.length === 0) this.hideChat();
   }
 
   private fail(message: string): void {
