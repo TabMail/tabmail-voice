@@ -37,13 +37,16 @@ export function isAgentToolID(name: unknown): name is AgentToolID {
 }
 
 /** Why a request could not be carried out, as the overlay says it. */
-export type AgentErrorKind = "noText" | "secretInSelection";
+export type AgentErrorKind = "noText" | "secretInSelection" | "privacyStopped";
 
 const failureMessages: Record<AgentErrorKind, string> = {
   noText: "Couldn't write that. Try again.",
   /** The selection reached the app with secret-looking text taken out (ADR-DESK-046): a rewrite of
    * it, pasted over the selection, would put the placeholder where the secret was. */
   secretInSelection: "The selection holds what looks like a password or key, so it wasn't rewritten.",
+  /** The privacy filter refused to send part of the request, or could not put a private value back
+   * into the answer: nothing was pasted, stored or shown. What earlier steps did stays done. */
+  privacyStopped: "Stopped to keep a private value safe. Any steps already taken stay done.",
 };
 
 export class AgentError extends Error {

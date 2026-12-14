@@ -250,7 +250,7 @@ describe("PrivacyToolLoop restore", () => {
   test("a device URL holding a placeholder is refused before restore; a plain one runs", () => {
     const { loop, tag } = flaggedLoop();
     const refused = loop.preparedCall(call("web_open", { url: `https://example.com/reset?code=${tag}` }));
-    expect(refused).toEqual({ refused: bundledEngine().config.toolCalls.results.privateLink });
+    expect(refused).toEqual({ refused: bundledEngine().config.toolCalls.results.privateLink, code: "privateLink" });
     const plain = loop.preparedCall(call("web_open", { url: "https://example.com/help" }));
     expect("call" in plain && JSON.parse(plain.call.function.arguments)).toEqual({ url: "https://example.com/help" });
   });
@@ -258,6 +258,6 @@ describe("PrivacyToolLoop restore", () => {
   test("an argument with an unknown placeholder is refused as unavailable", () => {
     const { loop } = flaggedLoop();
     const refused = loop.preparedCall(call("compose", { text: "Your code is [CODE_zz9zz]." }));
-    expect(refused).toEqual({ refused: bundledEngine().config.toolCalls.results.unavailable });
+    expect(refused).toEqual({ refused: bundledEngine().config.toolCalls.results.unavailable, code: "unavailable" });
   });
 });

@@ -67,6 +67,27 @@ export function screenShown(read: ScreenRead | null): ScreenContext | null {
   return isScreenHidden(read) ? null : read;
 }
 
+/** How the helper marks the caret in the rendered screen (`ScreenContext.caretMarker`), and a
+ * selection (a marker at each end), and the prefix of the focused field's lines, where it writes them. */
+export const caretMarker = "‸";
+export const focusedLinePrefix = "» ";
+/** Lines split as the helper's Swift does: a CRLF is one character there, not a line break. */
+export const lineBreak = /(?<!\r)\n/;
+
+/** Every caret and selection marker on the focused field's lines, as offsets into `rendered`, in
+ * order: a marker elsewhere is the page's own text. */
+export function screenMarkerOffsets(rendered: string): number[] {
+  const offsets: number[] = [];
+  let lineStart = 0;
+  for (const line of rendered.split(lineBreak)) {
+    if (line.startsWith(focusedLinePrefix)) {
+      for (let at = line.indexOf(caretMarker); at !== -1; at = line.indexOf(caretMarker, at + caretMarker.length)) offsets.push(lineStart + at);
+    }
+    lineStart += line.length + 1;
+  }
+  return offsets;
+}
+
 /** Reads the screen context of the frontmost app when a dictation starts, in the background while
  * the user speaks; the dictation's cleanup uses it if it is done in time. That read takes what the
  * window shows; once it has answered, the whole window is read (`window`, ADR-DESK-016, 2026-10-25),

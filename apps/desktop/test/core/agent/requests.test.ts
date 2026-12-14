@@ -13,6 +13,7 @@ import { BackendError } from "../../../src/core/backend/errors.js";
 import * as config from "../../../src/core/config.js";
 import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../../src/core/backend/completions.js";
 import { screen } from "../../support/screens.js";
+import { bundledEngine, PrivacyLoopScope, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
 import { Fixtures, signedIn, StubTransport } from "../../support/stubs.js";
 
 const request = "make this friendlier";
@@ -30,6 +31,9 @@ function selectionScreen(selected: string) {
     renderedText: `## Agenda\n» Note: ‸${selected}‸`,
   });
 }
+
+/** A request's privacy loop on its own context. */
+const privacyLoop = () => new PrivacyToolLoop(PrivacyLoopScope.single(bundledEngine()));
 
 function setup() {
   const completions = new StubTransport();
@@ -56,7 +60,7 @@ async function runAgent(request: string, context: Parameters<typeof DesktopAgent
     return { name, terminal: false, run };
   });
   definitions.push({ name: "answer", terminal: agentTools.answer.terminal, response: true, advertise: false, run: async (call) => agentTools.answer.text(parsedJSON(call.function.arguments), context) });
-  const outcome = await DesktopAgent.run(request, context, hidden, conversation, userName, noPersonalization, new ToolRegistry(definitions), client, account, userID, onServerTool, signal);
+  const outcome = await DesktopAgent.run(request, context, hidden, conversation, userName, noPersonalization, new ToolRegistry(definitions), client, account, userID, privacyLoop(), onServerTool, signal);
   if (!isAgentToolID(outcome.tool)) throw new Error("Expected an output action in this fixture.");
   return { tool: outcome.tool, text: outcome.text };
 }
@@ -584,7 +588,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "other_finish", terminal: true, run: async () => { delivered.push("wrong"); return "wrong"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, privacyLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
     expect(delivered).toEqual(["delivered"]);
     expect(completions.requests).toHaveLength(1);
   });
@@ -603,7 +607,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "other_finish", terminal: true, run: async () => { delivered.push("wrong"); return "wrong"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, privacyLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
     expect(delivered).toEqual(["looked up", "delivered"]);
     expect(completions.requests).toHaveLength(2);
   });
@@ -622,7 +626,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, check: () => { delivered.push("checked"); }, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "later", terminal: false, run: async () => { delivered.push("later"); return "later"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, privacyLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
     expect(delivered).toEqual(["checked", "looked up", "later", "delivered"]);
     expect(completions.requests).toHaveLength(2);
   });
@@ -636,7 +640,7 @@ describe("registered terminal behavior", () => {
       shown.push(args.text);
       return args.text;
     } }]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "show_text", text: "A response." });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, privacyLoop(), () => {})).toEqual({ tool: "show_text", text: "A response." });
     expect(shown).toEqual(["A response."]);
     expect(completions.body(0).available_tools).toEqual([]);
   });
@@ -651,7 +655,7 @@ describe("registered terminal behavior", () => {
       abort.abort();
       return "too late";
     } }]);
-    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, privacyLoop(), () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(seen).toEqual(["response ran"]);
     expect(completions.requests).toHaveLength(1);
   });
@@ -665,7 +669,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { throw failure; } },
       { name: "later", terminal: true, run: async () => { later = true; return ""; } },
     ]);
-    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).rejects.toBe(failure);
+    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, privacyLoop(), () => {})).rejects.toBe(failure);
     expect(later).toBe(false);
     expect(completions.requests).toHaveLength(1);
   });
@@ -675,7 +679,7 @@ describe("registered terminal behavior", () => {
     completions.enqueue(200, Fixtures.toolCalls([{ id: "finish", name: "custom_finish", arguments: "{}" }]));
     const abort = new AbortController();
     const registry = new ToolRegistry([{ name: "custom_finish", terminal: true, run: async () => { abort.abort(); return "too late"; } }]);
-    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, privacyLoop(), () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(completions.requests).toHaveLength(1);
   });
 });

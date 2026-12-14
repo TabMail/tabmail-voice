@@ -8,6 +8,7 @@ import { BackendError, errorCode } from "./errors.js";
 import { BackendLog, type HTTPRequest, type HTTPTransport, joinURL, requestHeaders } from "./http.js";
 import { elapsed, log } from "../log.js";
 import { charCount } from "../util/text.js";
+import { FLAG_KEY, type PrivacyToolLoop } from "../privacyFilter/loop.js";
 
 /** A message naming a backend prompt: `content` is the prompt's name and `vars` its template
  * variables, flattened into top-level JSON keys beside `role` and `content` (as on iOS). */
@@ -83,11 +84,12 @@ export class CompletionsClient {
     private readonly timeZone: () => string = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
   ) {}
 
-  /** A prompt that calls no tools. */
-  async complete(message: CompletionsMessage, accessToken: string, signal?: AbortSignal): Promise<string> {
-    const { reply, status } = await this.send(message, accessToken, signal, { disable_tools: true });
+  /** A prompt that calls no tools: its reply restored, or a `PrivacyFilterError` when a placeholder in it is not one
+   * the request carried. */
+  async complete(message: CompletionsMessage, privacy: PrivacyToolLoop, accessToken: string, signal?: AbortSignal): Promise<string> {
+    const { reply, status } = await this.send(message, privacy, accessToken, signal, { disable_tools: true });
     if (typeof reply.assistant !== "string") throw new BackendError("failed", status);
-    return reply.assistant;
+    return privacy.restoredReply(reply.assistant);
   }
 
   /** One round of a prompt that may call the `tools` named (`available_tools`, tools on): the loop's
@@ -96,6 +98,7 @@ export class CompletionsClient {
    * ends, while the round runs. */
   async round(
     message: CompletionsMessage,
+    privacy: PrivacyToolLoop,
     tools: readonly string[],
     conversationState: unknown,
     accessToken: string,
@@ -106,9 +109,10 @@ export class CompletionsClient {
       onServerTool &&
       ((event: SSEEvent) => {
         const tool = serverToolEvent(event);
-        if (tool) onServerTool(tool);
+        // The label is shown restored; one holding a placeholder the request did not carry is dropped.
+        if (tool) onServerTool({ ...tool, label: tool.label === null ? null : privacy.shown(tool.label) });
       });
-    const { reply, status } = await this.send(message, accessToken, signal, {
+    const { reply, status } = await this.send(message, privacy, accessToken, signal, {
       disable_tools: false,
       available_tools: tools,
       // The backend refuses web search, and `web_read` and `web_open`, unless this says so.
@@ -131,27 +135,37 @@ export class CompletionsClient {
    * which carries no error, and the HTTP status. `onEvent` hears each event as it arrives. */
   private async send(
     message: CompletionsMessage,
+    privacy: PrivacyToolLoop,
     accessToken: string,
     signal: AbortSignal | undefined,
     fields: Record<string, unknown>,
     onEvent?: (event: SSEEvent) => void,
   ): Promise<{ reply: Record<string, unknown>; status: number }> {
     const parser = new SSEParser();
+    const timestamp = Date.now();
+    const timeZone = this.timeZone();
+    const body = (built: CompletionsMessage) => JSON.stringify({
+      messages: [{ role: built.role, content: built.content, ...built.vars }],
+      client_timestamp_ms: timestamp,
+      client_timezone: timeZone,
+      ...fields,
+      ...(privacy.flagged ? { [FLAG_KEY]: true } : {}),
+    });
+    // The privacy filter is the last step before the body is encoded: the request's first send filters
+    // the message, every later one (a tool round, a retry after a refreshed token) resends that
+    // filtered form after its check. A refusal throws here, before anything is sent.
+    const filtered = privacy.prepare(message);
     const request: HTTPRequest = {
       method: "POST",
       url: joinURL(this.baseURL, config.completionsPath),
       timeout: config.completionsRequestTimeout,
       headers: requestHeaders(accessToken, this.clientVersion),
-      body: JSON.stringify({
-        messages: [{ role: message.role, content: message.content, ...message.vars }],
-        client_timestamp_ms: Date.now(),
-        client_timezone: this.timeZone(),
-        ...fields,
-      }),
+      body: body(filtered),
       signal,
       ...(onEvent ? { onChunk: (text: string) => parser.push(text).forEach(onEvent) } : {}),
     };
-    log.content(`Completions ${message.content} request`, () => BackendLog.request(request));
+    // The content log keeps the real values (debug builds only, ADR-DESK-015): the unfiltered build.
+    log.content(`Completions ${message.content} request`, () => BackendLog.request({ ...request, body: body(message) }));
     log.content(`Completions ${message.content} variables`, () => CompletionsClient.describe(message));
     const sent = performance.now();
     const response = await this.transport(request);
