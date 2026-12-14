@@ -18,7 +18,10 @@ import { Observable } from "./util/observable.js";
 
 const Key = {
   hotkey: "dictationHotkey",
-  debugMode: "debugMode",
+  // Not the earlier "debugMode": debug mode now signs in at the dev project, and an install that had the switch on
+  // holds a production session. A new key starts every install with debug mode off once, and turning it on signs
+  // out first (ADR-DESK-018), so that session never reaches the development servers.
+  debugMode: "debugModeDevProject",
   readsScreen: "readsScreen",
   hasConsented: "hasConsentedToDictationData",
   hasFinishedWelcome: "hasFinishedWelcome",
@@ -585,8 +588,8 @@ export class AppSettings extends Observable {
     return connectorIDs.filter((connector) => this.isConnectorEnabled(connector));
   }
 
-  /** Debug mode: dictation goes to dev.tabmail.ai (the development server) instead of
-   * api.tabmail.ai, and the menu shows its debug items. On only while the account signed in
+  /** Debug mode: dictation goes to api.tabmail.dev (the development server) instead of
+   * api.tabmail.ai, sign-in goes to the dev project, and the menu shows its debug items. On only while the account signed in
    * (`email`) is one `DebugAccess` allows, so a switch left on by an allowed account does nothing
    * for any other. */
   isDebugMode(email: string | null): boolean {

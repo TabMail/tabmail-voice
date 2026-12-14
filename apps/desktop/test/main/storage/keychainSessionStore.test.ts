@@ -44,7 +44,7 @@ beforeEach(() => {
 });
 
 function account(stub: StubTransport): AccountModel {
-  return new AccountModel(new AuthClient(stub.transport, "https://auth.example.com", "pk"), new KeychainSessionStore());
+  return new AccountModel(new AuthClient(stub.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: "pk" })), new KeychainSessionStore());
 }
 
 function signInReply(): StubTransport {

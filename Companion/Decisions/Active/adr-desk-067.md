@@ -1,7 +1,7 @@
 ## ADR-DESK-067: Requests to TabMail's servers never follow a redirect
 
 **Context:** The app's requests to TabMail's servers (the backend at `api.tabmail.ai` and
-`dev.tabmail.ai`, sign-in at `auth.tabmail.ai`, Device Sync's relay at `sync.tabmail.ai`) carry the
+its debug counterpart (now `api.tabmail.dev`), sign-in at `auth.tabmail.ai`, Device Sync's relay at `sync.tabmail.ai`) carry the
 access token, or the refresh token in the token refresh's body. None of these servers answers with a
 redirect, but `fetch` follows one by default, and a 307 or 308 keeps the method and the body: a request
 that followed one would send its body (the refresh token, a transcription's audio) and headers such as

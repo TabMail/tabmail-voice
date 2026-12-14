@@ -2032,9 +2032,9 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   });
 
   /** Device Sync (root ADR-021) as the app wires it: for the account signed in, once the user
-   * consented, to the development relay in debug mode; a wake and the computer back online connect
-   * afresh, its switch turns it off and on, and quitting closes it. */
-  test("Device Sync connects with consent, follows debug mode, a wake, the network and its switch, and stops at quit", async () => {
+   * consented; a wake and the computer back online connect afresh, its switch turns it off and on, and
+   * quitting closes it. (Debug mode's relay: its own test below.) */
+  test("Device Sync connects with consent, follows a wake, the network and its switch, and stops at quit", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       const state = () => app.handlers.get(channels.getState)?.({}, "settings") as { syncsDevices: boolean; deviceSyncTooLarge: boolean };
@@ -2051,30 +2051,25 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       expect(app.passRequests[0]).toEqual({ url: "https://sync.tabmail.ai/ws/pass", authorization: "Bearer access" });
       expect(state()).toMatchObject({ syncsDevices: true, deviceSyncTooLarge: false });
 
-      expect(await send({ type: "setDebugMode", value: true })).toEqual({ error: null });
-      await vi.waitFor(() => expect(relays()).toEqual([`${config.deviceSyncURL} closed`, config.deviceSyncDevelopmentURL]));
-      expect(await send({ type: "setDebugMode", value: false })).toEqual({ error: null });
-      await vi.waitFor(() => expect(relays().at(-1)).toBe(config.deviceSyncURL));
-
       app.powerEvents.get("resume")?.();
-      await vi.waitFor(() => expect(relays().slice(2)).toEqual([`${config.deviceSyncURL} closed`, config.deviceSyncURL]));
+      await vi.waitFor(() => expect(relays()).toEqual([`${config.deviceSyncURL} closed`, config.deviceSyncURL]));
 
       app.online = false;
       vi.advanceTimersByTime(config.deviceSyncOnlineCheckInterval);
       app.online = true;
       vi.advanceTimersByTime(config.deviceSyncOnlineCheckInterval);
-      await vi.waitFor(() => expect(relays().slice(3)).toEqual([`${config.deviceSyncURL} closed`, config.deviceSyncURL]));
+      await vi.waitFor(() => expect(relays().slice(1)).toEqual([`${config.deviceSyncURL} closed`, config.deviceSyncURL]));
       vi.advanceTimersByTime(config.deviceSyncOnlineCheckInterval);
-      expect(relays()).toHaveLength(5);
+      expect(relays()).toHaveLength(3);
 
       expect(await send({ type: "setSyncsDevices", value: false })).toEqual({ error: null });
       expect([relays().at(-1), state().syncsDevices, app.stored.get("deviceSync")]).toEqual([`${config.deviceSyncURL} closed`, false, false]);
       // Switched off, no pass is asked for either.
       const asked = app.passRequests.length;
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect([relays().length, app.passRequests.length]).toEqual([5, asked]);
+      expect([relays().length, app.passRequests.length]).toEqual([3, asked]);
       expect(await send({ type: "setSyncsDevices", value: true })).toEqual({ error: null });
-      await vi.waitFor(() => expect(relays()).toHaveLength(6));
+      await vi.waitFor(() => expect(relays()).toHaveLength(4));
 
       app.appEvents.get("before-quit")?.({ preventDefault() {} });
       await vi.waitFor(() => expect(relays().at(-1)).toBe(`${config.deviceSyncURL} closed`));
@@ -2105,31 +2100,150 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   });
 
   /** A packaged build writes the debug log while debug mode is on for an account allowed it: on at
-   * launch when stored on, off when switched off, off once the account signs out, and off for an
-   * account not allowed it. */
+   * launch when stored on, off when switched off (which signs the account out), off once the account
+   * signs out, and off for an account not allowed it. */
   test("a packaged build logs while debug mode is on", async () => {
     const signIn = (email: string) => {
       app.credential = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email } });
     };
     app.packaged = true;
     Object.defineProperty(process, "resourcesPath", { value: "/nonexistent", configurable: true });
-    app.stored.set("debugMode", true);
+    app.stored.set("debugModeDevProject", true);
     signIn("tester@tabmail.ai");
     await launch("darwin");
     const { isDebugLogging } = await import("../../src/core/log.js");
     expect(isDebugLogging()).toBe(true);
 
     expect(await send({ type: "setDebugMode", value: false })).toEqual({ error: null });
-    expect(isDebugLogging()).toBe(false);
-    expect(await send({ type: "setDebugMode", value: true })).toEqual({ error: null });
-    expect(isDebugLogging()).toBe(true);
-    // Signed out, the switch left on logs nothing: no account is allowed it.
+    expect([isDebugLogging(), app.credential]).toEqual([false, null]);
+    // Signed in again with the switch on: logging. Signed out, the switch left on logs nothing: no account
+    // is allowed it.
+    app.stored.set("debugModeDevProject", true);
+    signIn("tester@tabmail.ai");
+    await launch("darwin");
+    expect((await import("../../src/core/log.js")).isDebugLogging()).toBe(true);
     expect(await send({ type: "signOut" })).toEqual({ error: null });
-    expect(isDebugLogging()).toBe(false);
+    expect((await import("../../src/core/log.js")).isDebugLogging()).toBe(false);
 
     signIn("tester@example.com");
     await launch("darwin");
     expect((await import("../../src/core/log.js")).isDebugLogging()).toBe(false);
+  });
+
+  /** Debug mode signs in at the dev project, the development servers' own (ADR-DESK-018, dev
+   * environment): only for an account debug mode is on for, by the email being signed in, so a switch left
+   * on sends no other account there, and with the switch off every account signs in at production. */
+  test.each([
+    { debugMode: true, email: "tester@tabmail.ai", project: "development" },
+    { debugMode: true, email: "tester@example.com", project: "production" },
+    { debugMode: false, email: "tester@tabmail.ai", project: "production" },
+  ] as const)("with debug mode $debugMode, $email signs in at $project", async ({ debugMode, email, project }) => {
+    app.stored.set("debugModeDevProject", debugMode);
+    await launch("darwin");
+    const base = (project === "development" ? config.developmentAuth : config.productionAuth).baseURL;
+    app.verifiesAs = { id: "user", email };
+    await send({ type: "sendCode", email });
+    await send({ type: "verify", email, code: "123456" });
+    expect(app.requests.filter((url) => url.includes("/auth/v1/"))).toEqual([`${base}/auth/v1/otp`, `${base}/auth/v1/verify`]);
+  });
+
+  /** A debug switch change that moves the signed-in account to the other environment signs it out first, so
+   * its tokens never go to the other environment's servers (ADR-DESK-018, dev environment). Signed out with
+   * the switch left on, the switch is shown and anyone can turn it off; turning it on needs an allowed
+   * account signed in. */
+  test("switching debug mode signs the account out, and a switch left on can be turned off while signed out", async () => {
+    const settingsState = () => app.handlers.get(channels.getState)?.({}, "settings") as { debugAllowed: boolean; debugMode: boolean; email: string | null };
+    // Device Sync on: a pass request to the dev relay would show in `app.passRequests`.
+    app.stored.set("hasConsentedToDictationData", true);
+    app.credential = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email: "tester@tabmail.ai" } });
+    await launch("darwin");
+    const sentBefore = app.requests.length;
+
+    // Allowed and signed in at production: switching on signs out first, and nothing went to the dev servers.
+    expect(await send({ type: "setDebugMode", value: true })).toEqual({ error: null });
+    expect([app.credential, app.stored.get("debugModeDevProject")]).toEqual([null, true]);
+    expect(settingsState()).toMatchObject({ debugAllowed: true, debugMode: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(app.requests.slice(sentBefore).filter((url) => url.includes("tabmail.dev") || url.startsWith(config.developmentAuth.baseURL))).toEqual([]);
+    expect(app.passRequests.filter((request) => request.url.includes("tabmail.dev"))).toEqual([]);
+
+    // Signed out: turning it on again is refused (no change), turning it off is accepted.
+    expect(await send({ type: "setDebugMode", value: false })).toEqual({ error: null });
+    expect([app.stored.get("debugModeDevProject"), settingsState().debugAllowed]).toEqual([false, false]);
+    expect(await send({ type: "setDebugMode", value: true })).toEqual({ error: null });
+    expect(app.stored.get("debugModeDevProject")).toBe(false);
+
+    // The next sign-in of the staff email goes to production.
+    app.verifiesAs = { id: "user", email: "tester@tabmail.ai" };
+    await send({ type: "sendCode", email: "tester@tabmail.ai" });
+    expect(app.requests.filter((url) => url.includes("/auth/v1/")).at(-1)).toBe(`${config.productionAuth.baseURL}/auth/v1/otp`);
+  });
+
+  /** Only a change of environment signs out: the same value again, or an account not allowed debug mode
+   * turning the switch off, keeps the sign-in. */
+  test.each([
+    { stored: true, email: "tester@tabmail.ai", value: true },
+    { stored: false, email: "tester@tabmail.ai", value: false },
+    { stored: true, email: "tester@example.com", value: false },
+  ] as const)("debug mode $stored set to $value by $email keeps the sign-in", async ({ stored, email, value }) => {
+    app.stored.set("debugModeDevProject", stored);
+    app.credential = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email } });
+    await launch("darwin");
+    expect(await send({ type: "setDebugMode", value })).toEqual({ error: null });
+    expect([app.credential !== null, app.stored.get("debugModeDevProject")]).toEqual([true, value]);
+  });
+
+  /** The switch is not changed when the sign-out cannot clear the saved sign-in: the account stays signed in where
+   * it signed in, and the switch where it was (ADR-DESK-018, dev environment). */
+  test("a switch whose sign-out cannot clear the saved sign-in is not made", async () => {
+    app.credential = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email: "tester@tabmail.ai" } });
+    await launch("darwin");
+    app.refusesDelete = true;
+    await send({ type: "setDebugMode", value: true });
+    app.refusesDelete = false;
+    expect(app.stored.get("debugModeDevProject")).not.toBe(true);
+    expect(app.credential).not.toBeNull();
+  });
+
+  /** Who sees the switch: an allowed account signed in, and anyone signed out while it is on (so it can be turned
+   * off); never a signed-in account debug mode is not allowed for. */
+  test.each([
+    { email: "tester@tabmail.ai", stored: true, allowed: true },
+    { email: "tester@tabmail.ai", stored: false, allowed: true },
+    { email: "tester@example.com", stored: true, allowed: false },
+    { email: "tester@example.com", stored: false, allowed: false },
+    { email: null, stored: true, allowed: true },
+    { email: null, stored: false, allowed: false },
+  ] as const)("signed in as $email with the switch $stored, the switch is shown: $allowed", async ({ email, stored, allowed }) => {
+    app.stored.set("debugModeDevProject", stored);
+    if (email) app.credential = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email } });
+    await launch("darwin");
+    const state = app.handlers.get(channels.getState)?.({}, "settings") as { debugAllowed: boolean };
+    expect(state.debugAllowed).toBe(allowed);
+  });
+
+  /** An install that had debug mode on before it signed in at the dev project holds a production sign-in. The
+   * earlier switch is not read, so after the update debug mode is off: nothing goes to the development servers
+   * until the switch is turned on again, which signs out first. */
+  test("a debug switch stored before the dev project sends nothing to the development servers", async () => {
+    app.stored.set("debugMode", true);
+    app.stored.set("hasConsentedToDictationData", true);
+    app.credential = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email: "tester@tabmail.ai" } });
+    await launch("darwin");
+    await vi.waitFor(() => expect(app.syncSockets.map((socket) => socket.url.split("?")[0])).toEqual([config.deviceSyncURL]));
+    expect(app.passRequests).toEqual([{ url: "https://sync.tabmail.ai/ws/pass", authorization: "Bearer access" }]);
+    expect(app.requests.filter((url) => url.includes("tabmail.dev") || url.startsWith(config.developmentAuth.baseURL))).toEqual([]);
+    expect((app.handlers.get(channels.getState)?.({}, "settings") as { debugMode: boolean }).debugMode).toBe(false);
+  });
+
+  /** Debug mode's Device Sync relay is the development one (ADR-DESK-066). */
+  test("Device Sync connects to the development relay in debug mode", async () => {
+    app.stored.set("hasConsentedToDictationData", true);
+    app.stored.set("debugModeDevProject", true);
+    app.credential = JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email: "tester@tabmail.ai" } });
+    await launch("darwin");
+    await vi.waitFor(() => expect(app.syncSockets.map((socket) => socket.url.split("?")[0])).toEqual([config.deviceSyncDevelopmentURL]));
+    expect(app.passRequests).toEqual([{ url: "https://sync.tabmail.dev/ws/pass", authorization: "Bearer access" }]);
   });
 
   /** The debug items and the recordings follow debug mode in a packaged build (ADR-DESK-018,
@@ -2191,7 +2305,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     });
 
     test("on: the menu shows the debug items and each dictation keeps its recording, the newest played", async () => {
-      app.stored.set("debugMode", true);
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       expect(menuDebugMode()).toBe(true);
@@ -2213,8 +2327,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       expect(readFileSync(app.openedFiles[0] ?? "").toString("hex")).toBe("0405");
     });
 
-    test("switching it off hides the items, keeps no more and deletes every recording; on again keeps again", async () => {
-      app.stored.set("debugMode", true);
+    test("switching it off hides the items, keeps no more and deletes every recording; on again, signed in afresh, keeps again", async () => {
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       app.keepRecording?.(Uint8Array.from([1]));
@@ -2226,7 +2340,13 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       await gone();
       expect(app.trayActions?.debug.hasLastRecording()).toBe(false);
 
+      // Switching on signs the production session out; signed in again (at the dev project), it keeps again.
+      signIn("tester@tabmail.ai");
+      await launch("darwin");
       expect(await send({ type: "setDebugMode", value: true })).toEqual({ error: null });
+      expect([app.credential, menuDebugMode()]).toEqual([null, false]);
+      signIn("tester@tabmail.ai");
+      await launch("darwin");
       expect(menuDebugMode()).toBe(true);
       expect(app.dictationSettings?.().keepsRecording).toBe(true);
     });
@@ -2235,7 +2355,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
      * context (and the window showing it is redrawn), and a recording whose dictation started in
      * debug mode but ends after it went off. */
     test("switching it off clears the smoke tip and the last screen context, and keeps no recording still in progress", async () => {
-      app.stored.set("debugMode", true);
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       const contextShown = () => (app.handlers.get(channels.getState)?.({}, "contextDebug") as { context: unknown }).context;
@@ -2260,7 +2380,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     });
 
     test("on: an unrelated settings change keeps this run's recordings", async () => {
-      app.stored.set("debugMode", true);
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       app.keepRecording?.(Uint8Array.from([1]));
@@ -2272,7 +2392,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     });
 
     test("signing out deletes every recording: no account is allowed debug mode", async () => {
-      app.stored.set("debugMode", true);
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       app.keepRecording?.(Uint8Array.from([1]));
@@ -2286,7 +2406,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     /** The app goes only once its recordings are deleted: every quit asked for meanwhile waits too,
      * and the one after that goes through. */
     test("quitting deletes every recording before the app goes", async () => {
-      app.stored.set("debugMode", true);
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       app.keepRecording?.(Uint8Array.from([1]));
@@ -2311,7 +2431,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     });
 
     test("a delete that never finishes holds quitting only up to its bound", async () => {
-      app.stored.set("debugMode", true);
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       app.keepRecording?.(Uint8Array.from([1]));
@@ -2327,7 +2447,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     /** Quit's delete is final: debug mode told "on" again while quitting (any settings change does)
      * keeps nothing for a dictation that ends then. */
     test("once quitting, nothing is kept again, even with debug mode told on", async () => {
-      app.stored.set("debugMode", true);
+      app.stored.set("debugModeDevProject", true);
       signIn("tester@tabmail.ai");
       await launch("darwin");
       quit([], 1);
@@ -2344,7 +2464,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       for (const [email, switchOn] of [["tester@tabmail.ai", true], ["tester@tabmail.ai", false], ["tester@example.com", true]] as const) {
         leftBehind();
         writeFileSync(earlierFile(), "audio");
-        app.stored.set("debugMode", switchOn);
+        app.stored.set("debugModeDevProject", switchOn);
         signIn(email);
         await launch("darwin");
         expect(menuDebugMode()).toBe(switchOn && email.endsWith("@tabmail.ai"));

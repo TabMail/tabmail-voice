@@ -70,3 +70,24 @@ temporary folder is replaced by a folder of recordings.
   (its error type only, no path), never thrown or shown.
 - The census found no other audio written to disk: the controller's `keepRecording` (debug mode only)
   is the one writer; the microphone check, onboarding and the native helpers keep audio in memory.
+
+**Amendment, 2026-12-14, dev environment (debug mode signs in at the dev project):** the development servers live on
+the dev domain (`api.tabmail.dev`, `sync.tabmail.dev`) and accept only sessions from the dev sign-in project,
+so debug mode also picks where an account signs in. `AuthClient` asks for each call's project by email:
+`AppSettings.isDebugMode` of the email being signed in for `sendCode` and `verify`, then of the session's own
+email for `refresh` (`config.developmentAuth` when on, `config.productionAuth` otherwise).
+
+- **Why the email and not only the switch:** with no account signed in `isDebugMode(null)` is false, so a
+  switch left on by an allowed account must not send any other account to the dev project. The email typed
+  into sign-in is known at the first request, so the same rule applies to it.
+- **Switching debug mode signs the account out first** when the change moves it to the other environment
+  (`setDebugMode`): a session's tokens belong to the project that issued them and never go to the other
+  environment's servers. The user then signs in again, at the project the switch now names.
+- **A switch left on while signed out can always be turned off:** it is shown then, and turning it off is
+  accepted from anyone (turning it on still needs an allowed account signed in). Otherwise a staff install
+  with the switch on, signed out, would send its own email to the dev project with no way back.
+- A dev sign-in needs an account in the dev project (dev rows are not copied from production).
+- The switch is stored under a new key (`debugModeDevProject`), as the `useDevelopmentServer` switch was retired: an
+  install that had debug mode on holds a production sign-in, so every install starts with it off once, and turning
+  it on signs out first.
+- Only the dev project's publishable key ships, never a secret key.

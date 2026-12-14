@@ -251,7 +251,12 @@ function launch(): void {
   // at every request: a hold or agent request under way stops at its next one. Signing in and updates
   // work as ever; Settings › Memory searches nothing and sets no size limit (below).
   const aiTransport: HTTPTransport = aiGatedTransport(liveTransport, settings);
-  const account = new AccountModel(new AuthClient(liveTransport), new KeychainSessionStore());
+  // Debug mode signs in at the dev project, for an account debug mode is on for (ADR-DESK-018): the email
+  // being signed in, then the session's own for its refreshes.
+  const account = new AccountModel(
+    new AuthClient(liveTransport, (email) => (settings.isDebugMode(email) ? config.developmentAuth : config.productionAuth)),
+    new KeychainSessionStore(),
+  );
 
   const helpers = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "dist"), "helpers");
   const hotkeyHelper = new HelperClient({ name: "voice-hotkey", executable: join(helpers, process.platform === "win32" ? "voice-hotkey.exe" : "voice-hotkey") });
@@ -607,7 +612,9 @@ function launch(): void {
       ...(process.platform === "linux" ? { keyboardPermission: linuxKeyboardPermission() } : {}),
       ...(gnomeIntegration ? { gnomeIntegration: gnomeIntegration.state } : {}),
       openAtLogin: linuxAutostart?.enabled ?? app.getLoginItemSettings().openAtLogin,
-      debugAllowed: DebugAccess.allows(account.email),
+      // Signed out with the switch left on, it is shown so it can be turned off: it then decides where an
+      // allowed email signs in.
+      debugAllowed: DebugAccess.allows(account.email) || (account.email === null && settings.debugMode),
       debugMode: settings.debugMode,
       version: app.getVersion(),
       update: updater?.state ?? null,
@@ -1359,9 +1366,16 @@ function launch(): void {
         else app.setLoginItemSettings({ openAtLogin: command.value });
         pushSettingsWindows();
         return;
-      case "setDebugMode":
-        if (DebugAccess.allows(account.email)) settings.debugMode = command.value;
+      case "setDebugMode": {
+        // Turning it on needs an account allowed it, signed in. Turning it off is open to anyone, so a switch
+        // left on while signed out (where it decides the sign-in project) can always be turned off.
+        if (command.value && !DebugAccess.allows(account.email)) return;
+        // A change that moves the signed-in account to the other environment signs it out first: its tokens
+        // belong to the project that issued them and never go to the other environment's servers.
+        if (settings.isDebugMode(account.email) !== (command.value && DebugAccess.allows(account.email))) account.signOut();
+        settings.debugMode = command.value;
         return;
+      }
       case "setConsent":
         settings.hasConsented = command.value;
         return;

@@ -207,7 +207,7 @@ send nothing in answer to a text, and an edit goes out 500 ms after the last one
   `AppSettings.deviceSyncAllowed`: the settings file read (the switch is in it), the user's consent
   given, and Settings › Personalization's "Sync with my other devices" on (`syncsDevices`, on by
   default). Opt Out of AI doesn't stop it: nothing goes to a model. The relay is
-  `wss://sync.tabmail.ai/ws`, `wss://sync-dev.tabmail.ai/ws` in debug mode (ADR-DESK-018); switching
+  `wss://sync.tabmail.ai/ws`, `wss://sync.tabmail.dev/ws` in debug mode (ADR-DESK-018); switching
   debug mode connects to the other one. The access token, from `validToken()`, goes in the address
   and is never logged; a close with 4001 (token expired) reconnects at once with a refreshed one.
 - **Lifecycle.** Connected, Voice asks every device for its texts before offering any. The exact
