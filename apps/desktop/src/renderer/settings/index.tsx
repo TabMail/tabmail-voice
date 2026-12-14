@@ -1181,7 +1181,7 @@ function GeneralPane({ state }: { state: SettingsState }) {
       <Toggle label="Open at login" checked={state.openAtLogin} onChange={(value) => send({ type: "setOpenAtLogin", value })} />
       {state.debugAllowed && (
         <Toggle label="Debug mode" checked={state.debugMode} onChange={(value) => send({ type: "setDebugMode", value })}>
-          Uses the development server and shows debug items in the menu.
+          Uses the development servers and shows debug items in the menu. Switching signs you out.
         </Toggle>
       )}
       <div className="row">

@@ -439,3 +439,20 @@ describe("a token refresh answered with a redirect", () => {
     }
   });
 });
+
+/** Debug mode's servers and sign-in project are the dev environment's own (ADR-DESK-018, dev environment):
+ * pinned by value, so a constant pointing back at production, or at the retired dev names, goes red. */
+describe("the dev environment's addresses", () => {
+  test("debug mode signs in at the dev project, with its own publishable key", () => {
+    expect(config.developmentAuth.baseURL).toBe("https://oyvjfhhkhsbgqwsgtrzd.supabase.co");
+    expect(config.developmentAuth.baseURL).not.toBe(config.productionAuth.baseURL);
+    expect(config.developmentAuth.publishableKey).toMatch(/^sb_publishable_/);
+    expect(config.developmentAuth.publishableKey).not.toBe(config.productionAuth.publishableKey);
+    expect(config.productionAuth).toEqual({ baseURL: "https://auth.tabmail.ai", publishableKey: expect.stringMatching(/^sb_publishable_/) });
+  });
+
+  test("debug mode's backend and Device Sync relay are on the dev domain", () => {
+    expect(config.developmentBackendURL).toBe("https://api.tabmail.dev");
+    expect(config.deviceSyncDevelopmentURL).toBe("wss://sync.tabmail.dev/ws");
+  });
+});

@@ -1879,7 +1879,7 @@ describe("Settings page", () => {
       "Your recording is used only to transcribe it, and is never stored.",
       "Lets AI clean up your dictation: names and terms spelled as on screen, filler words removed, grammar fixed. Adds a delay of a second or more to each dictation; turn it off for faster, word-for-word dictation.",
       "Uses the text in the window you’re dictating into, so names and terms come out right. Passwords and secrets are left out, and nothing is stored.",
-      "Uses the development server and shows debug items in the menu.",
+      "Uses the development servers and shows debug items in the menu. Switching signs you out.",
       "Rewrites the text you selected, as you ask: friendlier, shorter, translated, fixed.",
       "Writes new text where your cursor is: a reply, a message, a note, a command.",
       "Sent to TabMail with agent mode’s requests, so it knows which messages on screen are yours. TabMail doesn’t keep it.",
