@@ -18,7 +18,10 @@ import { Observable } from "./util/observable.js";
 
 const Key = {
   hotkey: "dictationHotkey",
-  debugMode: "debugMode",
+  // Not the earlier "debugMode": debug mode now signs in at the dev project, and an install that had the switch on
+  // holds a production session. A new key starts every install with debug mode off once, and turning it on signs
+  // out first (ADR-DESK-018), so that session never reaches the development servers.
+  debugMode: "debugModeDevProject",
   readsScreen: "readsScreen",
   hasConsented: "hasConsentedToDictationData",
   hasFinishedWelcome: "hasFinishedWelcome",

@@ -87,4 +87,7 @@ email for `refresh` (`config.developmentAuth` when on, `config.productionAuth` o
   accepted from anyone (turning it on still needs an allowed account signed in). Otherwise a staff install
   with the switch on, signed out, would send its own email to the dev project with no way back.
 - A dev sign-in needs an account in the dev project (dev rows are not copied from production).
+- The switch is stored under a new key (`debugModeDevProject`), as the `useDevelopmentServer` switch was retired: an
+  install that had debug mode on holds a production sign-in, so every install starts with it off once, and turning
+  it on signs out first.
 - Only the dev project's publishable key ships, never a secret key.
