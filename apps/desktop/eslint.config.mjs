@@ -19,7 +19,8 @@ const netRequest = { object: "net", property: "request", message: requestRule };
 
 export default tseslint.config(
   // The browser test pages' CodeMirror bundle is generated (scripts/browser-pages.mts).
-  { ignores: ["dist/**", "release/**", "native/**/build/**", "node_modules/**", "native/shared/browser-pages/codemirror.js"] },
+  // src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter, never edited here.
+  { ignores: ["dist/**", "release/**", "native/**/build/**", "node_modules/**", "native/shared/browser-pages/codemirror.js", "src/core/privacyFilter/module/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

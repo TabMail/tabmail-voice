@@ -6,7 +6,9 @@
     "rootDir": "src",
     "outDir": "dist/node",
     "types": ["node"],
-    "sourceMap": true
+    "sourceMap": true,
+    "allowJs": true
   },
-  "include": ["src/core/**/*.ts", "src/main/**/*.ts", "src/preload/**/*.ts", "src/shared/**/*.ts"]
+  "include": ["src/core/**/*.ts", "src/main/**/*.ts", "src/preload/**/*.ts", "src/shared/**/*.ts",
+    "src/core/privacyFilter/module/**/*.js", "src/core/privacyFilter/module/**/*.json"]
 }

@@ -1,0 +1,116 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import ts from "typescript";
+import { describe, expect, test } from "vitest";
+
+/**
+ * src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter
+ * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at 386d2128),
+ * in the same relative layout. Voice never edits it: a change is made in the add-on first and copied
+ * again with these hashes. The public CI has no Thunderbird checkout, so the hashes are written here.
+ */
+const MODULE = path.resolve(__dirname, "../../../src/core/privacyFilter/module");
+const COPIED: [file: string, sha256: string][] = [
+  ["markdownLinks.js", "bfeff9c1cae54df532eeddcc48b707508343e6b39cae96f513434a1613594583"],
+  ["privacyFilter/answerCheck.js", "9194237399124066eb9356b66af025ac1820b1c080e36e83503d6142f71111e0"],
+  ["privacyFilter/chain.js", "f002657469bb3481c9a483392d05cbce92e9bb22260bfbd5a77745de721d2f74"],
+  ["privacyFilter/codeDetector.js", "42a08ed2c347218bb9163e8267f930ff9b97b42c9a30ad6bb09cbae592e865da"],
+  ["privacyFilter/config.js", "43cc39f72d686b1937848ba2102d0fcca6b18ade1153443d706712a32e22703c"],
+  ["privacyFilter/context.js", "c90496f6739a065b6e64f824dad4218aa9966933e9662952aee5ff733b68e9ff"],
+  ["privacyFilter/cues.js", "3f20fc9913d9c8e3218627ec01563ddc059d776ea7f24c35a0ec3003daa5bd64"],
+  ["privacyFilter/cuts.js", "a8dbd744745a03c949cca5ad9c3d44185a36b2b9b23a678229f92fed6914fe3a"],
+  ["privacyFilter/detection.js", "fdf7bae317f9c0a7ebda201989a198a736456bc59fdf60abaa1a4a7f853ff689"],
+  ["privacyFilter/detector.js", "a1ff7b42aa3ce4746598a7c7ccc0d61afc40d12b4efb32880d65e3600d16af96"],
+  ["privacyFilter/excerpts.js", "b40cec677dbbe7cabbcc00784b63f850f09d957f85aa06ab457f8fde99e6863e"],
+  ["privacyFilter/exchange.js", "84236afec461bdbc8d5caecc5567add123e177612ddf28cecf4facec061254b5"],
+  ["privacyFilter/jsonValues.js", "7e9d3a0c2207f358346fa158ae3f343919571ea2fbdd3edc745f713ac29a3d08"],
+  ["privacyFilter/linkDetector.js", "a7f3488a5cecd4441c95bd3e9fabd8f85d0d519f35bd5a899c4521d22bfcc42a"],
+  ["privacyFilter/occurrenceIndex.js", "efa97a9cfd43b4af255def10b8a4e31f2d81135ac22088be945f484405bfe08a"],
+  ["privacyFilter/offsetMap.js", "c7723095b3fed96ff33a575a3901dde8b5eedd1ea273f47966863e8fbf7d07d6"],
+  ["privacyFilter/parts.js", "1f6e293372490062d255763b7925cc31da53ccaa78acfce0999374adc464028e"],
+  ["privacyFilter/passwordDetector.js", "1a5812cc3205da81da8a6e79af09fe1aaecc8dadd8ba671e4899d7f4978284f1"],
+  ["privacyFilter/placeholder.js", "17323dc6b457a5b4acc7e10c15232ac35cf840be95ffb45101ff890ed26c435d"],
+  ["privacyFilter/privacy-filter-config.json", "c199a89a1b1cc7e12897a9907ca482ad87773a421b007a5219f783dfadd0141c"],
+  ["privacyFilter/readingView.js", "1f0815adbc6adb9b2a57062b14b0105fa99ce4a5001716b98e7916086ad9c22e"],
+  ["privacyFilter/requestFilter.js", "2d8976f21815c90ecb6f0a7174b0e20bedc691aca68757824dba31a1ff0cee2d"],
+  ["privacyFilter/restore.js", "0341834bd8238e6ca6b7244e2b13153cabc838f35b274d9f53c389bf3e82d06f"],
+  ["privacyFilter/site.js", "bd2e12c6e3b98d3524e5c9f8d6f4652e67ce1c1a819179cdd143243a95a47749"],
+  ["privacyFilter/tagDrawer.js", "7683f1a19c1fe1deb463fb39533dedf9e07d7435598eaac849498623e202196c"],
+  ["privacyFilter/textDeletion.js", "79c9abe0b664d030c8cfb9a4f1c56b27e4e27a37aa2386b743c39efbc8faad63"],
+  ["privacyFilter/toolCall.js", "4c48c193d81af3426df3ddfc4546f41d02615d977d2514af942afec9528d18e8"],
+  ["privacyFilter/toolRound.js", "b1e094af6adf65d55e927b545329222e527013121428d3d3f35646c9f02dce6a"],
+  ["privacyFilter/urlParts.js", "0552d698e4e901c1d247c1f6d57dca7520d94879557a4fd815f28f1bac973bc7"],
+];
+
+function filesUnder(folder: string): string[] {
+  return fs.readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => path.relative(MODULE, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
+    .sort();
+}
+
+describe("the copied privacy filter module", () => {
+  test("holds exactly the copied files, none missing and none added", () => {
+    expect(filesUnder(MODULE)).toEqual(COPIED.map(([file]) => file).sort());
+  });
+
+  test("each file is byte-identical to the add-on's", () => {
+    for (const [file, sha256] of COPIED) {
+      expect(createHash("sha256").update(fs.readFileSync(path.join(MODULE, file))).digest("hex"), file).toBe(sha256);
+    }
+  });
+});
+
+/**
+ * The build proof: the main build (tsconfig.main.json, CommonJS output since package.json has no "type")
+ * takes every copied file, and its output of them loads under Node and filters. The packaged app ships
+ * that output (electron-builder's "dist/node/**").
+ */
+describe("the main build of the module", () => {
+  const root = path.resolve(__dirname, "../../..");
+  const parsed = ts.getParsedCommandLineOfConfigFile(path.join(root, "tsconfig.main.json"), {}, {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic: diagnostic => { throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")); },
+  });
+  if (parsed === undefined) throw new Error("tsconfig.main.json did not parse");
+
+  test("takes every copied file", () => {
+    const built = new Set(parsed.fileNames.map(file => path.resolve(file)));
+    expect(COPIED.map(([file]) => file).filter(file => !built.has(path.join(MODULE, file)))).toEqual([]);
+  });
+
+  test("emits CommonJS that loads and hides a cued code", () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "voice-privacy-module-"));
+    try {
+      for (const [file] of COPIED) {
+        const source = fs.readFileSync(path.join(MODULE, file), "utf8");
+        const target = path.join(out, file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const text = file.endsWith(".js")
+          ? ts.transpileModule(source, { compilerOptions: parsed.options, fileName: path.join(MODULE, file) }).outputText
+          : source;
+        if (file.endsWith(".js")) expect(text, file).not.toMatch(/^\s*(import|export)\s/m);
+        fs.writeFileSync(target, text);
+      }
+      const load = createRequire(path.join(out, "index.js"));
+      const { decodeConfig } = load("./privacyFilter/config.js");
+      const { PrivacyFilterContext } = load("./privacyFilter/context.js");
+      const { PrivacyRequestFilter } = load("./privacyFilter/requestFilter.js");
+      const decoded = decodeConfig(fs.readFileSync(path.join(out, "privacyFilter/privacy-filter-config.json"), "utf8"));
+      expect(decoded.ok).toBe(true);
+      const [sent] = new PrivacyRequestFilter(decoded.config)
+        .filterTexts(["Your verification code is 482193."], new PrivacyFilterContext(decoded.config)).texts;
+      expect(sent).not.toContain("482193");
+      expect(sent).toMatch(/^Your verification code is \[CODE_[^\]]+\]\.$/);
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+  });
+});
