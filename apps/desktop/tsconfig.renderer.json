@@ -9,5 +9,5 @@
     "noEmit": true
   },
   "include": ["src/renderer/**/*.ts", "src/renderer/**/*.tsx", "src/shared/**/*.ts", "src/core/**/*.ts"],
-  "exclude": ["src/core/**/node*.ts"]
+  "exclude": ["src/core/**/node*.ts", "src/core/privacyFilter/**"]
 }

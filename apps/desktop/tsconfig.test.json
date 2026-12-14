@@ -5,7 +5,8 @@
     "moduleResolution": "nodenext",
     "types": ["node"],
     "noEmit": true,
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "allowJs": true
   },
   "exclude": ["test/renderer/**"],
   "include": ["test/**/*.ts", "src/core/**/*.ts", "src/main/**/*.ts", "src/shared/**/*.ts", "vitest.config.mts", "vite.config.mts", "scripts/**/*.mts"]
