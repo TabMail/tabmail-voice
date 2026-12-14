@@ -86,6 +86,18 @@ describe("PrivacyToolLoop.prepare", () => {
     expect(chat.flagged).toBe(true);
   });
 
+  test("single requests on a context the caller keeps share its placeholders; a fresh context does not (control)", () => {
+    const engine = bundledEngine();
+    const kept = PrivacyLoopScope.single(engine).context;
+    const first = new PrivacyToolLoop(PrivacyLoopScope.single(engine, kept)).prepare(message({ request: CUED }));
+    const tag = PLACEHOLDER.exec(first.vars.request ?? "")?.[0];
+    expect(tag).toBeDefined();
+    const next = new PrivacyToolLoop(PrivacyLoopScope.single(engine, kept)).prepare(message({ request: `It said ${CODE}.` }));
+    expect(next.vars.request).toBe(`It said ${tag}.`);
+    const fresh = new PrivacyToolLoop(PrivacyLoopScope.single(engine)).prepare(message({ request: `It said ${CODE}.` }));
+    expect(fresh.vars.request).toBe(`It said ${CODE}.`);
+  });
+
   test("resends the held filtered message, byte-identical, and refuses a changed one", () => {
     const loop = new PrivacyToolLoop(PrivacyLoopScope.single(bundledEngine()));
     const given = message({ request: CUED });
@@ -93,6 +105,15 @@ describe("PrivacyToolLoop.prepare", () => {
     expect(loop.started).toBe(true);
     expect(JSON.stringify(loop.prepare(structuredClone(given)))).toBe(JSON.stringify(first));
     expect(errorCode(() => loop.prepare(message({ request: `${CUED} ` })))).toBe("startedChainChanged");
+  });
+
+  test("a resend fails when the context has since learned a value the held message sent bare", () => {
+    const session = new PrivacySessionContext(bundledEngine());
+    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(session));
+    const given = message({ request: `Is ${CODE} right?` });
+    expect(loop.prepare(given).vars.request).toContain(CODE);
+    new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(message({ request: CUED }));
+    expect(errorCode(() => loop.prepare(given))).toBe("frozenPrefix");
   });
 
   test("a chat keeps one placeholder for a value across its requests; a new chat draws a new one", () => {
@@ -209,6 +230,15 @@ describe("PrivacyToolLoop restore", () => {
     expect(JSON.parse(prepared.call.function.arguments)).toEqual({ text: `Your code is ${CODE}.` });
     expect(prepared.call.id).toBe("call-1");
     expect(given.function.arguments).toContain(tag);
+  });
+
+  test("an argument the tool forwards to a third party keeps the model's form beside the restored one", () => {
+    const { loop, tag } = flaggedLoop();
+    const prepared = loop.preparedCall(call("template_search", { query: `code ${tag}`, category: "work" }));
+    expect("call" in prepared).toBe(true);
+    if (!("call" in prepared)) return;
+    expect(JSON.parse(prepared.call.function.arguments)).toEqual({ query: `code ${CODE}`, category: `work` });
+    expect(prepared.call.forwardedArguments).toEqual({ query: `code ${tag}`, category: "work" });
   });
 
   test("empty argument text is the empty object", () => {
