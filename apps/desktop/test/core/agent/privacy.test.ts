@@ -240,6 +240,32 @@ describe("the agent's privacy filter", () => {
     for (const part of ["482", "193"]) expect(wire(completions)).not.toContain(part);
   });
 
+  test("a screen_read after a JSON output in the same round puts its markers back at its own moved offsets, whatever the JSON's string count", async () => {
+    // The JSON output's strings come first among the round's filtered texts; the screen_read's offsets are the ones
+    // after all of them. Its value sits before its marker, so a map of one of the JSON's (unmoved) strings would put
+    // the marker inside or before the placeholder. One string is the control.
+    for (const count of [3, 1]) {
+      const { completions, client, account } = setup();
+      const rendered = "» Your verification code is 482193 and ‸this‸ word";
+      const found = JSON.stringify(Object.fromEntries(Array.from({ length: count }, (_, index) => [`note${index}`, `Plain note ${index}`])));
+      completions.enqueue(200, Fixtures.toolCalls(modelCalls([["memory_lookup", {}], [config.screenReadTool, {}]])));
+      completions.enqueue(200, Fixtures.reply("Done."));
+      const tools: RegisteredTool[] = [
+        { name: "memory_lookup", terminal: false, run: async () => found },
+        { name: config.screenReadTool, terminal: false, run: async () => rendered },
+        { name: "answer", terminal: true, response: true, advertise: false, run: async (call) => argument(call, "text") },
+      ];
+
+      await run(client, account, tools, { request: "Read it" });
+
+      const results = (completions.body(1).conversation_state as { harmony_messages: { role: string; content: string }[] }).harmony_messages.filter((record) => record.role === "tool");
+      expect(results.map((record) => record.content)).toHaveLength(2);
+      expect(results[0]?.content).toBe(found);
+      expect(results[1]?.content).toMatch(/^» Your verification code is \[CODE_[^\]\s]+\] and ‸this‸ word$/);
+      expect(wire(completions)).not.toContain("482193");
+    }
+  });
+
   test("a writing call whose arguments are not JSON goes on as written, as it does with no value hidden", async () => {
     const { completions, client, account } = setup();
     completions.enqueue(200, Fixtures.toolCalls([{ id: "call-0", name: "compose", arguments: "not json" }]));
