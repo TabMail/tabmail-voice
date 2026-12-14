@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import ts from "typescript";
 import { describe, expect, test } from "vitest";
+import vitestConfig from "../../../vitest.config.mts";
 
 /**
  * src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter
@@ -55,6 +56,18 @@ function filesUnder(folder: string): string[] {
     .map(entry => path.relative(MODULE, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
     .sort();
 }
+
+describe("the shared vectors test", () => {
+  // It is JavaScript, so it diffs line for line against the add-on's; it runs only while Vitest's include takes it.
+  test("is collected by the Vitest config; a support module is not (control)", () => {
+    const root = path.resolve(__dirname, "../../..");
+    const collected = new Set(fs.globSync(vitestConfig.test?.include ?? [], { cwd: root }));
+    expect(collected.has("test/core/privacyFilter/privacyFilterVectors.test.js")).toBe(true);
+    const support = fs.readdirSync(path.join(root, "test/support")).filter(file => file.endsWith(".mjs"));
+    expect(support.length).toBeGreaterThan(0);
+    for (const file of support) expect(collected.has(`test/support/${file}`), file).toBe(false);
+  });
+});
 
 describe("the copied privacy filter module", () => {
   test("holds exactly the copied files, none missing and none added", () => {
