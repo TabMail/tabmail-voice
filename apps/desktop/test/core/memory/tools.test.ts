@@ -439,9 +439,26 @@ describe("MemoryTools", () => {
       const content = `[USER]: ${"earlier words ".repeat(10)}\n${cue}\n482193\nthanks`;
       vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:code", content, snippet, dateMs: now - day }]);
       const result = (await run(config.memorySearchTool, { query: "482193" })) as { results: string };
-      for (const mark of ["\u0001", "\u0002"]) expect(result.results).not.toContain(mark);
-      if (plain) expect(result.results).toContain("\n…482193…");
-      else for (const part of ["482", "193"]) expect(result.results).not.toContain(part);
+      // The text after the result's header line (its timestamp can hold any digits).
+      const shown = result.results.split("\n").slice(1).join("\n");
+      for (const mark of ["\u0001", "\u0002"]) expect(shown).not.toContain(mark);
+      if (plain) expect(shown).toBe("…482193…");
+      else for (const part of ["482", "193"]) expect(shown).not.toContain(part);
+    });
+
+    /** The source limit holds for a hit with a snippet too: an exchange of exactly that length shows its snippet,
+     * one unit more is withheld, never handed to the filter. */
+    test.each([
+      [0, false],
+      [1, true],
+    ])("a snippet's exchange %i unit(s) past the filter's source limit is withheld: %s", async (extra, withheld) => {
+      const sources = testRecorder().config.toolSources;
+      const end = " the launch is on Friday";
+      const content = `[USER]: ${"w".repeat(sources.excerptSourceMaximumUnits - "[USER]: ".length - end.length + extra)}${end}`;
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:long", content, snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - day }]);
+      const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
+      const shown = result.results.split("\n").slice(1).join("\n");
+      expect(shown).toBe(withheld ? sources.notes.excerptWithheld : "…the launch is on Friday");
     });
 
     /** A snippet that is not the exchange's text (here marked with brackets, as a helper not asked for marks writes)
@@ -455,8 +472,8 @@ describe("MemoryTools", () => {
     });
 
     /** The filter reads each whole exchange: a code the preview's cut runs through, whose cue is in the preview, and a
-     * personal link the cut runs through, are sent in no part, through a search and through a listing (no query); a
-     * snippet holding only the code is not sent either. A plain exchange's preview is unchanged (control). */
+     * personal link the cut runs through, are sent in no part, through a search (hits with an empty snippet) and through
+     * a listing (no query). A plain exchange's preview is unchanged (control). */
     test.each(["invoice", ""])("a value the preview's cut runs through is sent in no part (query %j)", async (query) => {
       const length = config.memorySearchPreviewLength;
       // `length` UTF-16 units of plain words, then `text`, with `at` in `text` landing on the cut.
@@ -471,7 +488,7 @@ describe("MemoryTools", () => {
         { ...memoryRow("q", "a", now - 3 * day, "plain"), content: plain },
       );
       vi.spyOn(memory, "search").mockImplementation(async () =>
-        memory.rows.map((row) => ({ memId: row.memId, content: row.content, snippet: row.memId === "code" ? "…482193…" : "", dateMs: row.dateMs })),
+        memory.rows.map((row) => ({ memId: row.memId, content: row.content, snippet: "", dateMs: row.dateMs })),
       );
       const result = (await run(config.memorySearchTool, { query })) as { results: string };
       for (const part of ["482", "193", "token=", "Zq7"]) expect(result.results).not.toContain(part);
