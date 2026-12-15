@@ -56,28 +56,60 @@ export class PrivacySessionContext {
   }
 }
 
-/** Where a chain's context comes from, and how its requests are flagged. */
+/** Where a chain's context comes from: an agent chat's. */
 export interface PrivacyScope {
   readonly engine: PrivacyEngine;
   readonly context: PrivacyFilterContext;
-  readonly session: PrivacySessionContext | null;
-  /** Every request carries the flag (a chat), or only one that carries a placeholder. */
-  readonly flagsEveryRequest: boolean;
+  readonly session: PrivacySessionContext;
 }
 
-/** The scopes Voice's requests filter in (privacyLoop.js `PrivacyLoopScope`). */
+/** The scope Voice's tool loops filter in (privacyLoop.js `PrivacyLoopScope`). A dictation's sends filter in
+ * `cleanupPrivacy.ts`; its polish sends as a `PrivacyPreparedRequest`. */
 export const PrivacyLoopScope = Object.freeze({
-  /** A request with its own context, flagged only when it carries a placeholder: a fresh one (the polish), or one
-   * the caller keeps for several requests (a dictation's uploads). */
-  single: (engine: PrivacyEngine, context = new PrivacyFilterContext(engine.config)): PrivacyScope =>
-    Object.freeze({ engine, context, session: null, flagsEveryRequest: false }),
   /** An agent chat's request, on the chat's context; every request is flagged. */
   session: (session: PrivacySessionContext): PrivacyScope =>
-    Object.freeze({ engine: session.engine, context: session.context, session, flagsEveryRequest: true }),
+    Object.freeze({ engine: session.engine, context: session.context, session }),
 });
 
-/** A tool call ready to run, with its arguments as the tool uses them on the device, and beside them, when the chain
- * is flagged, the arguments the tool forwards to a third party as the model wrote them. */
+/** What a request's send reads of its privacy step: whether to flag it, the message to send, and the reply restored. */
+export interface RequestPrivacy {
+  readonly flagged: boolean;
+  prepare(message: CompletionsMessage): CompletionsMessage;
+  restoredReply(text: string): string;
+}
+
+/** A single request whose message its caller filtered and cut itself (a dictation's polish): every send of it (a retry
+ * after a refreshed token too) sends that message, and its reply is restored with what the message carried. */
+export class PrivacyPreparedRequest implements RequestPrivacy {
+  private readonly input: string;
+
+  /** `message` is the request as built, with its real values (what `prepare` is given and the content log shows);
+   * `sent` is it filtered; `restored` reads the reply back, and `flagged` says whether `sent` carries a placeholder. */
+  constructor(
+    message: CompletionsMessage,
+    private readonly sent: CompletionsMessage,
+    private readonly reader: { readonly flagged: boolean; restored(text: string): string },
+  ) {
+    this.input = JSON.stringify(message);
+  }
+
+  get flagged(): boolean {
+    return this.reader.flagged;
+  }
+
+  /** The filtered message; throws `startedChainChanged`, and nothing is sent, when given another message. */
+  prepare(message: CompletionsMessage): CompletionsMessage {
+    if (JSON.stringify(message) !== this.input) throw new PrivacyFilterError("startedChainChanged");
+    return this.sent;
+  }
+
+  restoredReply(text: string): string {
+    return this.reader.restored(text);
+  }
+}
+
+/** A tool call ready to run, with its arguments as the tool uses them on the device, and beside them the arguments
+ * the tool forwards to a third party as the model wrote them. */
 export type PreparedToolCall = ToolCall & { forwardedArguments?: Record<string, unknown> };
 
 /**
@@ -104,9 +136,9 @@ export class PrivacyToolLoop {
     return this.chain !== null;
   }
 
-  /** Whether the chain's requests carry the flag: every one of a chat, else one with a placeholder. */
+  /** A chat's every request carries the flag. */
   get flagged(): boolean {
-    return this.scope.flagsEveryRequest || this.written.size > 0;
+    return true;
   }
 
   /** The message to send (privacyLoop.js `prepare`). The first call filters every variable of `message` (all text; its
@@ -131,7 +163,7 @@ export class PrivacyToolLoop {
     try {
       chain = this.newChain(parts, scanOnly);
     } catch (error) {
-      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound" || this.scope.session === null) throw error;
+      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
       this.context = this.scope.session.renew();
       this.carried = new PrivacyCarried([], this.context);
       chain = this.newChain(parts, scanOnly);
@@ -175,7 +207,7 @@ export class PrivacyToolLoop {
     try {
       result = this.chain.roundParts(parts);
     } catch (error) {
-      if (error instanceof PrivacyFilterError && error.code === "contextBound") this.scope.session?.renew();
+      if (error instanceof PrivacyFilterError && error.code === "contextBound") this.scope.session.renew();
       throw error;
     }
     this.record(result.filtered.written);
@@ -197,12 +229,10 @@ export class PrivacyToolLoop {
 
   /** A tool call ready to run (privacyLoop.js `preparedCall`): `{ call }`, or `{ refused, code }`, the result the
    * model gets in its place (the call is not run) and why (`undecodable`, `privateLink`, `privateName`,
-   * `unavailable`). A flagged chain's call has every string argument restored on a copy, the
-   * arguments a tool forwards to a third party kept as the model wrote them, and a device URL holding a placeholder
-   * refused; empty argument text is the empty object, as the backend reads it. An unflagged chain's call runs as
-   * written. The call as written stays in the conversation state the backend replays. */
+   * `unavailable`). The call has every string argument restored on a copy, the arguments a tool forwards to a third
+   * party kept as the model wrote them, and a device URL holding a placeholder refused; empty argument text is the
+   * empty object, as the backend reads it. The call as written stays in the conversation state the backend replays. */
   preparedCall(call: ToolCall): { call: PreparedToolCall } | { refused: string; code: string } {
-    if (!this.flagged) return { call };
     const toolCalls = this.scope.engine.toolCalls;
     const text = call.function.arguments.trim() === "" ? "{}" : call.function.arguments;
     const prepared = toolCalls.prepare(call.function.name, text, this.carried);
@@ -217,17 +247,15 @@ export class PrivacyToolLoop {
     };
   }
 
-  /** The chain's text answer with its real values back (privacyLoop.js `restored`, a text reader's `assistant`); an
-   * unflagged answer is read as given. Throws `unresolvedAnswer` when it holds a placeholder the chain did not carry. */
+  /** The chain's text answer with its real values back (privacyLoop.js `restored`, a text reader's `assistant`).
+   * Throws `unresolvedAnswer` when it holds a placeholder the chain did not carry. */
   restoredReply(text: string): string {
-    if (!this.flagged) return text;
     return this.scope.engine.restore.restoreText(text, this.carried);
   }
 
   /** A text shown from the stream (a server tool's label) restored, or null when it holds an unresolved match: it is
-   * dropped, not shown (privacyLoop.js `shown`). Unflagged, it is shown as given. */
+   * dropped, not shown (privacyLoop.js `shown`). */
   shown(text: string): string | null {
-    if (!this.flagged) return text;
     try {
       return this.scope.engine.restore.restoreText(text, this.carried);
     } catch {
@@ -242,7 +270,7 @@ export class PrivacyToolLoop {
 }
 
 /** `text` without the screen markers on its focused field's lines, and each marker's offset in what is left. */
-function unmarked(text: string): { text: string; at: number[] } {
+export function unmarked(text: string): { text: string; at: number[] } {
   let plain = "";
   let from = 0;
   const at: number[] = [];

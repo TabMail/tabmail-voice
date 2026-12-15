@@ -20,7 +20,8 @@ export const DictationCleanup = {
   /** The backend prompt, run by the backend in the transcription request, and by the app itself over
    * a long dictation's joined text (`POST /completions/chat`, its `dictation` variable). */
   prompt: "system_prompt_dictate_cleanup",
-  /** The cleanup's variables, sent with the recording. Anything not known is sent empty; the prompt
+  /** The cleanup's variables, as real values (the content log and the polish's message as built; what is sent is
+   * `filteredDictation`'s). Anything not known is sent empty; the prompt
    * reads an empty field as unknown. */
   variables(context: ScreenContext | null, dictionary: readonly string[]): CleanupVariables {
     return {
@@ -107,12 +108,13 @@ const characters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** The screen within `config.cleanupContextBefore` before the caret and `config.cleanupContextAfter`
  * after it, cut between characters: the paragraph the dictation lands in and what is around it, with
- * one inserted caret marker where the dictation goes. Empty without a screen read or an exact terminal caret. */
+ * one inserted caret marker where the dictation goes. Empty without a screen read or an exact terminal caret.
+ * Real values: what the uploads and the polish send is `filteredDictation`'s (cleanupPrivacy.ts). */
 export function textAroundCaret(context: ScreenContext | null): string {
-  if (context === null) return "";
-  const placed = context.terminalViewport === undefined ? placeCaret(context) : placeTerminalCaret(context.terminalViewport);
+  const placed = placedScreen(context);
   if (placed === null) return "";
-  const { text, caret } = placed;
+  const { text: plain, caret } = removedSpans(placed.text, placed.caret, placed.selection);
+  const text = plain.slice(0, caret) + caretMarker + plain.slice(caret);
   const segments = characters.segment(text);
   const start = caret <= config.cleanupContextBefore ? 0 : (segments.containing(caret - config.cleanupContextBefore)?.index ?? 0);
   const afterCaret = caret + caretMarker.length + config.cleanupContextAfter;
@@ -120,9 +122,38 @@ export function textAroundCaret(context: ScreenContext | null): string {
   return text.slice(start, end);
 }
 
+/** A span of a text: `[start, end)` in UTF-16 units. */
+export interface Span {
+  start: number;
+  end: number;
+}
+
+/** The screen the cleanup reads, before its selection is left out: the text with no caret or selection marker, the
+ * caret's offset in it, and the selected spans (the dictation replaces them, owner 2026-09-28), which the text still
+ * holds so a value running across a selection's edge is seen whole (`filteredDictation`). Null without a
+ * screen read or an exact terminal caret. */
+export function placedScreen(context: ScreenContext | null): { text: string; caret: number; selection: Span[] } | null {
+  if (context === null) return null;
+  return context.terminalViewport === undefined ? placeCaret(context) : placeTerminalCaret(context.terminalViewport);
+}
+
+/** `text` without `spans` (in order, not overlapping), and the caret moved with it: to a span's start when inside it. */
+export function removedSpans(text: string, caret: number, spans: readonly Span[]): { text: string; caret: number } {
+  let kept = "";
+  let from = 0;
+  let moved = caret;
+  for (const span of spans) {
+    kept += text.slice(from, span.start);
+    moved -= Math.max(0, Math.min(caret, span.end) - Math.min(caret, span.start));
+    from = span.end;
+  }
+  return { text: kept + text.slice(from), caret: moved };
+}
+
 /** A typed terminal anchor is authoritative. Unavailable means no around-caret
- * context; the complete safe viewport remains available for Answer and debug. */
-function placeTerminalCaret(viewport: TerminalViewport): { text: string; caret: number } | null {
+ * context; the complete safe viewport remains available for Answer and debug. The selection's
+ * ranges, when complete, are the spans the dictation replaces. */
+function placeTerminalCaret(viewport: TerminalViewport): { text: string; caret: number; selection: Span[] } | null {
   if (viewport.caret.status !== "exact") return null;
   const rendered = viewport.renderedText;
   const at = viewport.caret.renderedOffset;
@@ -139,38 +170,40 @@ function placeTerminalCaret(viewport: TerminalViewport): { text: string; caret: 
       || rendered.slice(run.renderedOffset, run.renderedOffset + run.text.length) !== run.text) return null;
   const ranges = viewport.selectionComplete && surface?.selection.complete === true ? surface.selection.ranges : [];
   let sourceOffset = 0;
-  let caret = at;
-  let text = "";
+  const selection: Span[] = [];
   for (const range of ranges) {
     const start = range.renderedStart;
     const end = range.renderedEnd;
     if (range.redacted || !boundary(start) || !boundary(end) || start < sourceOffset || end < start) return null;
-    text += rendered.slice(sourceOffset, start);
-    caret -= Math.max(0, Math.min(at, end) - Math.min(at, start));
+    selection.push({ start, end });
     sourceOffset = end;
   }
-  text += rendered.slice(sourceOffset);
-  return { text: text.slice(0, caret) + caretMarker + text.slice(caret), caret };
+  return { text: rendered, caret: at, selection };
 }
 
 /**
- * The screen with one caret marker where the dictation goes, and where it is. A selection is left
- * out: the dictation replaces it (owner, 2026-09-28). The caret is, in order:
+ * The screen with no marker, where the dictation goes in it, and the selection the dictation replaces (owner,
+ * 2026-09-28), still in the text. The caret is, in order:
  * - the helper's marker on the focused field's lines;
  * - else, when the helper placed none (a terminal without tmux, a focused element that is
  *   no field, or a walk that stopped before the field), on the caret's line as the helper read it around the caret, selection included as the
- *   screen still shows it, found on screen as whole field lines (`> `), the last such; the selection
- *   is then cut from the screen;
+ *   screen still shows it, found on screen as whole field lines (`> `), the last such;
  * - else, after the screen, the field as the helper read it around the caret, as a focused field.
  */
-function placeCaret(context: ScreenContext): { text: string; caret: number } {
+function placeCaret(context: ScreenContext): { text: string; caret: number; selection: Span[] } {
   const rendered = context.renderedText;
-  const marked = markerIndex(rendered);
-  if (marked !== -1) {
-    // The helper brackets a selection with a marker on each side; keep the first.
-    const selection = context.selectedText === "" ? 0 : focusedLines(context.selectedText).length - focusedLinePrefix.length + caretMarker.length;
+  const markers = screenMarkerOffsets(rendered);
+  const marked = markers[0];
+  if (marked !== undefined) {
+    // The helper brackets a selection with a marker on each side: both are taken out (a marker after
+    // them is the field's own text), and the selection is what lay between them.
+    const selection = context.selectedText === "" ? 0 : focusedLines(context.selectedText).length - focusedLinePrefix.length;
+    const after = marked + caretMarker.length;
+    const text = selection === 0
+      ? rendered.slice(0, marked) + rendered.slice(after)
+      : rendered.slice(0, marked) + rendered.slice(after, after + selection) + rendered.slice(after + selection + caretMarker.length);
     log.debug("DictationCleanup: caret marked on screen");
-    return { text: rendered.slice(0, marked + caretMarker.length) + rendered.slice(marked + caretMarker.length + selection), caret: marked };
+    return { text, caret: marked, selection: selection === 0 ? [] : [{ start: marked, end: marked + selection }] };
   }
   // The caret's lines as the screen shows them, the selection still there, whatever ends them.
   const before = context.textBeforeCaret.split(/\r?\n/).at(-1) ?? "";
@@ -179,11 +212,13 @@ function placeCaret(context: ScreenContext): { text: string; caret: number } {
   const found = shown.trim() === "" ? null : fieldLinesSpan(rendered, shown.split(/\r?\n/), before.length, context.selectedText);
   if (found !== null) {
     log.debug("DictationCleanup: caret's line found on screen");
-    return { text: rendered.slice(0, found.caret) + caretMarker + rendered.slice(found.end), caret: found.caret };
+    return { text: rendered, caret: found.caret, selection: found.end === found.caret ? [] : [{ start: found.caret, end: found.end }] };
   }
   const head = rendered === "" ? "" : `${rendered}\n`;
   log.debug("DictationCleanup: caret's field added after the screen");
-  return { text: head + focusedLines(`${context.textBeforeCaret}${caretMarker}${context.textAfterCaret}`), caret: head.length + focusedLines(context.textBeforeCaret).length };
+  const caret = head.length + focusedLines(context.textBeforeCaret).length;
+  const end = head.length + focusedLines(`${context.textBeforeCaret}${context.selectedText}`).length;
+  return { text: head + focusedLines(`${context.textBeforeCaret}${context.selectedText}${context.textAfterCaret}`), caret, selection: end === caret ? [] : [{ start: caret, end }] };
 }
 
 /** Where the caret goes, and where the selection after it ends, on the last run of field lines (`> `)
@@ -218,8 +253,3 @@ function focusedLines(text: string): string {
   return text.split(lineBreak).map((line) => `${focusedLinePrefix}${line}`).join("\n");
 }
 
-/** Where the caret marker is on the focused field's lines, or -1: a marker elsewhere is the page's
- * own text. */
-function markerIndex(rendered: string): number {
-  return screenMarkerOffsets(rendered)[0] ?? -1;
-}

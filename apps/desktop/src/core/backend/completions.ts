@@ -8,7 +8,7 @@ import { BackendError, errorCode } from "./errors.js";
 import { BackendLog, type HTTPRequest, type HTTPTransport, joinURL, requestHeaders } from "./http.js";
 import { elapsed, log } from "../log.js";
 import { charCount } from "../util/text.js";
-import { FLAG_KEY, type PrivacyToolLoop } from "../privacyFilter/loop.js";
+import { FLAG_KEY, type PrivacyToolLoop, type RequestPrivacy } from "../privacyFilter/loop.js";
 
 /** A message naming a backend prompt: `content` is the prompt's name and `vars` its template
  * variables, flattened into top-level JSON keys beside `role` and `content` (as on iOS). */
@@ -86,7 +86,7 @@ export class CompletionsClient {
 
   /** A prompt that calls no tools: its reply restored, or a `PrivacyFilterError` when a placeholder in it is not one
    * the request carried. */
-  async complete(message: CompletionsMessage, privacy: PrivacyToolLoop, accessToken: string, signal?: AbortSignal): Promise<string> {
+  async complete(message: CompletionsMessage, privacy: RequestPrivacy, accessToken: string, signal?: AbortSignal): Promise<string> {
     const { reply, status } = await this.send(message, privacy, accessToken, signal, { disable_tools: true });
     if (typeof reply.assistant !== "string") throw new BackendError("failed", status);
     return privacy.restoredReply(reply.assistant);
@@ -135,7 +135,7 @@ export class CompletionsClient {
    * which carries no error, and the HTTP status. `onEvent` hears each event as it arrives. */
   private async send(
     message: CompletionsMessage,
-    privacy: PrivacyToolLoop,
+    privacy: RequestPrivacy,
     accessToken: string,
     signal: AbortSignal | undefined,
     fields: Record<string, unknown>,

@@ -6,7 +6,9 @@ import { afterAll, describe, expect, test } from "vitest";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { DesktopAgent } from "../../../src/core/agent/requests.js";
+import { filteredDictation, filteredFitting, scanText } from "../../../src/core/dictation/cleanupPrivacy.js";
 import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+import { PrivacyExchange, TEXT_READER } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import { screen } from "../../support/screens.js";
 
 // The privacy filter's cost on the main process, where `src/core` runs: the largest screen reads the helper returns
@@ -94,4 +96,20 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
     if (!withinBudget(`${name}, sequence round`, () => loop.round([rendered], loop.recorder(), [0]))) return;
     withinBudget(`${name}, sequence resend`, () => loop.prepare(message, [], ["screen_text"]));
   }, TEST_TIMEOUT_MS);
+
+  // A dictation's upload as `prepareUpload` builds it: the cleanup's fields and vocabulary, with the shown read and
+  // the whole window as scan-only texts (a read past the bound left out, `filteredFitting`), with and without a
+  // selection; then its long dictation's polish, a fresh context over the reads the upload kept.
+  test.each(screens)("%s through a dictation's upload and polish", (name, rendered) => {
+    for (const [label, focused, selectedText] of [["upload", "» Reply: ‸", ""], ["upload with a selection", "» Reply ‸hi‸ there", "hi"]] as const) {
+      const shown = screen({ appName: "Example Notes", windowTitle: "Notes", renderedText: `${rendered}\n${focused}`, selectedText });
+      const reads = [scanText(shown), scanText(screen({ appName: "Example Notes", windowTitle: "Notes", renderedText: rendered }))];
+      const inputs = { cleanup: { context: shown, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora", "Brevalle"] };
+      let scanOnly: readonly string[] = [];
+      if (!withinBudget(`${name}, dictation ${label}`, () => {
+        scanOnly = filteredFitting(inputs, bundledEngine(), [reads, reads.slice(0, 1), []]).scanOnly;
+      })) continue;
+      withinBudget(`${name}, dictation polish after the ${label}`, () => filteredDictation(inputs, new PrivacyExchange(TEXT_READER, bundledEngine(), [...scanOnly]), "Part zero. Part one."));
+    }
+  }, 2 * TEST_TIMEOUT_MS);
 });

@@ -3,6 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { createServer } from "node:http";
+import { PrivacyExchange } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
+import { PrivacyFilterError } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { AccountModel } from "../../../src/core/backend/account.js";
@@ -575,6 +577,54 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(cleanupVars(0)).toEqual({ app_name: "", web_host: "", terminal_program: "", window_title: "", screen_text: "", dictionary: "Xyvora" });
   });
 
+  /** Every upload is filtered (ADR-DESK-008, amended 2026-12-14): a value cued on the screen goes as a
+   * placeholder in the cleanup and the request is flagged; a cleaned text holding a placeholder is no
+   * cleanup, so the transcript is pasted as heard and the dictation does not fail. */
+  test.each([
+    { cleanedHolds: false, expected: cleaned },
+    { cleanedHolds: true, expected: transcript },
+  ])("a dictation with a secret on screen sends it as a placeholder (cleaned text holds one: $cleanedHolds)", async ({ cleanedHolds, expected }) => {
+    prefs.value = { ...defaultSettings(), dictionary: { typed: ["482193", "Xyvora"], learned: [] } };
+    let placeholder = "";
+    transcription.gate = () => {
+      placeholder = /\[CODE_[^\]\s]+\]/.exec(String(cleanupVars(0)?.screen_text))?.[0] ?? "";
+      transcription.enqueue(200, { text: transcript, cleaned_text: cleanedHolds ? `${cleaned} ${placeholder}` : cleaned });
+      return Promise.resolve();
+    };
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "Code 482193", renderedText: "Your verification code is 482193.\n» Reply: ‸" });
+
+    await holdAndRelease(controller);
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    expect(pastes).toEqual([expected]);
+    expect(transcription.requests[0]?.body).not.toContain("482193");
+    expect(placeholder).not.toBe("");
+    expect(cleanupVars(0)?.window_title).toBe(`Code ${placeholder}`);
+    expect(cleanupVars(0)?.dictionary).toBe("Xyvora");
+    expect(transcription.body(0).redacted_placeholders).toBe(true);
+  });
+
+  /** A filter failure fails the upload like any failed upload: nothing is sent. */
+  test("a dictation whose upload cannot be filtered sends nothing and fails", async () => {
+    const original = PrivacyExchange.prototype.filtered;
+    PrivacyExchange.prototype.filtered = () => {
+      throw new PrivacyFilterError("contextBound");
+    };
+    try {
+      const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+      controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: "» ‸" });
+      await holdAndRelease(controller);
+      expect(await eventually(() => controller.phase.kind === "failed")).toBe(true);
+      // The plain failed line, never the filter's code.
+      expect(controller.phase).toEqual(failed("Dictation failed. Please try again."));
+      expect(transcription.requests).toHaveLength(0);
+      expect(pastes).toEqual([]);
+    } finally {
+      PrivacyExchange.prototype.filtered = original;
+    }
+  });
+
   test("sends the screen's names and terms after the dictionary", async () => {
     prefs.value = { ...defaultSettings(), dictionary: { typed: ["Xyvora"], learned: [] } };
     transcription.enqueue(200, cleanedReply);
@@ -667,6 +717,144 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(windows).toEqual(whole === null ? [] : [whole]);
       expect(transcription.body(0).vocabulary).toEqual(["Xyvora", "Brevalle", "회의는", "Kaelthorne", "TabMail"]);
     });
+  });
+
+  /** Every read the dictation took text from is scanned for values to hide (ADR-DESK-008, amended 2026-12-14), in
+   * every mode: a term that is a value cued on the screen, in the whole window or the window title is never sent, nor
+   * one the caret marker splits; other terms still go. */
+  describe.each<[string, DictationMode, boolean]>([
+    ["dictation with the cleanup", "dictation", true],
+    ["dictation without the cleanup", "dictation", false],
+    ["agent mode", "agent", true],
+  ])("%s", (_, mode, smartDictation) => {
+    test.each<[string, { title: string; shown: string; whole: string | null }]>([
+      ["cued on the screen", { title: "notes", shown: "Password: KxmQpLzwRtYv\nask Xyvora", whole: null }],
+      ["cued only in the whole window", { title: "notes", shown: "KxmQpLzwRtYv\nask Xyvora", whole: "Password: KxmQpLzwRtYv" }],
+      ["cued only in the window title", { title: "Password: KxmQpLzwRtYv", shown: "ask Xyvora", whole: null }],
+      ["split by the caret on the focused line", { title: "notes", shown: "ask Xyvora\n» Password: Kxm‸QpLzwRtYv", whole: null }],
+    ])("sends no term that is a value %s", async (_, { title, shown, whole }) => {
+      prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"] };
+      transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
+      if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
+      const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+      controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: title, renderedText: shown });
+      controller.captureWindow = whole === null ? undefined : async () => blankScreen({ appName: "Example Chat", windowTitle: title, renderedText: whole });
+
+      await holdAndRelease(controller, mode);
+
+      expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+      const vocabulary = transcription.body(0).vocabulary as string[];
+      expect(vocabulary).toContain("Xyvora");
+      expect(vocabulary.filter((term) => /Kxm|QpLz/.test(term))).toEqual([]);
+      expect(transcription.requests[0]?.body).not.toContain("QpLzwRtYv");
+      // The agent's message too: the screen it sends holds the password bare where its cue is elsewhere.
+      expect(completions.requests).toHaveLength(mode === "agent" ? 1 : 0);
+      for (const sent of completions.requests) expect(sent.body).not.toContain("QpLzwRtYv");
+    });
+  });
+
+  /** A terminal is scanned around its cursor (usually at the bottom of a long viewport): a cued password beside the
+   * cursor is never a term, in every mode; a term far above it, read but not scanned, still goes (control). */
+  describe.each<[string, DictationMode, boolean]>([
+    ["dictation with the cleanup", "dictation", true],
+    ["dictation without the cleanup", "dictation", false],
+    ["agent mode", "agent", true],
+  ])("%s in a terminal", (_, mode, smartDictation) => {
+    test("sends no term that is a value cued beside the cursor", async () => {
+      prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"] };
+      transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
+      if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
+      const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+      const rendered = `ask Quillon ${"word ".repeat(2 * config.cleanupContextBefore)}\nPassword: KxmQpLzwRtYv\n$ `;
+      const run = { id: 1, text: rendered, connected: false, complete: true, renderedOffset: 0 };
+      controller.captureContext = async () => blankScreen({
+        appName: "Example Terminal",
+        windowTitle: "shell",
+        renderedText: rendered,
+        terminalViewport: {
+          renderedText: rendered,
+          complete: true,
+          caret: { status: "exact", surface: 1, run: 1, offset: rendered.length, renderedOffset: rendered.length },
+          selectedText: "",
+          selectionComplete: true,
+          surfaces: [{ id: 1, frame: [0, 0, 100, 20], runs: [run], selection: { complete: true, ranges: [] } }],
+        },
+      } as Partial<ScreenContext>);
+
+      await holdAndRelease(controller, mode);
+
+      expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+      const vocabulary = transcription.body(0).vocabulary as string[];
+      expect(vocabulary).toContain("Quillon");
+      expect(vocabulary.filter((term) => /Kxm|QpLz/.test(term))).toEqual([]);
+      for (const sent of [...transcription.requests, ...completions.requests]) expect(sent.body).not.toContain("QpLzwRtYv");
+    });
+  });
+
+  /** Each dictation filters with a context of its own: the next one hides the same value under a new placeholder. */
+  test("the next dictation hides the same value with a new placeholder", async () => {
+    prefs.value = { ...defaultSettings(), smartDictation: true };
+    transcription.enqueue(200, cleanedReply);
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Notes", windowTitle: "notes", renderedText: "» Your verification code is 482193. ‸" });
+
+    await holdAndRelease(controller);
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    await holdAndRelease(controller);
+    expect(await eventually(() => pastes.length === 2 && settled(controller))).toBe(true);
+
+    const placeholderOf = (index: number) => {
+      const found = String((transcription.body(index).cleanup as Record<string, unknown> | undefined)?.screen_text).match(/\[CODE_[^\]\s]+\]/g) ?? [];
+      expect(found).toHaveLength(1);
+      return found[0];
+    };
+    expect(placeholderOf(1)).not.toBe(placeholderOf(0));
+  });
+
+  /** A huge whole window is read only around its end (it has no marker), so a dictation that worked before the
+   * filter still works; the screen's other terms still go. */
+  test("a dictation over a huge window with Smart Dictation off still dictates", async () => {
+    prefs.value = { ...defaultSettings(), smartDictation: false };
+    transcription.enqueue(200, { text: transcript });
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "ask Xyvora" });
+    controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n") });
+
+    await holdAndRelease(controller);
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    expect(pastes).toEqual([transcript]);
+    expect(transcription.requests).toHaveLength(1);
+    expect(transcription.body(0).vocabulary).toContain("Xyvora");
+  });
+
+  /** A scan-only read the filter refuses at its bound is left out, the whole window first, and the dictation still
+   * sends, filtered; the shown read is still scanned. */
+  test("an upload over the filter's bound drops the whole window from the scan and still sends", async () => {
+    prefs.value = { ...defaultSettings(), smartDictation: false };
+    transcription.enqueue(200, { text: transcript });
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "Password: KxmQpLzwRtYv\nask Xyvora" });
+    controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "the whole window" });
+    const scans: number[] = [];
+    const original = PrivacyExchange.prototype.filtered;
+    try {
+      PrivacyExchange.prototype.filtered = function (this: PrivacyExchange, texts: string[]) {
+        scans.push(this.scanOnly.length);
+        if (scans.length === 1) throw new PrivacyFilterError("contextBound");
+        return original.call(this, texts);
+      };
+      await holdAndRelease(controller);
+      expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    } finally {
+      PrivacyExchange.prototype.filtered = original;
+    }
+    expect(scans).toEqual([2, 1]);
+    expect(pastes).toEqual([transcript]);
+    const vocabulary = transcription.body(0).vocabulary as string[];
+    expect(vocabulary).toContain("Xyvora");
+    expect(vocabulary.filter((term) => /Kxm|QpLz/.test(term))).toEqual([]);
   });
 
   /** With the screen not read, the word list is not asked about it: the dictation sends the user's
@@ -6642,6 +6830,23 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(tool.runs).toEqual([{ title: "Launch review", day: "friday" }]);
           });
 
+          /** The answer's upload is filtered too: a dictionary term the filter would hide is left out of its
+           * vocabulary, and the other terms go. */
+          test("the answer's vocabulary leaves out a term that is a value", async () => {
+            const link = "https://example.com/reset?token=Ab12Cd34Ef56Gh78";
+            prefs.value = { ...prefs.value, dictionary: { typed: ["Xyvora", link], learned: [] } };
+            const tool = Object.assign(new FakeLoopTool(), { question: confirmationQuestion });
+            const { controller, done } = await ask([tool], [calling(sameCall), calling(confirming), reply(answer)]);
+            expect(await eventually(() => controller.chat?.confirmation === confirmationQuestion)).toBe(true);
+
+            await sayAloud(controller, "Yes, add Xyvora.");
+            await done;
+
+            expect(transcription.requests).toHaveLength(2);
+            expect(transcription.body(1).vocabulary).toEqual(["Xyvora"]);
+            expect(transcription.requests[1]?.body).not.toContain("Ab12Cd34");
+          });
+
           /** The words answered aloud are user content: only the debug log's content entries carry them,
            * never an error, which reaches stderr in every build, nor the debug log's other entries. */
           test.each([false, true])("the answer aloud is logged only as content (debug build: %s)", async (isDebugBuild) => {
@@ -9343,6 +9548,112 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(backend.sent).toHaveLength(3);
       expect(backend.sent.map((sent) => sent.body.cleanup)).toEqual([undefined, undefined, undefined]);
       expect(completions.requests).toHaveLength(0);
+    });
+
+    /** The polish is filtered with its own context (a value its text holds goes as a placeholder, and the
+     * request is flagged), and its reply restored: one holding a placeholder it did not carry is never
+     * pasted, and the chunks' cleanups are. */
+    test.each([
+      { outcome: "restored", answer: (placeholder: string) => `Code: ${placeholder}`, pasted: "Code: 482193" },
+      { outcome: "unrestorable", answer: (placeholder: string) => `Code: ${placeholder === "[CODE_zz9qk]" ? "[CODE_zz9qj]" : "[CODE_zz9qk]"}`, pasted: "Your verification code is 482193. Part 1. Part 2." },
+    ])("a polish whose reply is $outcome pastes what it should", async ({ answer, pasted }) => {
+      const backend = new ChunkBackend((chunk) => (chunk === 0 ? { status: 200, body: { text: "raw 0", cleaned_text: "Your verification code is 482193." } } : part(chunk)));
+      let placeholder = "";
+      completions.gate = () => {
+        placeholder = /\[CODE_[^\]\s]+\]/.exec(String(completions.message(0)?.dictation))?.[0] ?? "";
+        completions.enqueue(200, reply(answer(placeholder)));
+        return Promise.resolve();
+      };
+      const { controller, capture, pastes } = makeLong(backend);
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+
+      expect(await eventually(() => settled(controller))).toBe(true);
+      expect(completions.requests).toHaveLength(1);
+      expect(completions.requests[0]?.body).not.toContain("482193");
+      expect(placeholder).not.toBe("");
+      expect(completions.body(0).redacted_placeholders).toBe(true);
+      expect(pastes).toEqual([pasted]);
+    });
+
+    /** A polish that carried no placeholder reads its reply as given: placeholder-shaped text in it is the reply's own
+     * and is pasted, never refused. */
+    test("an unflagged polish pastes its reply as returned", async () => {
+      const backend = new ChunkBackend(part);
+      completions.enqueue(200, reply("Ticket [CODE_zz9qk] noted."));
+      const { controller, capture, pastes } = makeLong(backend);
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+
+      expect(await eventually(() => settled(controller))).toBe(true);
+      expect(completions.requests).toHaveLength(1);
+      expect(completions.body(0).redacted_placeholders).toBeUndefined();
+      expect(pastes).toEqual(["Ticket [CODE_zz9qk] noted."]);
+    });
+
+    /** One dictation filters its upload once: every chunk carries the same filtered fields, the same tag for a value. */
+    test("every chunk carries the same filtered cleanup", async () => {
+      const backend = new ChunkBackend(part);
+      completions.enqueue(200, reply("Polished."));
+      const { controller, capture } = makeLong(backend);
+      controller.captureContext = async () => blankScreen({ appName: "Example Notes", renderedText: `${"Your verification code is 482193."}\n» Reply: ‸` });
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+      expect(await eventually(() => settled(controller))).toBe(true);
+
+      const cleanups = backend.sent.map((sent) => JSON.stringify(sent.body.cleanup));
+      expect(cleanups.length).toBeGreaterThanOrEqual(2);
+      expect(cleanups[0]).toMatch(/\[CODE_[^\]\s]+\]/);
+      expect(cleanups[0]).not.toContain("482193");
+      expect(new Set(cleanups).size).toBe(1);
+      expect(backend.sent.every((sent) => sent.body.redacted_placeholders === true)).toBe(true);
+    });
+
+    /** The polish scans the same reads as the upload: a value bare in its screen text, cued only in the whole window,
+     * is hidden there too. */
+    test("the polish hides a value cued only in the whole window", async () => {
+      completions.enqueue(200, reply("Polished."));
+      const backend = new ChunkBackend(part);
+      const { controller, capture } = makeLong(backend);
+      controller.captureContext = async () => blankScreen({ appName: "Example Notes", renderedText: "» note KxmQpLzwRtYv ‸" });
+      controller.captureWindow = async () => blankScreen({ appName: "Example Notes", renderedText: "Password: KxmQpLzwRtYv" });
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+      expect(await eventually(() => settled(controller))).toBe(true);
+
+      expect(completions.requests).toHaveLength(1);
+      expect(completions.requests[0]?.body).not.toContain("QpLzwRtYv");
+      expect(String(completions.message(0)?.screen_text)).toMatch(/\[PASSWORD_[^\]\s]+\]/);
+      expect(backend.sent.some((sent) => JSON.stringify(sent.body).includes("QpLzwRtYv"))).toBe(false);
+    });
+
+    /** A polish that cannot be filtered is not sent: the chunks' cleanups are pasted. */
+    test("a polish the filter refuses sends nothing and pastes the chunks' cleanups", async () => {
+      const backend = new ChunkBackend(part);
+      const { controller, capture, pastes } = makeLong(backend);
+      const original = PrivacyExchange.prototype.filtered;
+      try {
+        await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+        expect(await eventually(() => backend.chunks === 2)).toBe(true);
+        PrivacyExchange.prototype.filtered = () => {
+          throw new PrivacyFilterError("tagDrawExhausted");
+        };
+        controller.handle("finish");
+        expect(await eventually(() => settled(controller))).toBe(true);
+      } finally {
+        PrivacyExchange.prototype.filtered = original;
+      }
+      expect(completions.requests).toHaveLength(0);
+      expect(pastes).toEqual(["Part 0. Part 1. Part 2."]);
+      expect(controller.phase).toEqual(idle);
     });
 
     /** The polish is only if time permits: one that fails, comes back empty or takes longer than
