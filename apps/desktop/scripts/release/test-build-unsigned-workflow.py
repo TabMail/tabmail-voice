@@ -317,7 +317,8 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
     def test_pull_requests_run_the_checks_job_step_for_step_on_the_same_toolchain(self):
         # A Mac with newer tools can pass what the pinned ones fail (Xcode 26.5's SDK imports AVFAudio's converter input
         # block as @Sendable, Xcode 27's does not), so pull requests run this job as it is, on the same pins; a green run
-        # there is the proof scripts/release-checks.py asks for. Only the checkout's name and the tag check differ.
+        # there stands in for checks run locally on other tool versions. Only the checkout's name and the tag check
+        # differ.
         pr_lines = lines(PR_CHECKS.read_text(encoding="utf-8"))
         theirs, ours = jobs(pr_lines)["release-checks"], self.jobs["checks"]
         self.assertEqual(ours[0], "    needs: check-tag")

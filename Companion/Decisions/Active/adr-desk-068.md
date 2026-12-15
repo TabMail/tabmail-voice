@@ -26,6 +26,10 @@ an unrecorded ref cannot be checked against the source by anyone else.
   - `verify-pdf.cjs`: the packaged PDF reader, run on the app's resources by the app's own Electron.
     Every pull request runs its cases too, on a build that is not packaged (`pr-checks.yml`,
     `--unpackaged`: the main code and the macOS helper); only the package's file list waits for release.
+  - Every pull request also runs the tag build's `checks` job step for step (`pr-checks.yml` `release-checks`,
+    kept identical by `test-build-unsigned-workflow.py`) on the same pinned Node, Xcode and rustc (2026-12-15):
+    v0.7.2's tag build was the first to compile the microphone kit on Xcode 26.5, whose SDK imports AVFAudio's
+    converter input block as `@Sendable` where Xcode 27's does not, and it failed there.
   - `linux/package.sh` builds the `.deb` and the AppImage from the checkout at the tag's commit, and
     `linux/verify.py` checks them against the build (the payload, the apt source and keys as
     conffiles, no world-writable file, the AppImage's static runtime and block map, its update
