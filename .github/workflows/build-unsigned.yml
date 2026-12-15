@@ -101,10 +101,15 @@ jobs:
             exit 1
           }
 
-      - name: Install the locked dependencies
+      - name: Install the locked dependencies and Electron
         shell: bash
         working-directory: apps/desktop
-        run: npx --yes npm@11.19.1 ci
+        # Electron 45 downloads its runtime only through install.js or at first launch, not at npm ci; the app's
+        # packaging test and the macOS package read node_modules/electron/dist (electron-builder.json mac.extraResources).
+        run: |
+          set -euo pipefail
+          npx --yes npm@11.19.1 ci
+          node node_modules/electron/install.js
 
       - name: Run the app's checks
         shell: bash
@@ -171,10 +176,15 @@ jobs:
             exit 1
           }
 
-      - name: Install the locked dependencies
+      - name: Install the locked dependencies and Electron
         shell: bash
         working-directory: apps/desktop
-        run: npx --yes npm@11.19.1 ci
+        # Electron 45 downloads its runtime only through install.js or at first launch, not at npm ci; the app's
+        # packaging test and the macOS package read node_modules/electron/dist (electron-builder.json mac.extraResources).
+        run: |
+          set -euo pipefail
+          npx --yes npm@11.19.1 ci
+          node node_modules/electron/install.js
 
       - name: Build, check and pack the arm64 app
         shell: bash

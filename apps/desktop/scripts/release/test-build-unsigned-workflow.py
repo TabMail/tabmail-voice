@@ -307,6 +307,12 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
             in_order(self, self.job_text[name], "Check the toolchain", "npx --yes npm@11.19.1 ci")
         self.assertEqual(self.body.count("npm install"), 0)
 
+    def test_the_jobs_that_read_electrons_runtime_install_it_after_the_lockfile(self):
+        # Electron 45 no longer downloads its runtime at npm ci. The checks job's packaging test and the macOS package
+        # (electron-builder.json mac.extraResources) read node_modules/electron/dist, so both jobs install it first.
+        for name in ("checks", "build-macos"):
+            in_order(self, self.job_text[name], "npx --yes npm@11.19.1 ci", "node node_modules/electron/install.js")
+
     def test_signing_notarization_and_publishing_are_off_in_every_build(self):
         self.assertIn('  CSC_IDENTITY_AUTO_DISCOVERY: "false"', self.lines)
         builds = re.findall(r"[^\n]*npm run dist[^\n]*", self.body)
