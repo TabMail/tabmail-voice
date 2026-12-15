@@ -105,8 +105,10 @@ export const DesktopAgent = {
     let state: unknown;
     let round = 0;
     let held: { call: ToolCall; round: number } | undefined;
+    // A terminal call and the reply go to the user, not to the model: their recorder is never split, and no tool that
+    // records runs there.
     const finish = async (call: ToolCall, called: number): Promise<AgentOutcome> => {
-      const execution = await tools.execute(call, called);
+      const execution = await tools.execute(call, called, privacy.recorder());
       signal?.throwIfAborted();
       return { tool: execution.tool, text: execution.text };
     };
@@ -120,7 +122,7 @@ export const DesktopAgent = {
         if (held !== undefined) return finish(held.call, held.round);
         const text = trimWhitespace(privacy.restoredReply(result.text));
         if (text === "") throw new AgentError("noText");
-        const reply = await tools.respond(text, round);
+        const reply = await tools.respond(text, round, privacy.recorder());
         signal?.throwIfAborted();
         return { tool: reply.tool, text: reply.text };
       }
@@ -148,19 +150,21 @@ export const DesktopAgent = {
       if (!Array.isArray(fields.harmony_messages)) throw new BackendError("invalidResponse");
       const added: unknown[] = [...fields.harmony_messages];
       const outputs: string[] = [];
+      // The round's recorder: the cuts and excerpts its tools record are resolved in the round's one filter call.
+      const recorder = privacy.recorder();
       for (const { call, ready } of prepared) {
         signal?.throwIfAborted();
         let output: string;
         if (isTerminal(call)) output = config.agentWritingHeld;
         else if ("refused" in ready) output = ready.refused;
-        else output = (await tools.execute(ready.call, called)).text;
+        else output = (await tools.execute(ready.call, called, recorder)).text;
         signal?.throwIfAborted();
         outputs.push(output);
       }
       // The round's outputs filtered together, in one call, as the model will read them.
       // `screen_read` returns the screen render, markers and all.
       const marked = prepared.flatMap(({ call }, index) => (call.function.name === config.screenReadTool ? [index] : []));
-      const filtered = privacy.round(outputs, privacy.recorder(), marked);
+      const filtered = privacy.round(outputs, recorder, marked);
       prepared.forEach(({ call }, index) => added.push({ role: "tool", content: filtered[index], tool_call_id: call.id }));
       state = { ...fields, harmony_messages: added, current_round: round };
     }

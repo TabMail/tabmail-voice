@@ -40,6 +40,7 @@ import { screen as blankScreen } from "../../support/screens.js";
 import { decodeFLAC } from "../../support/flacDecoder.js";
 import { CountingCapture, deferred, eventually, Fixtures, loggedContent, signedIn, StubTransport, tone } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
+import type { PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 
 /** The knowledge base a new install holds: the catalog's defaults (DS-DEFAULT). */
 const defaultKnowledgeBase = defaultCatalog.defaults
@@ -5638,6 +5639,20 @@ describe("DictationController", { timeout: 20_000 }, () => {
           } finally {
             configureLog({ isDebugBuild: false, sinks: { error: () => {} } });
           }
+        });
+
+        /** A tool that recorded a cut on the round's recorder and then failed: what it recorded is dropped, so the round
+         * goes on and the model reads its error; a recorded cut the outputs no longer name would end the request. */
+        test("a tool that fails after recording a cut has it dropped, and the model reads its error", async () => {
+          const tool = Object.assign(new FakeLoopTool(), {
+            run: async (_args: Record<string, unknown>, _signal: AbortSignal, _settings: ToolSettings, recorder: PrivacyToolRound) => {
+              recorder.cut("A page's text.", 4);
+              throw new Error("The page went away.");
+            },
+          });
+          const { done } = await ask([tool], [calling(["example_create", "{}"]), reply(answer)]);
+          await done;
+          expect(told(1)).toEqual(["Error: The page went away."]);
         });
 
         test("failed preparation is reported without running the tool", async () => {

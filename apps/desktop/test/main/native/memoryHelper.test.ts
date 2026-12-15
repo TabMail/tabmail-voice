@@ -11,6 +11,7 @@ import { MemoryPage } from "../../../src/core/memory/page.js";
 import { MemoryError, memoryRow } from "../../../src/core/memory/store.js";
 import { MemoryTools } from "../../../src/core/memory/tools.js";
 import { MemoryHelper, type MemoryHelperOptions, memoryFolders } from "../../../src/main/native/memoryHelper.js";
+import { roundOutput, testRecorder } from "../../support/stubs.js";
 
 const fake = join(__dirname, "../../support/fakeMemoryHelper.mjs");
 const day = 24 * 60 * 60 * 1_000;
@@ -111,7 +112,8 @@ describe("MemoryHelper", () => {
     const now = Date.now();
     const rows = [0, 1, 2, 3].map((i) => memoryRow(`question ${i}`, `answer ${i}`, now - (4 - i) * day, String(i)));
     await memory.index(rows, 1 << 30);
-    const result = JSON.parse(await new MemoryTools(memory).run("memory_search", dates(now))) as { results: string; totalItems: number };
+    const recorder = testRecorder();
+    const result = JSON.parse(roundOutput(await new MemoryTools(memory).run("memory_search", dates(now), recorder), recorder)) as { results: string; totalItems: number };
     expect(result.totalItems).toBe(expected.length);
     const shown = [...result.results.matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]));
     expect(shown).toEqual(expected.map((memId) => rows.find((row) => row.memId === memId)?.dateMs));
@@ -284,7 +286,7 @@ describe("MemoryHelper", () => {
       chmodSync(folders.databases, 0o500);
       try {
         const cleared = memory.clear();
-        const read = new MemoryTools(memory).run("memory_read", { timestamp: rows[2]?.dateMs });
+        const read = new MemoryTools(memory).run("memory_read", { timestamp: rows[2]?.dateMs }, testRecorder());
         await expect(cleared).rejects.toThrow();
         const answer = await read;
         expect(answer).not.toContain(directory);
@@ -682,8 +684,9 @@ describe("MemoryHelper", () => {
       expect(() => memory.prepare()).not.toThrow();
       await expect(memory.stats()).rejects.toMatchObject({ name: "HelperError", method: "init" });
       const tools = new MemoryTools(memory);
-      const searched = await tools.run("memory_search", { query: "invoice" });
-      const read = await tools.run("memory_read", { timestamp: Date.now() });
+      const recorder = testRecorder();
+      const searched = roundOutput(await tools.run("memory_search", { query: "invoice" }, recorder), recorder);
+      const read = await tools.run("memory_read", { timestamp: Date.now() }, testRecorder());
       expect(JSON.parse(searched)).toEqual({ error: "memory search failed" });
       expect(JSON.parse(read)).toEqual({ error: "Failed to read memory: Something went wrong. Try again." });
       for (const text of [searched, read, ...errors]) expect(text).not.toContain(directory);

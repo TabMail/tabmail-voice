@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import { type ConnectorTool, ToolArgumentError } from "../../../../src/core/agent/connectors/contract.js";
 import { ChangeSettingTool, eventDurationLabel, eventDurationSetting, isEventDuration, type SettingsWriter, settingsConnector } from "../../../../src/core/agent/connectors/settings.js";
 import * as config from "../../../../src/core/config.js";
-import { toolSettings } from "../../../support/stubs.js";
+import { toolSettings, testRecorder } from "../../../support/stubs.js";
 
 /** Agent mode changing TabMail Voice's own settings (`change_setting`), as the Thunderbird add-on and
  * the iOS app do: today the default event duration, through a fake writer. */
@@ -41,7 +41,7 @@ describe("change_setting", () => {
 
   test("sets the default event duration, and says it applies from the next request", async () => {
     const { tool: change, settings } = tool();
-    await expect(change.run({ setting: eventDurationSetting, value: 30 }, signal, toolSettings)).resolves.toBe(
+    await expect(change.run({ setting: eventDurationSetting, value: 30 }, signal, toolSettings, testRecorder())).resolves.toBe(
       "The default event duration is now 30 min, from the next request: a new event with no end time lasts that long.",
     );
     expect(settings.written).toEqual([30]);
@@ -52,19 +52,19 @@ describe("change_setting", () => {
     [" 120 ", 120],
   ])("takes the value %j written as a number", async (value, minutes) => {
     const { tool: change, settings } = tool();
-    await expect(change.run({ setting: eventDurationSetting, value }, signal, toolSettings)).resolves.toContain(eventDurationLabel(minutes));
+    await expect(change.run({ setting: eventDurationSetting, value }, signal, toolSettings, testRecorder())).resolves.toContain(eventDurationLabel(minutes));
     expect(settings.written).toEqual([minutes]);
   });
 
   test("a missing setting is refused, and nothing is written", async () => {
     const { tool: change, settings } = tool();
-    await expect(change.run({ value: 30 }, signal, toolSettings)).rejects.toThrow(new ToolArgumentError("setting is required."));
+    await expect(change.run({ value: 30 }, signal, toolSettings, testRecorder())).rejects.toThrow(new ToolArgumentError("setting is required."));
     expect(settings.written).toEqual([]);
   });
 
   test("a setting Voice doesn't have is refused, naming the one it has", async () => {
     const { tool: change, settings } = tool();
-    const refusal = change.run({ setting: "general.theme", value: 30 }, signal, toolSettings);
+    const refusal = change.run({ setting: "general.theme", value: 30 }, signal, toolSettings, testRecorder());
     await expect(refusal).rejects.toBeInstanceOf(ToolArgumentError);
     await expect(refusal).rejects.toThrow(`TabMail Voice has no setting general.theme; it has ${eventDurationSetting}.`);
     expect(settings.written).toEqual([]);
@@ -74,7 +74,7 @@ describe("change_setting", () => {
     "the value %j is refused, and nothing is written",
     async (value) => {
       const { tool: change, settings } = tool();
-      const refusal = change.run({ setting: eventDurationSetting, value }, signal, toolSettings);
+      const refusal = change.run({ setting: eventDurationSetting, value }, signal, toolSettings, testRecorder());
       await expect(refusal).rejects.toBeInstanceOf(ToolArgumentError);
       await expect(refusal).rejects.toThrow(`value must be a whole number of minutes from ${config.eventDurationMin} to ${config.eventDurationMax}.`);
       expect(settings.written).toEqual([]);
@@ -89,7 +89,7 @@ describe("change_setting", () => {
     [721, false],
   ])("the value %i is %s taken", async (minutes, taken) => {
     const { tool: change, settings } = tool();
-    const run = change.run({ setting: eventDurationSetting, value: minutes }, signal, toolSettings);
+    const run = change.run({ setting: eventDurationSetting, value: minutes }, signal, toolSettings, testRecorder());
     if (taken) await expect(run).resolves.toContain(eventDurationLabel(minutes));
     else await expect(run).rejects.toThrow("value must be a whole number of minutes from 5 to 720.");
     expect(settings.written).toEqual(taken ? [minutes] : []);
@@ -97,15 +97,15 @@ describe("change_setting", () => {
 
   test("the range's ends are taken", async () => {
     const { tool: change, settings } = tool();
-    await change.run({ setting: eventDurationSetting, value: config.eventDurationMin }, signal, toolSettings);
-    await change.run({ setting: eventDurationSetting, value: config.eventDurationMax }, signal, toolSettings);
+    await change.run({ setting: eventDurationSetting, value: config.eventDurationMin }, signal, toolSettings, testRecorder());
+    await change.run({ setting: eventDurationSetting, value: config.eventDurationMax }, signal, toolSettings, testRecorder());
     expect(settings.written).toEqual([config.eventDurationMin, config.eventDurationMax]);
   });
 
   test("a value Settings couldn't save is reported, not claimed", async () => {
     const settings = new FakeSettings();
     settings.saves = false;
-    const refusal = tool(settings).tool.run({ setting: eventDurationSetting, value: 30 }, signal, toolSettings);
+    const refusal = tool(settings).tool.run({ setting: eventDurationSetting, value: 30 }, signal, toolSettings, testRecorder());
     await expect(refusal).rejects.toThrow("The setting couldn't be saved. Nothing was changed.");
     await expect(refusal).rejects.not.toBeInstanceOf(ToolArgumentError);
   });

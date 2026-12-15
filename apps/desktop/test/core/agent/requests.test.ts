@@ -13,7 +13,7 @@ import { BackendError } from "../../../src/core/backend/errors.js";
 import * as config from "../../../src/core/config.js";
 import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../../src/core/backend/completions.js";
 import { screen } from "../../support/screens.js";
-import { bundledEngine, PrivacyLoopScope, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+import { bundledEngine, PrivacyLoopScope, PrivacyToolLoop, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 import { Fixtures, signedIn, StubTransport } from "../../support/stubs.js";
 
 const request = "make this friendlier";
@@ -51,7 +51,7 @@ async function thrown(promise: Promise<unknown>): Promise<unknown> {
 }
 
 /** Bind test tool handlers to the same registry contract used by the real loop. */
-async function runAgent(request: string, context: Parameters<typeof DesktopAgent.message>[1], hidden: boolean, conversation: string, userName: string, names: readonly string[], client: Parameters<typeof DesktopAgent.run>[7], account: Parameters<typeof DesktopAgent.run>[8], userID: string | null, run: (call: ToolCall, round: number) => Promise<string>, onServerTool: (event: ServerToolEvent) => void, signal?: AbortSignal) {
+async function runAgent(request: string, context: Parameters<typeof DesktopAgent.message>[1], hidden: boolean, conversation: string, userName: string, names: readonly string[], client: Parameters<typeof DesktopAgent.run>[7], account: Parameters<typeof DesktopAgent.run>[8], userID: string | null, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => Promise<string>, onServerTool: (event: ServerToolEvent) => void, signal?: AbortSignal) {
   const definitions: RegisteredTool[] = names.map((name) => {
     if (isAgentToolID(name)) {
       const output = agentTools[name];
@@ -415,6 +415,35 @@ describe("the agent's tool loop", () => {
       current_round: 2,
     });
     expect(completions.requests).toHaveLength(3);
+  });
+
+  /** A cut a tool records on the round's recorder goes to the backend only as the round's one filter call sends it:
+   * the filter reads the whole text the cut came from, so a code the cut runs through is sent in no part, and the text
+   * the tool wrote around the handle, and a plain output beside it, go as written. Each round has a recorder of its
+   * own. */
+  test("a cut a tool records on its round goes back filtered with the text it came from", async () => {
+    const { completions, client, account } = setup();
+    completions.enqueue(200, Fixtures.toolCalls([{ id: "call_a", name: "example_read", arguments: "{}" }, { id: "call_b", name: "example_other", arguments: "{}" }]));
+    completions.enqueue(200, Fixtures.toolCalls([{ id: "call_c", name: "example_read", arguments: "{}" }]));
+    completions.enqueue(200, Fixtures.reply("Done."));
+    const text = "Words before. Your verification code is 482193. Words after.";
+    const recorders: PrivacyToolRound[] = [];
+
+    await runAgent("read it", null, false, "", "", tools, client, account, Fixtures.userID, async (call, _round, recorder) => {
+      recorders.push(recorder);
+      return call.function.name === "example_read" ? `Page:\n${recorder.cut(text, text.indexOf("482193") + 3)}` : "plain result";
+    }, ignoreServerTools);
+
+    const sent = completions.body(1).conversation_state as { harmony_messages: { role: string; content: string; tool_call_id?: string }[] };
+    const records = sent.harmony_messages.filter((message) => message.role === "tool");
+    expect(records.map((record) => record.tool_call_id)).toEqual(["call_a", "call_b"]);
+    expect(records[0]?.content).toMatch(/^Page:\nWords before\. /);
+    expect(JSON.stringify(completions.body(1))).not.toContain("482");
+    expect(records[1]?.content).toBe("plain result");
+    // The two calls of round one shared its recorder; round two had its own.
+    expect(recorders[0]).toBe(recorders[1]);
+    expect(recorders[2]).not.toBe(recorders[0]);
+    expect(JSON.stringify(completions.body(2))).not.toContain("482");
   });
 
   /** A round refused for an expired session is sent once more, the same, with a refreshed one: the

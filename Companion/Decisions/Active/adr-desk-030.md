@@ -16,9 +16,13 @@ in the Electron app (ADR-DESK-032).
   (`WebPageReader`): the site's robots.txt is asked first (one that can't be read allows; a cancel
   ends the read), then the page, both as `webUserAgent`; an HTML page comes back as its text
   (extracted by the add-on's rules, without a DOM), other text as it is in the charset it names
-  (UTF-8 for one the runtime doesn't know), cut at `webReadMaxCharacters`, in the same result
-  format. The fetch (`liveWebFetch`, injectable as `WebFetch`) follows redirects, as the add-on's
-  does, and reads at most `webReadMaxBytes` of a body, so an endless page never fills the memory.
+  (UTF-8 for one the runtime doesn't know), in the same result format. The fetch (`liveWebFetch`,
+  injectable as `WebFetch`) follows redirects, as the add-on's does, and reads at most the privacy
+  filter's `webReadMaximumBytes` of a body, so an endless page never fills the memory. Amended with the
+  privacy filter (D10): the page is cut where the filter cuts it (`toolSources`: `webReadMaximumUnits`
+  of text, `webReadMaximumBytes` read, the add-on's caps), through the round's recorder, so a value
+  the cut runs through is sent in no part; a page cut says so in a note, and one past the byte cap
+  holds back its end beside the unread bytes. The result has no `Content-Length` line, as the add-on's.
 - `web_open` opens the page in the default browser (`shell.openExternal`). Both take only a
   complete `http`/`https` URL with a host: another scheme could open an app (a `shortcuts:` link
   runs a shortcut).

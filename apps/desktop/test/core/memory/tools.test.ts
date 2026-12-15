@@ -9,6 +9,7 @@ import { MemoryError, memoryDate, memoryRow } from "../../../src/core/memory/sto
 import { MemoryTools } from "../../../src/core/memory/tools.js";
 import { HelperError } from "../../../src/main/native/helperClient.js";
 import { FakeMemory } from "../../support/fakeMemory.js";
+import { roundOutput, testRecorder } from "../../support/stubs.js";
 
 const minute = 60 * 1_000;
 const day = 24 * 60 * minute;
@@ -32,8 +33,10 @@ describe("MemoryTools", () => {
   /** The numbers of the results a page lists. */
   const listed = (results: unknown) => [...String(results).matchAll(/^(\d+)\. \[timestamp: /gm)].map((m) => Number(m[1]));
 
+  /** The tool's answer as the model reads it: its round, with what it recorded, filtered as the agent loop does. */
   async function run(name: string, args: Record<string, unknown>): Promise<unknown> {
-    return JSON.parse(await tools.run(name, args)) as unknown;
+    const recorder = testRecorder();
+    return JSON.parse(roundOutput(await tools.run(name, args, recorder), recorder)) as unknown;
   }
 
   beforeEach(() => {
@@ -400,18 +403,61 @@ describe("MemoryTools", () => {
 
     /** The helper gives the words around a match, which can lie past the start of a long exchange:
      * that passage is what the result shows; without one, the start of the exchange. */
-    test("shows the passage the helper matched, or the exchange's start when it gives none", async () => {
+    /** A hit shows its exchange's start, cut on the round's recorder, so the round's filter reads the whole exchange
+     * (privacy filter, clipped text). The helper's snippet is not sent: the native-fts revision Voice pins marks no
+     * matches, so a snippet cannot be aligned with the exchange it came from. */
+    test("shows each exchange's start, never the helper's snippet", async () => {
       const content = `[USER]: ${"earlier words ".repeat(60)}\n\n[AGENT]: the launch is on Friday`;
-      const snippet = "…the launch is on Friday";
       vi.spyOn(memory, "search").mockResolvedValue([
-        { memId: "turn:matched", content, snippet, dateMs: now - day },
+        { memId: "turn:matched", content, snippet: "…the launch is on Friday", dateMs: now - day },
         { memId: "turn:plain", content, snippet: "", dateMs: now - 2 * day },
       ]);
       const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
       expect(result.results).toBe(
         [
-          `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${snippet}`,
+          `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${content.slice(0, config.memorySearchPreviewLength)}`,
           `2. [timestamp: ${now - 2 * day}] ${memoryDate(now - 2 * day)}\n${content.slice(0, config.memorySearchPreviewLength)}`,
+        ].join("\n\n"),
+      );
+    });
+
+    /** The filter reads each whole exchange: a code the preview's cut runs through, whose cue is in the preview, and a
+     * personal link the cut runs through, are sent in no part, through a search and through a listing (no query); a
+     * snippet holding only the code is not sent either. A plain exchange's preview is unchanged (control). */
+    test.each(["invoice", ""])("a value the preview's cut runs through is sent in no part (query %j)", async (query) => {
+      const length = config.memorySearchPreviewLength;
+      // `length` UTF-16 units of plain words, then `text`, with `at` in `text` landing on the cut.
+      const across = (text: string, at: number) => `[USER]: invoice ${"w ".repeat((length - 16 - at) / 2)}${"w".repeat((length - 16 - at) % 2)}${text} and more words`;
+      const code = across("Your verification code is 482193.", "Your verification code is 482".length);
+      const link = across("Reset it at https://example.com/reset?token=Zq7mWp2vX9kLq4Ht now.", "Reset it at https://example.com/reset?tok".length);
+      const plain = across("Your invoice is ready.", "Your invoice is re".length);
+      expect([code.indexOf("482193") + 3, link.indexOf("?token=") + 4, plain.indexOf("ready") + 2]).toEqual([length, length, length]);
+      memory.rows.push(
+        { ...memoryRow("q", "a", now - day, "code"), content: code },
+        { ...memoryRow("q", "a", now - 2 * day, "link"), content: link },
+        { ...memoryRow("q", "a", now - 3 * day, "plain"), content: plain },
+      );
+      vi.spyOn(memory, "search").mockImplementation(async () =>
+        memory.rows.map((row) => ({ memId: row.memId, content: row.content, snippet: row.memId === "code" ? "…482193…" : "", dateMs: row.dateMs })),
+      );
+      const result = (await run(config.memorySearchTool, { query })) as { results: string };
+      for (const part of ["482", "193", "token=", "Zq7"]) expect(result.results).not.toContain(part);
+      expect(result.results).toContain(`${plain.slice(0, length)}`);
+    });
+
+    /** An exchange longer than the filter reads as an excerpt's source is shown as withheld, with the filter's note. */
+    test("an exchange longer than the filter reads is shown as withheld", async () => {
+      const sources = testRecorder().config.toolSources;
+      const long = `[USER]: ${"w ".repeat(sources.excerptSourceMaximumUnits / 2)}`;
+      vi.spyOn(memory, "search").mockResolvedValue([
+        { memId: "turn:long", content: long, snippet: "", dateMs: now - day },
+        { memId: "turn:short", content: "[USER]: a short one", snippet: "", dateMs: now - 2 * day },
+      ]);
+      const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
+      expect(result.results).toBe(
+        [
+          `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${sources.notes.excerptWithheld}`,
+          `2. [timestamp: ${now - 2 * day}] ${memoryDate(now - 2 * day)}\n[USER]: a short one`,
         ].join("\n\n"),
       );
     });

@@ -16,7 +16,7 @@ import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
-import { bundledEngine, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../privacyFilter/loop.js";
+import { bundledEngine, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound } from "../privacyFilter/loop.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
 import { DictationCleanup, spacedFromCaret } from "./cleanup.js";
@@ -1222,9 +1222,9 @@ export class DictationController extends Observable {
     const definitions: RegisteredTool[] = [
       ...config.answerServerTools.map((name) => ({ name, terminal: false })),
       ...connectors.filter((connector) => connectorTools.some((tool) => tool.connector === connector.id)).flatMap((connector) => (connector.serverTools ?? []).map((name) => ({ name, terminal: false, bubble: connector.id }))),
-      ...(connectorTools.length === 0 ? [] : [{ name: config.confirmationTool, terminal: false, preservesConfirmation: true, run: (call: ToolCall, round: number) => this.runConfirmationTool(call, round, (tool, args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal), tool.progressLabelFor?.(args))) }]),
-      ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number) => this.runConnectorTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal), tool.progressLabelFor?.(args))) })),
-      ...MemoryTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, progressLabel: config.memoryToolProgressLabel, run: (call: ToolCall) => this.runMemoryTool(call, memory) })),
+      ...(connectorTools.length === 0 ? [] : [{ name: config.confirmationTool, terminal: false, preservesConfirmation: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConfirmationTool(call, round, (tool, args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) }]),
+      ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConnectorTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) })),
+      ...MemoryTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, progressLabel: config.memoryToolProgressLabel, run: (call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runMemoryTool(call, memory, recorder) })),
       ...KBTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, run: async (call: ToolCall) => this.runKBTool(call) })),
       ...(windowRead !== null && context !== null ? [{ name: config.screenReadTool, terminal: false, bubble: screenReadBubble, progressLabel: config.screenReadProgressLabel, run: () => this.runScreenRead(windowRead) }] : []),
       ...offered.map((name) => {
@@ -1334,14 +1334,14 @@ export class DictationController extends Observable {
 
   /** Runs a memory tool: it only reads, so it asks nothing; memory's bubble runs, and the chat window
    * says what it does. */
-  private async runMemoryTool(call: ToolCall, memoryTools: MemoryTools): Promise<string> {
+  private async runMemoryTool(call: ToolCall, memoryTools: MemoryTools, recorder: PrivacyToolRound): Promise<string> {
     const args = parsedJSON(call.function.arguments);
     if (!isJSONObject(args)) {
       log.error(`DictationController: ${call.function.name} called with arguments that aren't a JSON object`);
       return "Error: the arguments were not a JSON object.";
     }
     log.debug(`DictationController: running ${call.function.name}`);
-    return memoryTools.run(call.function.name, args);
+    return memoryTools.run(call.function.name, args, recorder);
   }
 
   /** Runs `screen_read`: waits for the whole window as agent mode waits for the screen
@@ -1386,12 +1386,15 @@ export class DictationController extends Observable {
     this.deps.memory.prepare();
   }
 
-  /** Runs `tool`, confirmed if it asks: the chat window says what it does, and its app's bubble runs. */
-  private async runTool(tool: ConnectorTool, args: Record<string, unknown>, settings: ToolSettings, signal: AbortSignal): Promise<string> {
+  /** Runs `tool`, confirmed if it asks: the chat window says what it does, and its app's bubble runs. A tool that
+   * fails drops what it recorded on `recorder`: its error, not its text, is what the model reads. */
+  private async runTool(tool: ConnectorTool, args: Record<string, unknown>, settings: ToolSettings, signal: AbortSignal, recorder: PrivacyToolRound): Promise<string> {
     log.debug(`DictationController: running ${tool.name}`);
+    const recorded = recorder.registrationCount;
     try {
-      return await tool.run(args, signal, settings);
+      return await tool.run(args, signal, settings, recorder);
     } catch (error) {
+      recorder.dropFrom(recorded);
       log.error(`DictationController: ${tool.name} failed: ${errorName(error)}`);
       return `Error: ${error instanceof Error ? error.message : String(error)}`;
     }
