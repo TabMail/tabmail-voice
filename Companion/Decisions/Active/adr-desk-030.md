@@ -18,11 +18,8 @@ in the Electron app (ADR-DESK-032).
   (extracted by the add-on's rules, without a DOM), other text as it is in the charset it names
   (UTF-8 for one the runtime doesn't know), in the same result format. The fetch (`liveWebFetch`,
   injectable as `WebFetch`) follows redirects, as the add-on's does, and reads at most the privacy
-  filter's `webReadMaximumBytes` of a body, so an endless page never fills the memory. Amended with the
-  privacy filter: the page is cut where the filter cuts it (`toolSources`: `webReadMaximumUnits`
-  of text, `webReadMaximumBytes` read, the add-on's caps), through the round's recorder, so a value
-  the cut runs through is sent in no part; a page cut says so in a note, and one past the byte cap
-  holds back its end beside the unread bytes. The result has no `Content-Length` line, as the add-on's.
+  filter's `webReadMaximumBytes` of a body, so an endless page never fills the memory (amendment
+  2026-12-14 below).
 - `web_open` opens the page in the default browser (`shell.openExternal`). Both take only a
   complete `http`/`https` URL with a host: another scheme could open an app (a `shortcuts:` link
   runs a shortcut).
@@ -59,3 +56,9 @@ unchanged. The Thunderbird add-on (its ADR-026) and the iOS app drop the check i
 and the backend's `web_read` description no longer says the tool respects robots.txt. This replaces
 the robots.txt steps in the decision and the group-match consequence above.
 
+**Amendment 2026-12-14: `web_read` is cut where the privacy filter cuts it.** The page is cut at the
+filter's caps (`toolSources`: `webReadMaximumUnits` of text, `webReadMaximumBytes` read, the add-on's
+caps), through the round's recorder, so a value the cut runs through is sent in no part; a page cut
+says so in a note, and one past the byte cap holds back its end beside the unread bytes. The result
+has no `Content-Length` line, as the add-on's. Voice's own `webReadMaxCharacters` and
+`webReadMaxBytes` are gone.
