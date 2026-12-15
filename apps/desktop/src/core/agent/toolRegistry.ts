@@ -5,6 +5,7 @@
 import type { ToolCall, ServerToolEvent } from "../backend/completions.js";
 import type { BubbleKey } from "./bubbleOrder.js";
 import { AgentError } from "./tools.js";
+import type { PrivacyToolRound } from "../privacyFilter/loop.js";
 
 /** One callable tool. Execution and termination are data, never names in the loop. */
 export interface RegisteredTool {
@@ -23,8 +24,9 @@ export interface RegisteredTool {
   /** Throws when a terminal call can't complete (no text to paste): checked before the call is held
    * and the round's other calls run. */
   readonly check?: (call: ToolCall) => void;
-  /** Absent for tools the backend executes itself. */
-  readonly run?: (call: ToolCall, round: number) => Promise<string>;
+  /** Absent for tools the backend executes itself. `recorder` is the round's privacy recorder: a tool that sends a
+   * cut of a longer text records it there and writes the handle it gets in the text's place. */
+  readonly run?: (call: ToolCall, round: number, recorder: PrivacyToolRound) => Promise<string>;
 }
 
 export interface ToolExecution {
@@ -56,12 +58,12 @@ export class ToolRegistry {
     return this.tools.get(name);
   }
 
-  async execute(call: ToolCall, round: number): Promise<ToolExecution> {
+  async execute(call: ToolCall, round: number, recorder: PrivacyToolRound): Promise<ToolExecution> {
     const tool = this.tools.get(call.function.name);
     this.beforeCall(tool);
     if (!tool?.run) return { tool: call.function.name, text: `Error: there is no tool named ${call.function.name}.`, terminal: false };
     const run = tool.run;
-    const effect = () => run(call, round);
+    const effect = () => run(call, round, recorder);
     const text = tool.deferredActivity ? await effect() : await this.perform(tool.name, effect);
     return { tool: tool.name, text, terminal: tool.terminal };
   }
@@ -78,9 +80,9 @@ export class ToolRegistry {
     }
   }
 
-  respond(text: string, round: number): Promise<ToolExecution> {
+  respond(text: string, round: number, recorder: PrivacyToolRound): Promise<ToolExecution> {
     if (!this.responseTool) throw new AgentError("noText");
-    return this.execute({ id: "assistant-reply", function: { name: this.responseTool.name, arguments: JSON.stringify({ text }) } }, round);
+    return this.execute({ id: "assistant-reply", function: { name: this.responseTool.name, arguments: JSON.stringify({ text }) } }, round, recorder);
   }
 
   serverEvent(event: ServerToolEvent): void {

@@ -5,14 +5,15 @@
 import { expect, test } from "vitest";
 import { ToolRegistry, type RegisteredTool } from "../../../src/core/agent/toolRegistry.js";
 import type { ToolCall } from "../../../src/core/backend/completions.js";
+import { testRecorder } from "../../support/stubs.js";
 
 const call = (name: string): ToolCall => ({ id: "call-1", function: { name, arguments: "{}" } });
 const tool = (name: string, extra: Partial<RegisteredTool> = {}): RegisteredTool => ({ name, terminal: false, run: async () => name, ...extra });
 
 test("new tools execute by registered name and terminal property", async () => {
   const registry = new ToolRegistry([tool("new_lookup"), tool("new_final", { terminal: true })]);
-  expect(await registry.execute(call("new_lookup"), 0)).toEqual({ tool: "new_lookup", text: "new_lookup", terminal: false });
-  expect(await registry.execute(call("new_final"), 1)).toEqual({ tool: "new_final", text: "new_final", terminal: true });
+  expect(await registry.execute(call("new_lookup"), 0, testRecorder())).toEqual({ tool: "new_lookup", text: "new_lookup", terminal: false });
+  expect(await registry.execute(call("new_final"), 1, testRecorder())).toEqual({ tool: "new_final", text: "new_final", terminal: true });
 });
 
 test("a normal response executes the configured response handler", async () => {
@@ -23,14 +24,14 @@ test("a normal response executes the configured response handler", async () => {
     return args.text;
   } })]);
   expect(registry.names).toEqual([]);
-  expect(await registry.respond("Hello", 2)).toEqual({ tool: "display_reply", text: "Hello", terminal: true });
+  expect(await registry.respond("Hello", 2, testRecorder())).toEqual({ tool: "display_reply", text: "Hello", terminal: true });
   expect(heard).toEqual(["Hello"]);
 });
 
 test("unknown tools never run another handler", async () => {
   let ran = false;
   const registry = new ToolRegistry([tool("enabled", { run: async () => { ran = true; return ""; } })]);
-  expect(await registry.execute(call("disabled"), 0)).toEqual({ tool: "disabled", text: "Error: there is no tool named disabled.", terminal: false });
+  expect(await registry.execute(call("disabled"), 0, testRecorder())).toEqual({ tool: "disabled", text: "Error: there is no tool named disabled.", terminal: false });
   expect(ran).toBe(false);
 });
 
@@ -38,7 +39,7 @@ test("activity ends when execution fails", async () => {
   const events: boolean[] = [];
   const failure = new Error("failed");
   const registry = new ToolRegistry([tool("failing", { run: async () => { throw failure; } })], (_, running) => events.push(running));
-  await expect(registry.execute(call("failing"), 0)).rejects.toBe(failure);
+  await expect(registry.execute(call("failing"), 0, testRecorder())).rejects.toBe(failure);
   expect(events).toEqual([true, false]);
 });
 
@@ -54,14 +55,14 @@ test("server tools share registered activity and cannot run locally", async () =
   registry.serverEvent({ tool: "server_lookup", running: false, label: null });
   expect(registry.names).toEqual(["server_lookup", "local"]);
   expect(events).toEqual([["server_lookup", true, "Looking"], ["server_lookup", false, null]]);
-  expect((await registry.execute(call("server_lookup"), 0)).terminal).toBe(false);
-  expect(await registry.execute(call("local"), 0)).toEqual({ tool: "local", text: "local result", terminal: false });
+  expect((await registry.execute(call("server_lookup"), 0, testRecorder())).terminal).toBe(false);
+  expect(await registry.execute(call("local"), 0, testRecorder())).toEqual({ tool: "local", text: "local result", terminal: false });
   expect(localRuns).toBe(1);
   expect(events.slice(2)).toEqual([["local", true, null], ["local", false, null]]);
 });
 
 test("an unavailable response handler cannot deliver a reply", () => {
-  expect(() => new ToolRegistry([]).respond("Hello", 0)).toThrow();
+  expect(() => new ToolRegistry([]).respond("Hello", 0, testRecorder())).toThrow();
 });
 
 test("duplicate names and ambiguous response handlers are refused", () => {
@@ -79,8 +80,8 @@ test("only client call attempts consume the before-call policy, including unknow
   registry.serverEvent({ tool: "remote", running: true, label: "Looking" });
   await registry.perform("local", async () => "confirmed effect");
   expect(calls).toEqual([]);
-  await registry.execute(call("local"), 0);
-  await registry.execute(call("not_registered"), 1);
+  await registry.execute(call("local"), 0, testRecorder());
+  await registry.execute(call("not_registered"), 1, testRecorder());
   expect(calls).toEqual(["local", null]);
 });
 
@@ -90,7 +91,7 @@ test("prepared effects share activity without starting while confirmation is pen
     expect(events).toEqual([]);
     return registry.perform("prepared", async () => { expect(events).toEqual([true]); return "done"; });
   } })], (_, running) => events.push(running));
-  expect((await registry.execute(call("prepared"), 0)).text).toBe("done");
+  expect((await registry.execute(call("prepared"), 0, testRecorder())).text).toBe("done");
   expect(events).toEqual([true, false]);
   await expect(registry.perform("missing", async () => "wrong")).rejects.toThrow();
 });

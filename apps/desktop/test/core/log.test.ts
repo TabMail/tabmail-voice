@@ -9,7 +9,7 @@ import { TranscriptionClient } from "../../src/core/backend/transcription.js";
 import { block, configureLog, isDebugLogging, log, type LogLevel, setDebugMode } from "../../src/core/log.js";
 import { type ScreenContext, ScreenContextProbe } from "../../src/core/dictation/screenContext.js";
 import { charCount } from "../../src/core/util/text.js";
-import { Fixtures, loggedContent, StubTransport } from "../support/stubs.js";
+import { Fixtures, loggedContent, plainRequest, StubTransport } from "../support/stubs.js";
 
 const baseURL = "https://api.example.com";
 
@@ -103,7 +103,7 @@ describe("content log", () => {
     const client = new CompletionsClient(baseURL, "1.0", stub.transport);
 
     const entries = await loggedContent(async () => {
-      await client.complete(message, "secret-token-123");
+      await client.complete(message, plainRequest(message), "secret-token-123");
     });
 
     expect(entries.map((entry) => entry.label)).toEqual([
@@ -131,7 +131,8 @@ describe("content log", () => {
     const client = new CompletionsClient(baseURL, "1.0", stub.transport);
 
     const entries = await loggedContent(async () => {
-      await client.complete({ role: "system", content: "p", vars: {} }, "t").catch(() => undefined);
+      const message: CompletionsMessage = { role: "system", content: "p", vars: {} };
+      await client.complete(message, plainRequest(message), "t").catch(() => undefined);
     });
 
     expect(entries.at(-1)?.label).toBe("Completions p response");

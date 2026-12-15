@@ -42,7 +42,7 @@ export async function extractPDFDocument(
   });
   try {
     const document = await task.promise;
-    const result: PDFText = { totalPages: document.numPages, pages: [], nextPage: null, truncated: false, before: "", after: "" };
+    const result: PDFText = { totalPages: document.numPages, pages: [], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" };
     // Past the last page: no pages, and the page count so the caller can say where the PDF ends.
     if (range.startPage > document.numPages) return result;
     // Streams one page's text to `take` until it returns false. Consume chunks instead of
@@ -77,29 +77,41 @@ export async function extractPDFDocument(
       // Pages are joined with a blank line, as the text returned is.
       if (tail !== "") result.before = `${tail}\n\n`;
     }
-    let remaining = textLimit, after = "";
+    // Pages are whole units (the add-on's rule): a page that doesn't fit what is left of the limit is not cut. The
+    // call stops before it, or, when it is the call's first page, withholds it whole and counts it as read.
+    let remaining = textLimit, after = "", over = false;
     const end = Math.min(document.numPages, range.startPage + range.pageCount - 1);
     for (let number = range.startPage; number <= end; number += 1) {
       let text = "";
       await read(number, (part) => {
-        // Past the budget, the rest of this page is only the redactor's context.
-        if (result.truncated) { after += part; return after.length < contextLimit; }
+        // Past the limit, the page's start is only the redactor's context for the pages before it.
+        if (over) { after += part; return after.length < contextLimit; }
         const size = new TextEncoder().encode(part).byteLength;
-        if (size > remaining) { result.truncated = true; after = part; return after.length < contextLimit; }
+        if (size > remaining) { over = true; after = text + part; return after.length < contextLimit; }
         text += part;
         remaining -= size;
         return true;
       });
+      if (over && result.pages.length === 0) {
+        result.pages.push({ number, text: "" });
+        result.withheldPage = number;
+        result.nextPage = number < document.numPages ? number + 1 : null;
+        // No text is returned, so there is nothing for a context to protect.
+        after = "";
+        break;
+      }
+      if (over) {
+        result.stopped = true;
+        result.nextPage = number;
+        break;
+      }
       result.pages.push({ number, text: text.trim() });
       result.nextPage = number < document.numPages ? number + 1 : null;
-      // The whitespace trimmed off the cut keeps the context from joining onto the last word.
-      if (result.truncated) { after = text.slice(text.trimEnd().length) + after; break; }
     }
-    if (!result.truncated && result.nextPage !== null) {
-      await read(result.nextPage, (part) => { after += part; return after.length < contextLimit; });
-      after = after.trimStart();
-      if (after !== "") after = `\n\n${after}`;
-    }
+    // A call that stopped already read the next page's start.
+    if (!over && result.nextPage !== null) await read(result.nextPage, (part) => { after += part; return after.length < contextLimit; });
+    after = after.trimStart();
+    if (after !== "") after = `\n\n${after}`;
     result.after = after.slice(0, contextLimit);
     return result;
   } catch (error) {

@@ -194,3 +194,25 @@ and 4,000, see below*). `cleanupFieldMaxLength` follows the backend's
 8,000 characters stay, now `cleanupContextBefore` 4,000 and `cleanupContextAfter` 4,000 (were 6,000
 and 2,000). Agent mode still gets the whole screen. Test: `dictation/cleanup.test.ts` › the numbers
 are the owner's.
+
+**Amendment 2026-12-14: what the cleanup gets beside the audio goes through the privacy filter.** Every upload
+(Smart Dictation on or off, agent mode, the spoken answer to a question) filters its `vocabulary` and its
+`cleanup` variables in one call, with every read the dictation took text from as scan-only (the screen it
+waited for, what the window shows and the whole window), so a value cued anywhere on screen goes as a
+placeholder and the request carries `redacted_placeholders`. One dictation filters once and resends that
+copy on every chunk. A term the filter would change, or that holds or is a word of a value, is left out
+of the vocabulary and the dictionary (the user's dictionary is unchanged). Each field is cut to its limit
+after filtering, never through a placeholder; the caret marker moves through the replacements; the
+selection the cleanup leaves out takes the whole of any value it cuts into. A cleaned-up text holding a
+placeholder is no cleanup (the transcript is pasted as heard). A long dictation's polish filters its own
+copy with a fresh context and restores its reply; a reply it cannot restore leaves the chunks' cleanups
+pasted. A filter failure fails the upload with the plain failed line, and nothing is sent. The filter reads
+only what the cleanup could send of each read: the screen and every scan-only read are cut first to the
+cleanup's window around the caret it places (a terminal's cursor; a terminal without an exact one from its
+start) and the filter's look-ahead past it, each cut edge dropping its whitespace-separated token, so a value
+across the cleanup's limit goes as a placeholder kept or dropped whole, the filter's cost does not grow with
+the screen, and a full screen never fails it; what
+a dictation sends is always filtered, and its scan-only reads are scanned within the filter's bound, the shown
+read before the whole window. A screen read is filtered as
+the helper returns it: the agent's first message also takes the finished whole-window read as scan-only. The
+client protocol moves to 2.0.0 with it. Code: `cleanupPrivacy.ts`.

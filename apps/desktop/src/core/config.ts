@@ -302,7 +302,7 @@ export const clientType = "voice";
  * backend picks this app's prompts and tools (ADR-DESK-064), so it shares theirs rather than keeping
  * copies. Raised only with the backend's prompts and tools at the new version in place; the app's own
  * version (`X-Client-Version`) is the one users see. */
-export const clientProtocol = "1.11.4";
+export const clientProtocol = "2.0.0";
 /** Longest a dictation waits for its text after the release, every request and retry included, and
  * a long dictation's polish (owner, 2026-10-08: "nobody waits for dictation more than 10" seconds;
  * ADR-DESK-039). The backend gives the speech model 8 s and the cleanup 1.5 s inside it. */
@@ -461,14 +461,10 @@ export const phoneNumberMinDigits = 5;
 /** The backend's web search, which the Web switch lists (`Connector.serverTools`); while it is listed
  * the request says `web_search_enabled`, without which the backend refuses `web_read` and `web_open`. */
 export const webSearchTool = "search_web";
-/** `web_read`, as the Thunderbird add-on reads a page: its timeout, the most characters of a page the
- * model gets, and the User-Agent it is asked with. */
+/** `web_read`, as the Thunderbird add-on reads a page: its timeout and the User-Agent it is asked with. How much of
+ * a page it reads and sends is the privacy filter's, the same in every app (its config's `toolSources`). */
 export const webReadTimeout = 30_000;
-export const webReadMaxCharacters = 500_000;
 export const webUserAgent = "TabMail/1.0 (macOS; +https://tabmail.app)";
-/** The most of a page's body `web_read` reads, in bytes: enough for `webReadMaxCharacters` in any
- * encoding (at most 4 bytes a character), so an endless page never fills the memory. */
-export const webReadMaxBytes = webReadMaxCharacters * 4;
 
 // MARK: Memory (past agent-mode requests, on this computer: ADR-DESK-061)
 

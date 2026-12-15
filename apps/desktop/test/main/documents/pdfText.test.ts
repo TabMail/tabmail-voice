@@ -77,7 +77,7 @@ test("a predefined encoding that is not bundled reads as no text", async () => {
 
 test("extracts selected pages and reports continuation", async () => {
   const result = await readPDF(pdf(["one", "two", "three"]), { startPage: 2, pageCount: 1 });
-  expect(result).toEqual({ totalPages: 3, pages: [{ number: 2, text: "two" }], nextPage: 3, truncated: false, before: "one\n\n", after: "\n\nthree" });
+  expect(result).toEqual({ totalPages: 3, pages: [{ number: 2, text: "two" }], nextPage: 3, withheldPage: null, stopped: false, before: "one\n\n", after: "\n\nthree" });
 });
 
 test.each([['in', 'voice', 'invoice'], ['Public. sk-', 'SyntheticFixture1234', 'Public. sk-SyntheticFixture1234']])("preserves contiguous text across a font change: %s", async (left, right, expected) => {
@@ -87,19 +87,32 @@ test.each([['in', 'voice', 'invoice'], ['Public. sk-', 'SyntheticFixture1234', '
 });
 
 test("a start past the last page returns no pages and the page count", async () => {
-  expect(await readPDF(pdf(["one", "two", "three"]), { startPage: 5, pageCount: 1 })).toEqual({ totalPages: 3, pages: [], nextPage: null, truncated: false, before: "", after: "" });
+  expect(await readPDF(pdf(["one", "two", "three"]), { startPage: 5, pageCount: 1 })).toEqual({ totalPages: 3, pages: [], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" });
 });
 
 test("empty page has no invented OCR text", async () => {
   expect((await readPDF(pdf([""]), { startPage: 1, pageCount: 1 })).pages).toEqual([{ number: 1, text: "" }]);
 });
 
-test("bounds extracted text, and the rest of the cut page is only context", async () => {
+/** Pages are whole units: a cut could split a value the privacy filter must see whole. The call's first page, too long
+ * for one call, is withheld whole and counts as read, so the next call goes on past it. */
+test("a first page longer than one call returns is withheld whole and counts as read", async () => {
   const result = await readPDF(pdf(["a".repeat(pdfMaxTextBytes + 100), "next"]), { startPage: 1, pageCount: 2 });
-  expect(result.truncated).toBe(true);
-  expect(Buffer.byteLength(result.pages[0]?.text ?? "")).toBeLessThanOrEqual(pdfMaxTextBytes);
-  expect(result.pages.map((page) => page.number)).toEqual([1]);
-  expect(result.after).toMatch(/^a+$/u);
+  expect(result).toEqual({ totalPages: 2, pages: [{ number: 1, text: "" }], nextPage: 2, withheldPage: 1, stopped: false, before: "", after: "" });
+});
+
+/** A one-page PDF too long for one call: its page is withheld and nothing is left to read. */
+test("the only page of a PDF, too long for one call, is withheld and leaves no next page", async () => {
+  const result = await readPDF(pdf(["a".repeat(pdfMaxTextBytes + 100)]), { startPage: 1, pageCount: 2 });
+  expect(result).toEqual({ totalPages: 1, pages: [{ number: 1, text: "" }], nextPage: null, withheldPage: 1, stopped: false, before: "", after: "" });
+});
+
+/** A later page that doesn't fit is not cut: the call stops before it, names it as the next, and its start is the
+ * redactor's context for the pages returned. */
+test("a later page that doesn't fit stops the call before it, its start only context", async () => {
+  const result = await readPDF(pdf(["one", `b${"a".repeat(pdfMaxTextBytes)}`, "three"]), { startPage: 1, pageCount: 3 });
+  expect(result).toMatchObject({ totalPages: 3, pages: [{ number: 1, text: "one" }], nextPage: 2, withheldPage: null, stopped: true });
+  expect(result.after).toMatch(/^\n\nba+$/u);
   expect(result.after.length).toBeLessThanOrEqual(pdfRedactionContext);
 });
 

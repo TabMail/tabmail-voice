@@ -29,7 +29,7 @@ afterEach(() => { realm.timeout = 15_000; });
 test("a probe's reply comes back, and host decoding reads the bytes it is given", async () => {
   const result = await read(async () => {
     const text = hostDecode(new TextEncoder().encode("Größe").buffer, "utf-8", false, false);
-    return { totalPages: 1, pages: [{ number: 1, text }], nextPage: null, truncated: false, before: "", after: "" };
+    return { totalPages: 1, pages: [{ number: 1, text }], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" };
   });
   expect(result.pages).toEqual([{ number: 1, text: "Größe" }]);
 });
@@ -52,7 +52,7 @@ test.each([
   // The probe's source is the realm's program.
   const probe = new Function(`return async () => {
     try { ${call}; } catch {}
-    return { totalPages: 1, pages: [], nextPage: null, truncated: false, before: "", after: "" };
+    return { totalPages: 1, pages: [], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" };
   }`)() as unknown;
   await expect(read(probe)).rejects.toThrow(unreadable);
 });

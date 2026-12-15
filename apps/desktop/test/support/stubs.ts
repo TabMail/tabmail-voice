@@ -12,6 +12,8 @@ import * as config from "../../src/core/config.js";
 import type { ToolSettings } from "../../src/core/agent/connectors/contract.js";
 import { type HTTPRequest, type HTTPTransport, TransportError } from "../../src/core/backend/http.js";
 import { observeContent } from "../../src/core/log.js";
+import type { CompletionsMessage } from "../../src/core/backend/completions.js";
+import { bundledEngine, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, PrivacyToolRound } from "../../src/core/privacyFilter/loop.js";
 
 /** Scripted HTTP transport: records every request, answers from a queue. With nothing queued it
  * fails as an unreachable server does. */
@@ -268,3 +270,26 @@ export class FakeScriptRunner implements ScriptRunner {
 
 /** The settings a request gives its tools, as a request started with Settings untouched would. */
 export const toolSettings: ToolSettings = { eventDuration: config.eventDurationDefault };
+
+/** A tool loop on a new chat's context, as an agent request filters in. */
+export function chatLoop(): PrivacyToolLoop {
+  return new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
+}
+
+/** `message` sent as the polish sends a request with nothing hidden: as given, unflagged, its reply read as given. */
+export function plainRequest(message: CompletionsMessage): PrivacyPreparedRequest {
+  return new PrivacyPreparedRequest(message, message, { flagged: false, restored: (text) => text });
+}
+
+/** A tool round's privacy recorder on the bundled filter config, as the agent loop hands each round's tools one. */
+export function testRecorder(): PrivacyToolRound {
+  return new PrivacyToolRound(bundledEngine().config);
+}
+
+/** A tool's `output` as the model reads it: its round, recorded on `recorder`, filtered in one call as the agent
+ * loop filters it, so each cut or excerpt it recorded is resolved and filtered with the text it came from. */
+export function roundOutput(output: string, recorder: PrivacyToolRound): string {
+  const loop = chatLoop();
+  loop.prepare({ role: "system", content: "", vars: { request: "" } });
+  return loop.round([output], recorder)[0] ?? "";
+}

@@ -43,3 +43,10 @@ new Voice tool files at 1.11.4, the Thunderbird release whose wording they adapt
 common `email_search` at 1.10.2, which this app does not list in `loopTools`, so every other prompt and
 tool it uses resolves as at 1.10.0. Builds on 1.10.0 keep the v0.2.5 texts they follow. The backend change
 deploys before a Voice build that sends 1.11.4 is released. The backend is never rolled back below this once a 1.11.4 build ships. Tests: the same two, at 1.11.4.
+
+**Amendment 2026-12-14: the protocol is 2.0.0.** The privacy filter's placeholders reach the backend from this
+version on (ADR-DESK-008's amendment of the same day), and the backend explains them only to a client at 2.0.0 or
+later (its `redacted_placeholders` instruction). No Voice prompt or tool file has a newer common file between 1.11.4
+and 2.0.0, and Voice's own tool files still shadow the common ones they adapt, so every prompt and tool resolves as at
+1.11.4. The backend's 2.0.0 instruction is on production before a Voice build that sends 2.0.0 is released. Tests:
+the same two, at 2.0.0.

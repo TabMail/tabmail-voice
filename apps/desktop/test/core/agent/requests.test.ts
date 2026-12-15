@@ -13,7 +13,8 @@ import { BackendError } from "../../../src/core/backend/errors.js";
 import * as config from "../../../src/core/config.js";
 import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../../src/core/backend/completions.js";
 import { screen } from "../../support/screens.js";
-import { Fixtures, signedIn, StubTransport } from "../../support/stubs.js";
+import type { PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
+import { chatLoop, Fixtures, signedIn, StubTransport } from "../../support/stubs.js";
 
 const request = "make this friendlier";
 const all = agentToolIDs;
@@ -47,7 +48,7 @@ async function thrown(promise: Promise<unknown>): Promise<unknown> {
 }
 
 /** Bind test tool handlers to the same registry contract used by the real loop. */
-async function runAgent(request: string, context: Parameters<typeof DesktopAgent.message>[1], hidden: boolean, conversation: string, userName: string, names: readonly string[], client: Parameters<typeof DesktopAgent.run>[7], account: Parameters<typeof DesktopAgent.run>[8], userID: string | null, run: (call: ToolCall, round: number) => Promise<string>, onServerTool: (event: ServerToolEvent) => void, signal?: AbortSignal) {
+async function runAgent(request: string, context: Parameters<typeof DesktopAgent.message>[1], hidden: boolean, conversation: string, userName: string, names: readonly string[], client: Parameters<typeof DesktopAgent.run>[7], account: Parameters<typeof DesktopAgent.run>[8], userID: string | null, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => Promise<string>, onServerTool: (event: ServerToolEvent) => void, signal?: AbortSignal) {
   const definitions: RegisteredTool[] = names.map((name) => {
     if (isAgentToolID(name)) {
       const output = agentTools[name];
@@ -56,7 +57,7 @@ async function runAgent(request: string, context: Parameters<typeof DesktopAgent
     return { name, terminal: false, run };
   });
   definitions.push({ name: "answer", terminal: agentTools.answer.terminal, response: true, advertise: false, run: async (call) => agentTools.answer.text(parsedJSON(call.function.arguments), context) });
-  const outcome = await DesktopAgent.run(request, context, hidden, conversation, userName, noPersonalization, new ToolRegistry(definitions), client, account, userID, onServerTool, signal);
+  const outcome = await DesktopAgent.run(request, context, hidden, conversation, userName, noPersonalization, new ToolRegistry(definitions), client, account, userID, chatLoop(), onServerTool, signal);
   if (!isAgentToolID(outcome.tool)) throw new Error("Expected an output action in this fixture.");
   return { tool: outcome.tool, text: outcome.text };
 }
@@ -413,6 +414,35 @@ describe("the agent's tool loop", () => {
     expect(completions.requests).toHaveLength(3);
   });
 
+  /** A cut a tool records on the round's recorder goes to the backend only as the round's one filter call sends it:
+   * the filter reads the whole text the cut came from, so a code the cut runs through is sent in no part, and the text
+   * the tool wrote around the handle, and a plain output beside it, go as written. Each round has a recorder of its
+   * own. */
+  test("a cut a tool records on its round goes back filtered with the text it came from", async () => {
+    const { completions, client, account } = setup();
+    completions.enqueue(200, Fixtures.toolCalls([{ id: "call_a", name: "example_read", arguments: "{}" }, { id: "call_b", name: "example_other", arguments: "{}" }]));
+    completions.enqueue(200, Fixtures.toolCalls([{ id: "call_c", name: "example_read", arguments: "{}" }]));
+    completions.enqueue(200, Fixtures.reply("Done."));
+    const text = "Words before. Your verification code is 482193. Words after.";
+    const recorders: PrivacyToolRound[] = [];
+
+    await runAgent("read it", null, false, "", "", tools, client, account, Fixtures.userID, async (call, _round, recorder) => {
+      recorders.push(recorder);
+      return call.function.name === "example_read" ? `Page:\n${recorder.cut(text, text.indexOf("482193") + 3)}` : "plain result";
+    }, ignoreServerTools);
+
+    const sent = completions.body(1).conversation_state as { harmony_messages: { role: string; content: string; tool_call_id?: string }[] };
+    const records = sent.harmony_messages.filter((message) => message.role === "tool");
+    expect(records.map((record) => record.tool_call_id)).toEqual(["call_a", "call_b"]);
+    expect(records[0]?.content).toMatch(/^Page:\nWords before\. /);
+    expect(JSON.stringify(completions.body(1))).not.toContain("482");
+    expect(records[1]?.content).toBe("plain result");
+    // The two calls of round one shared its recorder; round two had its own.
+    expect(recorders[0]).toBe(recorders[1]);
+    expect(recorders[2]).not.toBe(recorders[0]);
+    expect(JSON.stringify(completions.body(2))).not.toContain("482");
+  });
+
   /** A round refused for an expired session is sent once more, the same, with a refreshed one: the
    * first round, or a later one, whose tools already ran and are not run again. */
   test.each([false, true])("a refused round is retried once with a fresh session (after a tool: %s)", async (afterTool) => {
@@ -584,7 +614,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "other_finish", terminal: true, run: async () => { delivered.push("wrong"); return "wrong"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
     expect(delivered).toEqual(["delivered"]);
     expect(completions.requests).toHaveLength(1);
   });
@@ -603,7 +633,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "other_finish", terminal: true, run: async () => { delivered.push("wrong"); return "wrong"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
     expect(delivered).toEqual(["looked up", "delivered"]);
     expect(completions.requests).toHaveLength(2);
   });
@@ -622,7 +652,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, check: () => { delivered.push("checked"); }, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "later", terminal: false, run: async () => { delivered.push("later"); return "later"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
     expect(delivered).toEqual(["checked", "looked up", "later", "delivered"]);
     expect(completions.requests).toHaveLength(2);
   });
@@ -636,7 +666,7 @@ describe("registered terminal behavior", () => {
       shown.push(args.text);
       return args.text;
     } }]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).toEqual({ tool: "show_text", text: "A response." });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "show_text", text: "A response." });
     expect(shown).toEqual(["A response."]);
     expect(completions.body(0).available_tools).toEqual([]);
   });
@@ -651,7 +681,7 @@ describe("registered terminal behavior", () => {
       abort.abort();
       return "too late";
     } }]);
-    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(seen).toEqual(["response ran"]);
     expect(completions.requests).toHaveLength(1);
   });
@@ -665,7 +695,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { throw failure; } },
       { name: "later", terminal: true, run: async () => { later = true; return ""; } },
     ]);
-    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {})).rejects.toBe(failure);
+    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).rejects.toBe(failure);
     expect(later).toBe(false);
     expect(completions.requests).toHaveLength(1);
   });
@@ -675,7 +705,7 @@ describe("registered terminal behavior", () => {
     completions.enqueue(200, Fixtures.toolCalls([{ id: "finish", name: "custom_finish", arguments: "{}" }]));
     const abort = new AbortController();
     const registry = new ToolRegistry([{ name: "custom_finish", terminal: true, run: async () => { abort.abort(); return "too late"; } }]);
-    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(completions.requests).toHaveLength(1);
   });
 });

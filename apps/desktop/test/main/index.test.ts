@@ -22,7 +22,10 @@ import type { PersonalizationState } from "../../src/core/personalization/page.j
 import { memoryRow, type MemorySearch } from "../../src/core/memory/store.js";
 import { memoryFolders } from "../../src/main/native/memoryHelper.js";
 import { channels, type SettingsState } from "../../src/shared/ipc.js";
-import { deferred, eventually, toolSettings } from "../support/stubs.js";
+import { deferred, eventually, plainRequest, toolSettings, testRecorder } from "../support/stubs.js";
+
+/** A completions request with nothing to hide. */
+const hello = { role: "user", content: "hello", vars: {} };
 
 /** The texts of bullets as Settings shows them. */
 function texts(bullets: readonly { text: string }[] | undefined): string[] {
@@ -1998,14 +2001,14 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.connectorTools.map((tool) => tool.name)).toEqual(["calendar_read", "calendar_event_create", "calendar_event_read", "calendar_event_edit", "calendar_event_delete", "reminders_read", "reminder_create", "contacts_search", "contacts_add", "files_search", "file_open", "file_read_pdf", "email_compose", "notes_search", "notes_create", "messages_send", "web_read", "web_open", "change_setting"]);
     // Every app with a switch has its tools, and every tool's app a switch.
     expect(new Set(app.connectorTools.map((tool) => tool.connector))).toEqual(new Set(connectorIDs));
-    await app.connectorTools.find((tool) => tool.name === "calendar_read")?.run({}, signal, toolSettings);
-    await app.connectorTools.find((tool) => tool.name === "contacts_search")?.run({ query: "Sam" }, signal, toolSettings);
-    await app.connectorTools.find((tool) => tool.name === "files_search")?.run({ query: "tax" }, signal, toolSettings);
+    await app.connectorTools.find((tool) => tool.name === "calendar_read")?.run({}, signal, toolSettings, testRecorder());
+    await app.connectorTools.find((tool) => tool.name === "contacts_search")?.run({ query: "Sam" }, signal, toolSettings, testRecorder());
+    await app.connectorTools.find((tool) => tool.name === "files_search")?.run({ query: "tax" }, signal, toolSettings, testRecorder());
     expect(app.helpers.get("voice-macos")?.requests.map((request) => request.method)).toEqual(expect.arrayContaining(["calendarEvents", "calendars", "contactsSearch", "filesSearch"]));
-    await app.connectorTools.find((tool) => tool.name === "notes_search")?.run({ query: "offsite" }, signal, toolSettings);
-    await app.connectorTools.find((tool) => tool.name === "messages_send")?.run({ to: "sam@example.com", text: "Hi" }, signal, toolSettings);
+    await app.connectorTools.find((tool) => tool.name === "notes_search")?.run({ query: "offsite" }, signal, toolSettings, testRecorder());
+    await app.connectorTools.find((tool) => tool.name === "messages_send")?.run({ to: "sam@example.com", text: "Hi" }, signal, toolSettings, testRecorder());
     expect(app.scripts.map((script) => script.args)).toEqual([["offsite"], ["sam@example.com", "Hi"]]);
-    await app.connectorTools.find((tool) => tool.name === "web_open")?.run({ url: "https://example.com/page" }, signal, toolSettings);
+    await app.connectorTools.find((tool) => tool.name === "web_open")?.run({ url: "https://example.com/page" }, signal, toolSettings, testRecorder());
     expect(app.opened).toEqual(["https://example.com/page"]);
 
     expect(await send({ type: "setConnectorEnabled", connector: "calendar", value: false })).toEqual({ error: null });
@@ -2814,8 +2817,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       macHelper?.replies.set("filesSearch", { items: [{ path: `${home}/Documents/Tax return.pdf`, name: "Tax return.pdf", kind: "PDF document", changed: null, subject: null, authors: [], isEmail: false }] });
       macHelper?.replies.set("fileOpen", { opened: true });
 
-      expect(await app.connectorTools.find((tool) => tool.name === "files_search")?.run({ query: "tax" }, signal, toolSettings)).toContain(": ~/Documents/Tax return.pdf");
-      expect(await app.connectorTools.find((tool) => tool.name === "file_open")?.run({ path: "~/Documents/Tax return.pdf" }, signal, toolSettings)).toBe("Opened Tax return.pdf.");
+      expect(await app.connectorTools.find((tool) => tool.name === "files_search")?.run({ query: "tax" }, signal, toolSettings, testRecorder())).toContain(": ~/Documents/Tax return.pdf");
+      expect(await app.connectorTools.find((tool) => tool.name === "file_open")?.run({ path: "~/Documents/Tax return.pdf" }, signal, toolSettings, testRecorder())).toBe("Opened Tax return.pdf.");
       expect(macHelper?.requests.find((request) => request.method === "fileOpen")?.params).toEqual({ path: `${home}/Documents/Tax return.pdf`, reveal: false });
     } finally {
       vi.doUnmock("node:os");
@@ -2831,17 +2834,17 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     const macHelper = app.helpers.get("voice-macos");
 
     // `launch` loads the app afresh, so the failure is its own module's class: matched by name.
-    await expect(compose?.run(args, signal, toolSettings)).rejects.toMatchObject({ name: "NoEmailAppError" });
+    await expect(compose?.run(args, signal, toolSettings, testRecorder())).rejects.toMatchObject({ name: "NoEmailAppError" });
     expect(app.opened).toEqual([]);
 
     macHelper?.replies.set("emailApps", { systemDefault: { bundleIdentifier: "com.example.mail", name: "Example Mail" }, installed: [] });
-    expect(await compose?.run(args, signal, toolSettings)).toBe("Opened a new email to sam@example.com in Example Mail, for the user to review and send. Nothing was sent.");
+    expect(await compose?.run(args, signal, toolSettings, testRecorder())).toBe("Opened a new email to sam@example.com in Example Mail, for the user to review and send. Nothing was sent.");
     expect(app.opened).toEqual([mailtoURL({ to: ["sam@example.com"], cc: [], bcc: [], subject: "Lunch", body: "Friday?" })]);
     expect(macHelper?.requests.filter((request) => request.method === "emailApps").at(-1)?.params).toEqual({ bundleIdentifiers: [] });
 
     // An app that fails to launch fails the call, so the model never says it opened.
     app.openFailure = new Error("Failed to open URL");
-    await expect(compose?.run(args, signal, toolSettings)).rejects.toThrow("Failed to open URL");
+    await expect(compose?.run(args, signal, toolSettings, testRecorder())).rejects.toThrow("Failed to open URL");
   });
 
   test.each(["win32", "linux"] as const)("shared Answer tools and switches work on %s", async (platform) => {
@@ -2860,18 +2863,18 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(state("welcome").connectors).toEqual(expectedConnectors);
     const web = app.connectorTools.find((tool) => tool.name === "web_open");
     expect(web).toBeDefined();
-    expect(await web?.run({ url: "https://example.com/page" }, signal, toolSettings)).toContain("Opened");
+    expect(await web?.run({ url: "https://example.com/page" }, signal, toolSettings, testRecorder())).toContain("Opened");
     const compose = app.connectorTools.find((tool) => tool.name === "email_compose");
     expect(compose).toBeDefined();
     const args = { to: ["sam@example.com"], subject: "Lunch", body: "Friday?" };
     app.emailHandler = "";
-    await expect(compose?.run(args, signal, toolSettings)).rejects.toMatchObject({ name: "NoEmailAppError" });
+    await expect(compose?.run(args, signal, toolSettings, testRecorder())).rejects.toMatchObject({ name: "NoEmailAppError" });
     expect(app.opened).toEqual(["https://example.com/page"]);
     app.emailHandler = "Example Mail";
-    expect(await compose?.run(args, signal, toolSettings)).toContain("Example Mail");
+    expect(await compose?.run(args, signal, toolSettings, testRecorder())).toContain("Example Mail");
     expect(app.opened.at(-1)).toBe(mailtoURL({ to: args.to, cc: [], bcc: [], subject: args.subject, body: args.body }));
     app.openFailure = new Error("Failed to open URL");
-    await expect(compose?.run(args, signal, toolSettings)).rejects.toThrow("Failed to open URL");
+    await expect(compose?.run(args, signal, toolSettings, testRecorder())).rejects.toThrow("Failed to open URL");
     // These shared tools never invoke AppleScript or the macOS native connector APIs.
     expect(app.scripts).toEqual([]);
     const forbidden = ["calendarEvents", "contactsSearch", "filesSearch", "emailApps"];
@@ -3030,14 +3033,14 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(state().eventDuration).toBe(90);
 
     const change = app.connectorTools.find((tool) => tool.name === "change_setting");
-    await expect(change?.run({ setting: "calendar.default_event_duration_minutes", value: 50 }, signal, toolSettings)).resolves.toContain("50 min");
+    await expect(change?.run({ setting: "calendar.default_event_duration_minutes", value: 50 }, signal, toolSettings, testRecorder())).resolves.toContain("50 min");
     expect(app.stored.get("eventDurationMinutes")).toBe(50);
     expect(state().eventDuration).toBe(50);
     expect(pushed.at(-1)).toBe(50);
 
     app.savesFail = true;
     expect(await send({ type: "setEventDuration", value: 30 })).toEqual({ error: "The default event duration couldn't be saved. Check the disk and try again." });
-    await expect(change?.run({ setting: "calendar.default_event_duration_minutes", value: 30 }, signal, toolSettings)).rejects.toThrow("The setting couldn't be saved. Nothing was changed.");
+    await expect(change?.run({ setting: "calendar.default_event_duration_minutes", value: 30 }, signal, toolSettings, testRecorder())).rejects.toThrow("The setting couldn't be saved. Nothing was changed.");
     expect(state().eventDuration).toBe(50);
   });
 
@@ -3166,7 +3169,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     }
 
     const change = app.connectorTools.find((tool) => tool.name === "change_setting");
-    await expect(change?.run({ setting: "calendar.default_event_duration_minutes", value: 30 }, signal, toolSettings)).rejects.toThrow(unsavedBecauseOf("settings"));
+    await expect(change?.run({ setting: "calendar.default_event_duration_minutes", value: 30 }, signal, toolSettings, testRecorder())).rejects.toThrow(unsavedBecauseOf("settings"));
   });
 
   test("files that read show no notice and no Fix item", async () => {
@@ -3440,7 +3443,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await expect(app.backend?.warmUp("https://api.example.com", "token")).rejects.toThrow(aiOffLine);
     // The two that carry what the user said, the audio and the text.
     await expect(app.backend?.makeTranscriptionClient("https://api.example.com").transcribe(new Uint8Array([1]), null, [], "token")).rejects.toThrow(aiOffLine);
-    await expect(app.backend?.makeCompletionsClient("https://api.example.com").complete({ role: "user", content: "hello", vars: {} }, "token")).rejects.toThrow(aiOffLine);
+    await expect(app.backend?.makeCompletionsClient("https://api.example.com").complete(hello, plainRequest(hello), "token")).rejects.toThrow(aiOffLine);
     expect(app.requests).toEqual([]);
 
     // Signing in isn't AI: it reaches TabMail as ever.
@@ -3464,7 +3467,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     if (backend === null) throw new Error("no controller");
     await backend.warmUp("https://api.example.com", "token").catch(() => {});
     await backend.makeTranscriptionClient("https://api.example.com").transcribe(new Uint8Array([1]), null, [], "token").catch(() => {});
-    await backend.makeCompletionsClient("https://api.example.com").complete({ role: "user", content: "hello", vars: {} }, "token").catch(() => {});
+    await backend.makeCompletionsClient("https://api.example.com").complete(hello, plainRequest(hello), "token").catch(() => {});
     expect(app.requests).toHaveLength(4);
   });
 
@@ -3491,7 +3494,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await expect(onItsWay).resolves.toMatchObject({ text: "We ship on Friday." });
     app.requestGate = null;
     await expect(transcriber.transcribe(new Uint8Array([1]), null, [], "token")).rejects.toThrow(`${optedOutOfAILine}.`);
-    await expect(completer.complete({ role: "user", content: "hello", vars: {} }, "token")).rejects.toThrow(`${optedOutOfAILine}.`);
+    await expect(completer.complete(hello, plainRequest(hello), "token")).rejects.toThrow(`${optedOutOfAILine}.`);
     await expect(backend.warmUp(url, "token")).rejects.toThrow(`${optedOutOfAILine}.`);
     expect(app.requests).toHaveLength(1);
     // Signing in isn't AI: it reaches TabMail as ever.
@@ -3500,7 +3503,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     expect(await send({ type: "setOptsOutOfAI", value: false })).toEqual({ error: null });
     await transcriber.transcribe(new Uint8Array([1]), null, [], "token").catch(() => {});
-    await completer.complete({ role: "user", content: "hello", vars: {} }, "token").catch(() => {});
+    await completer.complete(hello, plainRequest(hello), "token").catch(() => {});
     await backend.warmUp(url, "token").catch(() => {});
     expect(app.requests).toHaveLength(5);
   });

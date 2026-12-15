@@ -16,7 +16,10 @@ import { PrivacyEngine } from "./module/privacyFilter/exchange.js";
 import { placeholderKey } from "./module/privacyFilter/placeholder.js";
 import { PrivacyCarried } from "./module/privacyFilter/restore.js";
 import { PrivacyToolRound } from "./module/privacyFilter/toolRound.js";
+import type { PrivacyOffsetMap } from "./module/privacyFilter/offsetMap.js";
+import { partStrings } from "./module/privacyFilter/parts.js";
 import type { CompletionsMessage, ToolCall } from "../backend/completions.js";
+import { caretMarker, screenMarkerOffsets } from "../dictation/screenContext.js";
 
 export { PrivacyFilterError, PrivacyToolRound };
 
@@ -53,28 +56,60 @@ export class PrivacySessionContext {
   }
 }
 
-/** Where a chain's context comes from, and how its requests are flagged. */
+/** Where a chain's context comes from: an agent chat's. */
 export interface PrivacyScope {
   readonly engine: PrivacyEngine;
   readonly context: PrivacyFilterContext;
-  readonly session: PrivacySessionContext | null;
-  /** Every request carries the flag (a chat), or only one that carries a placeholder. */
-  readonly flagsEveryRequest: boolean;
+  readonly session: PrivacySessionContext;
 }
 
-/** The scopes Voice's requests filter in (privacyLoop.js `PrivacyLoopScope`). */
+/** The scope Voice's tool loops filter in (privacyLoop.js `PrivacyLoopScope`). A dictation's sends filter in
+ * `cleanupPrivacy.ts`; its polish sends as a `PrivacyPreparedRequest`. */
 export const PrivacyLoopScope = Object.freeze({
-  /** A request with its own context, flagged only when it carries a placeholder: a fresh one (the polish), or one
-   * the caller keeps for several requests (a dictation's uploads). */
-  single: (engine: PrivacyEngine, context = new PrivacyFilterContext(engine.config)): PrivacyScope =>
-    Object.freeze({ engine, context, session: null, flagsEveryRequest: false }),
   /** An agent chat's request, on the chat's context; every request is flagged. */
   session: (session: PrivacySessionContext): PrivacyScope =>
-    Object.freeze({ engine: session.engine, context: session.context, session, flagsEveryRequest: true }),
+    Object.freeze({ engine: session.engine, context: session.context, session }),
 });
 
-/** A tool call ready to run, with its arguments as the tool uses them on the device, and beside them, when the chain
- * is flagged, the arguments the tool forwards to a third party as the model wrote them. */
+/** What a request's send reads of its privacy step: whether to flag it, the message to send, and the reply restored. */
+export interface RequestPrivacy {
+  readonly flagged: boolean;
+  prepare(message: CompletionsMessage): CompletionsMessage;
+  restoredReply(text: string): string;
+}
+
+/** A single request whose message its caller filtered and cut itself (a dictation's polish): every send of it (a retry
+ * after a refreshed token too) sends that message, and its reply is restored with what the message carried. */
+export class PrivacyPreparedRequest implements RequestPrivacy {
+  private readonly input: string;
+
+  /** `message` is the request as built, with its real values (what `prepare` is given and the content log shows);
+   * `sent` is it filtered; `restored` reads the reply back, and `flagged` says whether `sent` carries a placeholder. */
+  constructor(
+    message: CompletionsMessage,
+    private readonly sent: CompletionsMessage,
+    private readonly reader: { readonly flagged: boolean; restored(text: string): string },
+  ) {
+    this.input = JSON.stringify(message);
+  }
+
+  get flagged(): boolean {
+    return this.reader.flagged;
+  }
+
+  /** The filtered message; throws `startedChainChanged`, and nothing is sent, when given another message. */
+  prepare(message: CompletionsMessage): CompletionsMessage {
+    if (JSON.stringify(message) !== this.input) throw new PrivacyFilterError("startedChainChanged");
+    return this.sent;
+  }
+
+  restoredReply(text: string): string {
+    return this.reader.restored(text);
+  }
+}
+
+/** A tool call ready to run, with its arguments as the tool uses them on the device, and beside them the arguments
+ * the tool forwards to a third party as the model wrote them. */
 export type PreparedToolCall = ToolCall & { forwardedArguments?: Record<string, unknown> };
 
 /**
@@ -101,18 +136,20 @@ export class PrivacyToolLoop {
     return this.chain !== null;
   }
 
-  /** Whether the chain's requests carry the flag: every one of a chat, else one with a placeholder. */
+  /** A chat's every request carries the flag. */
   get flagged(): boolean {
-    return this.scope.flagsEveryRequest || this.written.size > 0;
+    return true;
   }
 
   /** The message to send (privacyLoop.js `prepare`). The first call filters every variable of `message` (all text; its
    * `role` and `content`, a prompt's name, are structure), read in sorted key order so tags are drawn as on iOS, with
    * `scanOnly` read for values only. A first round past the context's bound is filtered once more on a renewed chat
    * context. Every later call must give the same message and gets the held filtered one, after the chain's check.
-   * Never changes `message`. Throws a `PrivacyFilterError` (`startedChainChanged` when the message differs,
-   * `frozenPrefix`, `contextBound`), and nothing is to be sent. */
-  prepare(message: CompletionsMessage, scanOnly: readonly string[] = []): CompletionsMessage {
+   * Never changes `message`. The variables named in `marked` hold a screen render: its caret and selection markers are
+   * taken out before filtering, so none splits a value, and put back at the moved offsets. Throws a
+   * `PrivacyFilterError` (`startedChainChanged` when the message differs, `frozenPrefix`, `contextBound`), and nothing
+   * is to be sent. */
+  prepare(message: CompletionsMessage, scanOnly: readonly string[] = [], marked: readonly string[] = []): CompletionsMessage {
     const input = JSON.stringify(message);
     if (this.held !== null && this.chain !== null) {
       if (this.held.input !== input) throw new PrivacyFilterError("startedChainChanged");
@@ -120,12 +157,13 @@ export class PrivacyToolLoop {
       return this.held.sent;
     }
     const keys = Object.keys(message.vars).sort();
-    const parts = keys.map((key) => ({ text: message.vars[key] ?? "" }));
+    const texts = keys.map((key) => (marked.includes(key) ? unmarked(message.vars[key] ?? "") : { text: message.vars[key] ?? "", at: [] }));
+    const parts = texts.map(({ text }) => ({ text }));
     let chain: PrivacyFilterChain;
     try {
       chain = this.newChain(parts, scanOnly);
     } catch (error) {
-      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound" || this.scope.session === null) throw error;
+      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
       this.context = this.scope.session.renew();
       this.carried = new PrivacyCarried([], this.context);
       chain = this.newChain(parts, scanOnly);
@@ -133,8 +171,9 @@ export class PrivacyToolLoop {
     const vars: Record<string, string> = {};
     keys.forEach((key, i) => {
       const text = chain.first.parts[i]?.text;
-      if (typeof text !== "string") throw new PrivacyFilterError("unfilteredField");
-      vars[key] = text;
+      const map = chain.first.filtered.offsets[i];
+      if (typeof text !== "string" || map === undefined) throw new PrivacyFilterError("unfilteredField");
+      vars[key] = remarked(text, texts[i]?.at ?? [], map);
     });
     const sent: CompletionsMessage = { role: message.role, content: message.content, vars };
     this.chain = chain;
@@ -158,31 +197,46 @@ export class PrivacyToolLoop {
    * one call, then the chain's check. Returns each output as the model reads it; an output holding a JSON object or
    * array is filtered in its decoded values and encoded again. Throws, and nothing of the round is to be sent, on a
    * handle that is missing, repeated or names no piece (`toolRoundHandles`), a bare earlier value (`frozenPrefix`), or
-   * the context's bound (`contextBound`, which renews a chat's context so its next request starts fresh). */
-  round(outputs: readonly string[], recorder: PrivacyToolRound): string[] {
+   * the context's bound (`contextBound`, which renews a chat's context so its next request starts fresh). The outputs
+   * at the indices in `marked` are screen renders, their markers handled as `prepare` handles them. */
+  round(outputs: readonly string[], recorder: PrivacyToolRound, marked: readonly number[] = []): string[] {
     if (this.chain === null) throw new PrivacyFilterError("startedChainChanged");
+    const texts = outputs.map((output, i) => (marked.includes(i) ? unmarked(output) : { text: output, at: [] }));
+    const parts = recorder.parts(texts.map(({ text }) => text));
     let result;
     try {
-      result = this.chain.roundParts(recorder.parts([...outputs]));
+      result = this.chain.roundParts(parts);
     } catch (error) {
-      if (error instanceof PrivacyFilterError && error.code === "contextBound") this.scope.session?.renew();
+      if (error instanceof PrivacyFilterError && error.code === "contextBound") this.scope.session.renew();
       throw error;
     }
     this.record(result.filtered.written);
-    return result.outputs;
+    // Each output's first text among the call's filtered texts: a text output is one, a JSON output one per string value
+    // once assembled (a cut recorded in it is one of them), so it is counted in the filtered output, whose keys are
+    // only reordered.
+    let first = 0;
+    return result.outputs.map((output: string, i: number) => {
+      const part = parts[i];
+      const at = texts[i]?.at ?? [];
+      const map = result.filtered.offsets[first];
+      first += part !== undefined && "json" in part ? partStrings({ json: JSON.parse(output), structural: part.structural }).length : 1;
+      if (at.length === 0) return output;
+      // A marked output that parsed as JSON has no single text to put its markers back into: it goes without them.
+      if (map === undefined || part === undefined || "json" in part) return output;
+      return remarked(output, at, map);
+    });
   }
 
-  /** A tool call ready to run (privacyLoop.js `preparedCall`): `{ call }`, or `{ refused }`, the result the model gets
-   * in its place (the call is not run). A flagged chain's call has every string argument restored on a copy, the
-   * arguments a tool forwards to a third party kept as the model wrote them, and a device URL holding a placeholder
-   * refused; empty argument text is the empty object, as the backend reads it. An unflagged chain's call runs as
-   * written. The call as written stays in the conversation state the backend replays. */
-  preparedCall(call: ToolCall): { call: PreparedToolCall } | { refused: string } {
-    if (!this.flagged) return { call };
+  /** A tool call ready to run (privacyLoop.js `preparedCall`): `{ call }`, or `{ refused, code }`, the result the
+   * model gets in its place (the call is not run) and why (`undecodable`, `privateLink`, `privateName`,
+   * `unavailable`). The call has every string argument restored on a copy, the arguments a tool forwards to a third
+   * party kept as the model wrote them, and a device URL holding a placeholder refused; empty argument text is the
+   * empty object, as the backend reads it. The call as written stays in the conversation state the backend replays. */
+  preparedCall(call: ToolCall): { call: PreparedToolCall } | { refused: string; code: string } {
     const toolCalls = this.scope.engine.toolCalls;
     const text = call.function.arguments.trim() === "" ? "{}" : call.function.arguments;
     const prepared = toolCalls.prepare(call.function.name, text, this.carried);
-    if (prepared.refused !== undefined) return { refused: toolCalls.result(prepared.refused) };
+    if (prepared.refused !== undefined) return { refused: toolCalls.result(prepared.refused), code: prepared.refused };
     if (prepared.run === undefined) throw new PrivacyFilterError("unresolvedAnswer");
     return {
       call: {
@@ -193,17 +247,15 @@ export class PrivacyToolLoop {
     };
   }
 
-  /** The chain's text answer with its real values back (privacyLoop.js `restored`, a text reader's `assistant`); an
-   * unflagged answer is read as given. Throws `unresolvedAnswer` when it holds a placeholder the chain did not carry. */
+  /** The chain's text answer with its real values back (privacyLoop.js `restored`, a text reader's `assistant`).
+   * Throws `unresolvedAnswer` when it holds a placeholder the chain did not carry. */
   restoredReply(text: string): string {
-    if (!this.flagged) return text;
     return this.scope.engine.restore.restoreText(text, this.carried);
   }
 
   /** A text shown from the stream (a server tool's label) restored, or null when it holds an unresolved match: it is
-   * dropped, not shown (privacyLoop.js `shown`). Unflagged, it is shown as given. */
+   * dropped, not shown (privacyLoop.js `shown`). */
   shown(text: string): string | null {
-    if (!this.flagged) return text;
     try {
       return this.scope.engine.restore.restoreText(text, this.carried);
     } catch {
@@ -215,4 +267,30 @@ export class PrivacyToolLoop {
     for (const placeholder of written) this.written.set(placeholderKey(placeholder), placeholder);
     this.carried = new PrivacyCarried([...this.written.values()], this.context);
   }
+}
+
+/** `text` without the screen markers on its focused field's lines, and each marker's offset in what is left. */
+export function unmarked(text: string): { text: string; at: number[] } {
+  let plain = "";
+  let from = 0;
+  const at: number[] = [];
+  for (const offset of screenMarkerOffsets(text)) {
+    plain += text.slice(from, offset);
+    at.push(plain.length);
+    from = offset + caretMarker.length;
+  }
+  return { text: plain + text.slice(from), at };
+}
+
+/** `filtered` with a marker put back at each of `at`'s offsets as `map` moves it: one inside a value goes after its
+ * placeholder, one at its start before it. */
+function remarked(filtered: string, at: readonly number[], map: PrivacyOffsetMap): string {
+  let text = "";
+  let from = 0;
+  for (const offset of at) {
+    const to = map.filteredOffset(offset);
+    text += filtered.slice(from, to) + caretMarker;
+    from = to;
+  }
+  return text + filtered.slice(from);
 }

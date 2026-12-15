@@ -16,9 +16,12 @@ import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
+import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound, unmarked } from "../privacyFilter/loop.js";
+import { PrivacyExchange, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
 import { DictationCleanup, spacedFromCaret } from "./cleanup.js";
+import { type DictationInputs, filteredDictation, filteredFitting, scanText } from "./cleanupPrivacy.js";
 import * as config from "../config.js";
 import { contextTerms, termCandidates, type WordFrequencies } from "../dictionary/contextTerms.js";
 import type { DictionaryWords } from "../dictionary/entries.js";
@@ -182,6 +185,11 @@ export class DictationController extends Observable {
   private currentTip: DictationTip | null = null;
   private emailApp: EmailApp | null = null;
   private currentChat: AgentChat | null = null;
+  /** The open chat's privacy filter context, never persisted and never on `AgentChat` (plain data the renderer gets):
+   * its requests hide a value the chat already hid with the same placeholder. Created by the first agent request,
+   * released wherever the chat goes and when the account changes. A first request that failed leaves it for the next
+   * one when its empty chat window closes (`teardown`), so a value it sent bare stays known. */
+  private chatPrivacy: PrivacySessionContext | null = null;
   /** The bubbles whose tools ran, the most recent first: for the app's life, never saved. */
   private recent: BubbleKey[] = [];
   /** The apps whose tools run now: one at a time, as the answer's tools run in turn. */
@@ -706,7 +714,9 @@ export class DictationController extends Observable {
    * asked once for both reads (`wordFrequencies`, amended 2026-11-05), for at most
    * `wordFrequenciesTimeout`; a dictation whose answer doesn't come sends no screen terms. */
   private async vocabulary(dictionary: DictionaryWords, cleans: boolean): Promise<string[]> {
-    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${screen.renderedText}` : null);
+    // The read without the helper's caret and selection markers: a marker inside a value would split it into a term
+    // the privacy filter does not know as that value.
+    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${unmarked(screen.renderedText).text}` : null);
     const shown = textOf(this.screenRead);
     const window = textOf(this.screenRead && this.windowScreen);
     const candidates = [...new Set([shown, window].flatMap((text) => (text === null ? [] : termCandidates(text))))];
@@ -794,14 +804,47 @@ export class DictationController extends Observable {
       if (waited?.late) log.debug(`DictationController: screen read not done in time (waited ${elapsed(waiting)}); continuing without it`);
       else if (waited) log.debug(() => `DictationController: waited ${elapsed(waiting)} for the screen read${waited.stopped ? ", stopped with what it had read" : ""}`);
     }
-    const cleanup = cleans ? DictationCleanup.variables(context, cleanupDictionary(settings.dictionary)) : undefined;
     const client = this.deps.makeTranscriptionClient(settings.backendURL);
     const completions = this.deps.makeCompletionsClient(settings.backendURL);
-    const vocabulary = await this.vocabulary(settings.dictionary, cleans);
-    return {
-      send: (flac, signal) => sendForHold(release, account, userID, (token) => client.transcribe(flac, language, vocabulary, token, signal, cleanup)),
-      polish: cleanup ? (text, signal) => sendForHold(release, account, userID, (token) => completions.complete({ role: "system", content: DictationCleanup.prompt, vars: { ...cleanup, dictation: text } }, token, signal)) : null,
+    // Every read this dictation took text from, read for values to hide and never sent: the screen it waited for and
+    // what the window shows, then the whole window, as the vocabulary reads them. A read past the filter's bound is
+    // left out of the scan, the whole window first (`filteredFitting`).
+    const shown = [...new Set([context, this.screenRead].filter((read) => read !== null).map(scanText))];
+    const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)].filter((text) => !shown.includes(text)) : [];
+    const choices = [[...shown, ...whole], shown, []].filter((choice, index, all) => index === 0 || choice.length < (all[index - 1]?.length ?? 0));
+    const inputs: DictationInputs = {
+      cleanup: cleans ? { context, dictionary: cleanupDictionary(settings.dictionary) } : null,
+      vocabulary: await this.vocabulary(settings.dictionary, cleans),
     };
+    // Filtered once, in this dictation's own context, and sent as is by every upload of it: a failure fails the
+    // upload with the plain failed line, and nothing goes out unfiltered.
+    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), choices));
+    const real = { vocabulary: inputs.vocabulary, ...(inputs.cleanup ? { cleanup: DictationCleanup.variables(context, inputs.cleanup.dictionary) } : {}) };
+    return {
+      send: (flac, signal) => sendForHold(release, account, userID, (token) => client.transcribe(flac, language, sent.vocabulary, token, signal, sent.cleanup, { flagged: sent.privacy.flagged, holdsPlaceholder: (cleaned) => sent.privacy.holdsPlaceholder(cleaned), real })),
+      polish: cleans ? (text, signal) => {
+        // Its own context, with the scan-only reads the upload's filter took: a retry after a refreshed token resends
+        // the filtered message, and the reply is restored with it.
+        const polish = filteredDictation(inputs, new PrivacyExchange(TEXT_READER, bundledEngine(), [...sent.scanOnly]), text);
+        const message = { role: "system", content: DictationCleanup.prompt, vars: { ...real.cleanup, dictation: text } };
+        const filtered = { ...message, vars: { ...polish.cleanup, dictation: polish.dictation ?? "" } };
+        const privacy = new PrivacyPreparedRequest(message, filtered, polish.privacy);
+        return sendForHold(release, account, userID, (token) => completions.complete(message, privacy, token, signal));
+      } : null,
+    };
+  }
+
+  /** `filter`'s result; a privacy filter failure becomes the plain failed line, never the filter's own code. */
+  private static filteredUpload<T>(filter: () => T): T {
+    try {
+      return filter();
+    } catch (error) {
+      if (error instanceof PrivacyFilterError) {
+        log.error(`DictationController: the upload could not be filtered (${error.code}); nothing sent`);
+        throw new Error(dictationFailedMessage, { cause: error });
+      }
+      throw error;
+    }
   }
 
   /** Waits for the transcription `obtain` gets, in its parts (one, or a long dictation's chunks), and
@@ -913,9 +956,13 @@ export class DictationController extends Observable {
         // What the tools work with, from the settings read at key-down: a change meanwhile applies next time.
         const toolSettings: ToolSettings = { eventDuration: settings.eventDuration };
         const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal);
+        this.chatPrivacy ??= new PrivacySessionContext(bundledEngine());
+        const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
+        // The whole-window read, when it has finished, is scanned beside the shown screen (never sent).
+        const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)] : [];
         const { tool, text } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
-          client, account, userID, (event) => registry.serverEvent(event), signal,
+          client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
         );
         if (!isCurrent()) return;
         if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), settings.memorySizeLimit);
@@ -945,7 +992,7 @@ export class DictationController extends Observable {
       // does, with the line that says why (`aiGatedTransport`), and is not a failure to report.
       if (error instanceof AIOffError) log.debug(`DictationController: ${mode} ended: AI features are off`);
       else log.error(`DictationController: ${mode} failed: ${errorName(error)}`);
-      this.fail(error instanceof Error && error.message !== "" ? error.message : "Dictation failed. Please try again.");
+      this.fail(error instanceof Error && error.message !== "" ? error.message : dictationFailedMessage);
     }
   }
 
@@ -1209,9 +1256,9 @@ export class DictationController extends Observable {
     const definitions: RegisteredTool[] = [
       ...config.answerServerTools.map((name) => ({ name, terminal: false })),
       ...connectors.filter((connector) => connectorTools.some((tool) => tool.connector === connector.id)).flatMap((connector) => (connector.serverTools ?? []).map((name) => ({ name, terminal: false, bubble: connector.id }))),
-      ...(connectorTools.length === 0 ? [] : [{ name: config.confirmationTool, terminal: false, preservesConfirmation: true, run: (call: ToolCall, round: number) => this.runConfirmationTool(call, round, (tool, args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal), tool.progressLabelFor?.(args))) }]),
-      ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number) => this.runConnectorTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal), tool.progressLabelFor?.(args))) })),
-      ...MemoryTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, progressLabel: config.memoryToolProgressLabel, run: (call: ToolCall) => this.runMemoryTool(call, memory) })),
+      ...(connectorTools.length === 0 ? [] : [{ name: config.confirmationTool, terminal: false, preservesConfirmation: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConfirmationTool(call, round, (tool, args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) }]),
+      ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConnectorTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) })),
+      ...MemoryTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, progressLabel: config.memoryToolProgressLabel, run: (call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runMemoryTool(call, memory, recorder) })),
       ...KBTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, run: async (call: ToolCall) => this.runKBTool(call) })),
       ...(windowRead !== null && context !== null ? [{ name: config.screenReadTool, terminal: false, bubble: screenReadBubble, progressLabel: config.screenReadProgressLabel, run: () => this.runScreenRead(windowRead) }] : []),
       ...offered.map((name) => {
@@ -1321,14 +1368,14 @@ export class DictationController extends Observable {
 
   /** Runs a memory tool: it only reads, so it asks nothing; memory's bubble runs, and the chat window
    * says what it does. */
-  private async runMemoryTool(call: ToolCall, memoryTools: MemoryTools): Promise<string> {
+  private async runMemoryTool(call: ToolCall, memoryTools: MemoryTools, recorder: PrivacyToolRound): Promise<string> {
     const args = parsedJSON(call.function.arguments);
     if (!isJSONObject(args)) {
       log.error(`DictationController: ${call.function.name} called with arguments that aren't a JSON object`);
       return "Error: the arguments were not a JSON object.";
     }
     log.debug(`DictationController: running ${call.function.name}`);
-    return memoryTools.run(call.function.name, args);
+    return memoryTools.run(call.function.name, args, recorder);
   }
 
   /** Runs `screen_read`: waits for the whole window as agent mode waits for the screen
@@ -1373,12 +1420,15 @@ export class DictationController extends Observable {
     this.deps.memory.prepare();
   }
 
-  /** Runs `tool`, confirmed if it asks: the chat window says what it does, and its app's bubble runs. */
-  private async runTool(tool: ConnectorTool, args: Record<string, unknown>, settings: ToolSettings, signal: AbortSignal): Promise<string> {
+  /** Runs `tool`, confirmed if it asks: the chat window says what it does, and its app's bubble runs. A tool that
+   * fails drops what it recorded on `recorder`: its error, not its text, is what the model reads. */
+  private async runTool(tool: ConnectorTool, args: Record<string, unknown>, settings: ToolSettings, signal: AbortSignal, recorder: PrivacyToolRound): Promise<string> {
     log.debug(`DictationController: running ${tool.name}`);
+    const recorded = recorder.registrationCount;
     try {
-      return await tool.run(args, signal, settings);
+      return await tool.run(args, signal, settings, recorder);
     } catch (error) {
+      recorder.dropFrom(recorded);
       log.error(`DictationController: ${tool.name} failed: ${errorName(error)}`);
       return `Error: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -1544,9 +1594,11 @@ export class DictationController extends Observable {
       const language = await this.languageRead;
       if (!isCurrent()) return;
       const client = this.deps.makeTranscriptionClient(settings.backendURL);
+      const vocabulary = dictationVocabulary(settings.dictionary, [], [], false);
+      const sent = DictationController.filteredUpload(() => filteredDictation({ cleanup: null, vocabulary }, new PrivacyExchange(TEXT_READER, bundledEngine())));
       // Past the deadline the answer is abandoned below, which calls off its request and waits.
       const transcription = await this.withinDeadline(deadline, () =>
-        this.transcribeRetrying(() => withFreshToken(account, userID, (token) => client.transcribe(recording.flac, language, dictationVocabulary(settings.dictionary, [], [], false), token, signal)), isCurrent, signal),
+        this.transcribeRetrying(() => withFreshToken(account, userID, (token) => client.transcribe(recording.flac, language, sent.vocabulary, token, signal, undefined, { flagged: sent.privacy.flagged, holdsPlaceholder: (cleaned) => sent.privacy.holdsPlaceholder(cleaned), real: { vocabulary } })), isCurrent, signal),
       );
       if (!isCurrent()) return;
       const transcript = trimWhitespace(transcription.text);
@@ -1894,6 +1946,8 @@ export class DictationController extends Observable {
   /** Escape or the window's close button: the conversation is gone, and a follow-up under way is
    * canceled. */
   closeChat(): void {
+    // A failed first request's context goes too, with no chat window open.
+    this.chatPrivacy = null;
     if (this.currentChat === null) return;
     this.endConversation();
     log.debug("DictationController: chat window closed");
@@ -1918,6 +1972,12 @@ export class DictationController extends Observable {
    * through `kb_add`, `kb_del` and Settings: memory keeps the requests, and `memory_search` finds them
    * (ADR-DESK-063). */
   private dropChat(): void {
+    this.chatPrivacy = null;
+    this.hideChat();
+  }
+
+  /** The chat window closes, its privacy context kept. */
+  private hideChat(): void {
     cancelTimer(this.chatCloseTimer);
     this.chatCloseTimer = null;
     this.setChat(null);
@@ -1928,6 +1988,8 @@ export class DictationController extends Observable {
   private accountChanged(): void {
     // No agent request from before writes to the knowledge base (root ADR-035).
     this.deps.prompts.accountChanged();
+    // Nothing the filter learned under one account hides a value under the next, in any mode.
+    this.chatPrivacy = null;
     // A dictation never reaches the chat (one is open only after an agent request, and every request
     // while it is open is one): it goes on, its transcription and cleanup both from the account signed
     // in at the upload.
@@ -1983,8 +2045,9 @@ export class DictationController extends Observable {
     const chat = this.currentChat;
     if (chat !== null && (chat.pendingRequest !== null || chat.questions.length > 0)) this.setChat({ ...chat, pendingRequest: null, questions: [], activity: null });
     // A chat window a tool opened with nothing in it yet goes, whether the request failed, was
-    // canceled or ended with the account: the pill says what failed, and the next hold dictates.
-    if (this.currentChat?.turns.length === 0) this.dropChat();
+    // canceled or ended with the account: the pill says what failed, and the next hold dictates. Its privacy context
+    // stays for the next request, which may retry what this one sent.
+    if (this.currentChat?.turns.length === 0) this.hideChat();
   }
 
   private fail(message: string): void {
@@ -2053,6 +2116,9 @@ type Timer = ReturnType<typeof setTimeout>;
 /** How the chat window's question ended: the user confirmed or declined it (a question left
  * unanswered for `confirmationTimeout` is declined), or answered it aloud (`spoken`, the words). */
 type ConfirmationAnswer = "confirmed" | "declined" | { spoken: string };
+
+/** What a dictation's pill says when it fails with no message of its own to show. */
+const dictationFailedMessage = "Dictation failed. Please try again.";
 
 /** Sends a recording, or a chunk of one, with what every upload of the dictation sends (`prepareUpload`). */
 interface Upload {
