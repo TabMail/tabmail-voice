@@ -334,6 +334,10 @@ final class MicrophoneCapture: @unchecked Sendable {
             throw CaptureError.cannotConvert
         }
         let supplied = OSAllocatedUnfairLock(initialState: false)
+        // The converter calls its input block synchronously inside `convert`, on this thread, so the buffer never
+        // crosses threads. The block is @Sendable in Xcode 26.5's SDK (the release build's) and not in Xcode 27's;
+        // the box compiles the same under both.
+        let input = ConverterInput(buffer: buffer)
         var conversionError: NSError?
         let status = converter.convert(to: output, error: &conversionError) { _, outStatus in
             let wasSupplied = supplied.withLock { value in
@@ -345,7 +349,7 @@ final class MicrophoneCapture: @unchecked Sendable {
                 return nil
             }
             outStatus.pointee = .haveData
-            return buffer
+            return input.buffer
         }
         if status == .error { throw conversionError ?? CaptureError.cannotConvert }
         guard let channel = output.floatChannelData?[0] else { throw CaptureError.cannotConvert }
@@ -405,5 +409,14 @@ struct MicrophoneSessions {
     /// `session`'s start failed: nothing runs, no older session starts, and the process ends.
     mutating func failed(_ session: Int) {
         voice_core_microphone_failed(&state, Int64(session))
+    }
+}
+
+/// The one buffer `MicrophoneCapture.convert` hands its converter's input block (why a box: see there).
+private final class ConverterInput: @unchecked Sendable {
+    let buffer: AVAudioPCMBuffer
+
+    init(buffer: AVAudioPCMBuffer) {
+        self.buffer = buffer
     }
 }
