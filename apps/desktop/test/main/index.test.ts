@@ -686,6 +686,7 @@ vi.mock("../../src/main/windows.js", () => ({
 /** Launches the main process on `platform`. */
 const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 const execPathDescriptor = Object.getOwnPropertyDescriptor(process, "execPath")!;
+const archDescriptor = Object.getOwnPropertyDescriptor(process, "arch")!;
 
 /** A key-down's target capture, which also asks that target's caret, then a pause for the caret's
  * answer: the hold's place is known after it. */
@@ -704,8 +705,11 @@ async function launch(platform: NodeJS.Platform, linuxExecutable = "/opt/TabMail
 }
 
 afterEach(() => {
+  // A test that stands in another platform or architecture never restores it itself: one that timed out would
+  // restore it later, in the middle of the next test.
   if (platformDescriptor) Object.defineProperty(process, "platform", platformDescriptor);
   Object.defineProperty(process, "execPath", execPathDescriptor);
+  Object.defineProperty(process, "arch", archDescriptor);
   app.handlers.clear();
   app.listeners.clear();
   app.appEvents.clear();
@@ -4249,13 +4253,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     // Each architecture the app can run as: the universal app runs as either.
     test.each(["arm64", "x64"])("a packaged build running as %s updates by itself from that architecture's feed, silently to the console, and shows it in the menu", async (runningAs) => {
-      const arch = Object.getOwnPropertyDescriptor(process, "arch");
       Object.defineProperty(process, "arch", { value: runningAs, configurable: true });
-      try {
-        await launchPackaged();
-      } finally {
-        if (arch) Object.defineProperty(process, "arch", arch);
-      }
+      await launchPackaged();
       const updater = app.autoUpdater;
 
       expect(updater?.autoDownload).toBe(true);
