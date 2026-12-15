@@ -7,7 +7,9 @@
 # installed without their install scripts. The PDF reader's release check (scripts/release/verify-pdf.cjs, which
 # build-unsigned.yml runs on each packaged Mac app) runs its cases here too, on a build that is not packaged: the
 # app's main code and the one helper the reader calls, built on a Mac with the release build's toolchain; its install
-# runs only Electron's own install script, which fetches the Electron the lockfile pins. No secrets, no cache,
+# runs only Electron's own install script, which fetches the Electron the lockfile pins. The same job compiles and
+# tests every macOS helper target with the release build's command and pinned Xcode, so a target that compiles with a
+# later Xcode but not the pinned one fails here, not at the tag. No secrets, no cache,
 # read-only token; every action pinned to a full commit SHA, with the same Node and npm as build-unsigned.yml.
 
 name: Pull request checks
@@ -73,7 +75,7 @@ jobs:
 
   pdf-release-check:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -115,6 +117,14 @@ jobs:
           set -euo pipefail
           npx --yes npm@11.19.1 ci --ignore-scripts
           node node_modules/electron/install.js
+
+      - name: Compile and test every macOS helper target, as the release's checks do
+        shell: bash
+        working-directory: apps/desktop
+        # build-unsigned.yml's checks job runs this command on the same Xcode. Building only the PDF reader's helper
+        # left the other targets uncompiled on that SDK until a tag: AVFAudio's converter input block is @Sendable in
+        # Xcode 26.5's SDK and not in later ones, so a capture that compiled on a newer Mac failed the release build.
+        run: ./scripts/swift-errors.sh test -c release --no-parallel
 
       - name: Build the main code and the macOS helper
         shell: bash
