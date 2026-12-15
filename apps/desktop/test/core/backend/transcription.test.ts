@@ -8,7 +8,7 @@ import { BackendError } from "../../../src/core/backend/errors.js";
 import { type CleanupVariables, TranscriptionClient } from "../../../src/core/backend/transcription.js";
 import { configureLog, type LogLevel, setDebugMode } from "../../../src/core/log.js";
 import { base64 } from "../../../src/core/util/text.js";
-import { Fixtures, signedIn, StubTransport } from "../../support/stubs.js";
+import { Fixtures, loggedContent, signedIn, StubTransport } from "../../support/stubs.js";
 
 const baseURL = "https://api.example.com";
 const flac = new TextEncoder().encode("fLaC-test-audio");
@@ -136,6 +136,21 @@ describe("TranscriptionClient", () => {
     expect(stub.body(0).redacted_placeholders).toBe(true);
     expect(Object.keys(stub.body(1)).sort()).toEqual(["audio", "cleanup", "format"]);
     expect(TranscriptionClient.loggedBody(12, null, [], cleanup, true)).toContain(`"redacted_placeholders":true`);
+  });
+
+  /** The debug log's content entry shows the fields as built, real values in them; the body sent is filtered. */
+  test("logs the real fields of a filtered upload and sends the filtered ones", async () => {
+    const stub = new StubTransport();
+    stub.enqueue(200, { text: "send it" });
+    const client = makeClient(stub);
+    const real = { vocabulary: ["Xyvora", "Kxm9QpLz"], cleanup: { ...cleanup, screen_text: "Password: Kxm9QpLz" } };
+    const privacy = { flagged: true, holdsPlaceholder: () => false, real };
+    const entries = await loggedContent(() => client.transcribe(flac, null, ["Xyvora"], "t", undefined, { ...cleanup, screen_text: "Password: [PASSWORD_abcde]" }, privacy).then(() => undefined));
+    const logged = entries.filter((entry) => entry.label === "Transcription request").map((entry) => entry.text).join("\n");
+    expect(logged).toContain("Kxm9QpLz");
+    expect(logged).not.toContain("[PASSWORD_abcde]");
+    expect(stub.body(0).vocabulary).toEqual(["Xyvora"]);
+    expect(JSON.stringify(stub.body(0))).not.toContain("Kxm9QpLz");
   });
 
   test("rejects a cleaned text that is not a string", async () => {

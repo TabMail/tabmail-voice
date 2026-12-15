@@ -9,9 +9,9 @@
 import type { CleanupVariables } from "../backend/transcription.js";
 import * as config from "../config.js";
 import { log } from "../log.js";
-import { unmarked } from "../privacyFilter/loop.js";
+import { bundledEngine, unmarked } from "../privacyFilter/loop.js";
 import { PrivacyAnswerCheck } from "../privacyFilter/module/privacyFilter/answerCheck.js";
-import { PrivacyFilterError } from "../privacyFilter/module/privacyFilter/config.js";
+import { PrivacyFilterError, unheldEndLookAhead } from "../privacyFilter/module/privacyFilter/config.js";
 import { placeholderSafeCut, protectedRangesOf } from "../privacyFilter/module/privacyFilter/cuts.js";
 import { type makeSent, PrivacyExchange, TEXT_READER, type PrivacyEngine } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderKey } from "../privacyFilter/module/privacyFilter/placeholder.js";
@@ -73,36 +73,40 @@ export class DictationPrivacy {
 
 /** The text a screen read holds, without the helper's markers, for a send's scan-only texts: every read the dictation
  * took text from is read for values to hide, never sent. Each part is the window the cleanup could send of it
- * (`sendable`): around the caret, or from the start for a read without one (the whole window). */
+ * (`sendable`): around the caret the cleanup places (`placedScreen`: the helper's marker, a field line, the appended
+ * field or a terminal's cursor), or from the start for a read without one (the whole window). */
 export function scanText(screen: ScreenContext | null): string {
   if (screen === null) return "";
-  const rendered = unmarked(screen.renderedText);
+  const placed = placedScreen(screen);
+  const rendered = placed ?? { text: unmarked(screen.renderedText).text, caret: 0 };
   const field = `${screen.textBeforeCaret}${screen.selectedText}${screen.textAfterCaret}`;
   const windowOf = (text: string, caret: number): string => {
     const { start, end } = sendable(text, caret, 0);
     return text.slice(start, end);
   };
-  return [screen.windowTitle ?? "", screen.host ?? "", windowOf(rendered.text, rendered.at[0] ?? 0), windowOf(field, screen.textBeforeCaret.length)].join("\n");
+  return [screen.windowTitle ?? "", screen.host ?? "", windowOf(rendered.text, rendered.caret), windowOf(field, screen.textBeforeCaret.length)].join("\n");
 }
 
 /**
- * The part of `text` the cleanup could send around `caret`: `cleanupContextBefore` before it and `cleanupContextAfter`
- * after it, plus `extra` (the selection the cleanup leaves out) on each side. Where a side is cut, its first or last
- * whitespace-separated token is dropped too, so no part of a value at the edge is filtered or sent; a side with no
- * whitespace past the cut keeps nothing on that side. The filter reads only this part, so its cost does not grow with
- * the screen.
+ * The part of `text` the filter reads around `caret`: `cleanupContextBefore` before it and `cleanupContextAfter` after
+ * it, plus `extra` (the selection the cleanup leaves out) and the filter's look-ahead (`unheldEndLookAhead`) on each
+ * side. Where a side is cut, its first or last whitespace-separated token is dropped too; a side with no whitespace
+ * past the cut keeps nothing on that side. The look-ahead puts a value that crosses the cleanup's own limit inside
+ * the filtered text, so it goes as a placeholder, which the cut after filtering keeps or drops whole. The filter's
+ * cost does not grow with the screen.
  */
 export function sendable(text: string, caret: number, extra: number): Span {
-  let start = Math.max(0, caret - config.cleanupContextBefore - extra);
-  let end = Math.min(text.length, caret + config.cleanupContextAfter + extra);
+  const margin = unheldEndLookAhead(bundledEngine().config) + extra;
+  let start = Math.max(0, caret - config.cleanupContextBefore - margin);
+  let end = Math.min(text.length, caret + config.cleanupContextAfter + margin);
   if (start > 0) {
     const gap = text.slice(start, caret).search(/\s/u);
     start = gap === -1 ? caret : start + gap + 1;
   }
   if (end < text.length) {
-    const before = text.slice(caret, end);
-    const gap = Math.max(...[...before.matchAll(/\s/gu)].map((match) => match.index), -1);
-    end = gap === -1 ? caret : caret + gap;
+    let gap = end - 1;
+    while (gap >= caret && !/\s/u.test(text[gap] ?? "")) gap -= 1;
+    end = Math.max(caret, gap);
   }
   return { start, end };
 }
@@ -140,7 +144,8 @@ export function filteredFitting(inputs: DictationInputs, engine: PrivacyEngine, 
 /**
  * `inputs` filtered for one send by `exchange`, its texts in one filter call with the exchange's scan-only texts;
  * `dictation` is the polish's joined text.
- * - The screen is first cut to the part the cleanup could send (`sendable`), so the filter's cost does not grow with it.
+ * - The screen is first cut to the part the cleanup could send and the filter's look-ahead (`sendable`), so the filter's
+ *   cost does not grow with it.
  * - The selection the cleanup leaves out is cut from the screen after each of its ends moves outward out of every value
  *   it falls in, so an unselected rest of a value goes with it.
  * - The caret marker goes in through the filter's offsets: inside a value, after its placeholder.

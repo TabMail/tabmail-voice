@@ -753,6 +753,44 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
   });
 
+  /** A terminal is scanned around its cursor (usually at the bottom of a long viewport): a cued password beside the
+   * cursor is never a term, in every mode; a term far above it, read but not scanned, still goes (control). */
+  describe.each<[string, DictationMode, boolean]>([
+    ["dictation with the cleanup", "dictation", true],
+    ["dictation without the cleanup", "dictation", false],
+    ["agent mode", "agent", true],
+  ])("%s in a terminal", (_, mode, smartDictation) => {
+    test("sends no term that is a value cued beside the cursor", async () => {
+      prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"] };
+      transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
+      if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
+      const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+      const rendered = `ask Quillon ${"word ".repeat(2 * config.cleanupContextBefore)}\nPassword: KxmQpLzwRtYv\n$ `;
+      const run = { id: 1, text: rendered, connected: false, complete: true, renderedOffset: 0 };
+      controller.captureContext = async () => blankScreen({
+        appName: "Example Terminal",
+        windowTitle: "shell",
+        renderedText: rendered,
+        terminalViewport: {
+          renderedText: rendered,
+          complete: true,
+          caret: { status: "exact", surface: 1, run: 1, offset: rendered.length, renderedOffset: rendered.length },
+          selectedText: "",
+          selectionComplete: true,
+          surfaces: [{ id: 1, frame: [0, 0, 100, 20], runs: [run], selection: { complete: true, ranges: [] } }],
+        },
+      } as Partial<ScreenContext>);
+
+      await holdAndRelease(controller, mode);
+
+      expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+      const vocabulary = transcription.body(0).vocabulary as string[];
+      expect(vocabulary).toContain("Quillon");
+      expect(vocabulary.filter((term) => /Kxm|QpLz/.test(term))).toEqual([]);
+      for (const sent of [...transcription.requests, ...completions.requests]) expect(sent.body).not.toContain("QpLzwRtYv");
+    });
+  });
+
   /** A whole window too large for the filter's bound is left out of the scan, so a dictation that worked before the
    * filter still works; the screen's other terms still go. */
   test("a dictation over a huge window with Smart Dictation off still dictates", async () => {
@@ -768,6 +806,34 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(pastes).toEqual([transcript]);
     expect(transcription.requests).toHaveLength(1);
     expect(transcription.body(0).vocabulary).toContain("Xyvora");
+  });
+
+  /** A scan-only read the filter refuses at its bound is left out, the whole window first, and the dictation still
+   * sends, filtered; the shown read is still scanned. */
+  test("an upload over the filter's bound drops the whole window from the scan and still sends", async () => {
+    prefs.value = { ...defaultSettings(), smartDictation: false };
+    transcription.enqueue(200, { text: transcript });
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "Password: KxmQpLzwRtYv\nask Xyvora" });
+    controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "the whole window" });
+    const scans: number[] = [];
+    const original = PrivacyExchange.prototype.filtered;
+    try {
+      PrivacyExchange.prototype.filtered = function (this: PrivacyExchange, texts: string[]) {
+        scans.push(this.scanOnly.length);
+        if (scans.length === 1) throw new PrivacyFilterError("contextBound");
+        return original.call(this, texts);
+      };
+      await holdAndRelease(controller);
+      expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    } finally {
+      PrivacyExchange.prototype.filtered = original;
+    }
+    expect(scans).toEqual([2, 1]);
+    expect(pastes).toEqual([transcript]);
+    const vocabulary = transcription.body(0).vocabulary as string[];
+    expect(vocabulary).toContain("Xyvora");
+    expect(vocabulary.filter((term) => /Kxm|QpLz/.test(term))).toEqual([]);
   });
 
   /** With the screen not read, the word list is not asked about it: the dictation sends the user's
@@ -6743,6 +6809,23 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(tool.runs).toEqual([{ title: "Launch review", day: "friday" }]);
           });
 
+          /** The answer's upload is filtered too: a dictionary term the filter would hide is left out of its
+           * vocabulary, and the other terms go. */
+          test("the answer's vocabulary leaves out a term that is a value", async () => {
+            const link = "https://example.com/reset?token=Ab12Cd34Ef56Gh78";
+            prefs.value = { ...prefs.value, dictionary: { typed: ["Xyvora", link], learned: [] } };
+            const tool = Object.assign(new FakeLoopTool(), { question: confirmationQuestion });
+            const { controller, done } = await ask([tool], [calling(sameCall), calling(confirming), reply(answer)]);
+            expect(await eventually(() => controller.chat?.confirmation === confirmationQuestion)).toBe(true);
+
+            await sayAloud(controller, "Yes, add Xyvora.");
+            await done;
+
+            expect(transcription.requests).toHaveLength(2);
+            expect(transcription.body(1).vocabulary).toEqual(["Xyvora"]);
+            expect(transcription.requests[1]?.body).not.toContain("Ab12Cd34");
+          });
+
           /** The words answered aloud are user content: only the debug log's content entries carry them,
            * never an error, which reaches stderr in every build, nor the debug log's other entries. */
           test.each([false, true])("the answer aloud is logged only as content (debug build: %s)", async (isDebugBuild) => {
@@ -9472,6 +9555,23 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(placeholder).not.toBe("");
       expect(completions.body(0).redacted_placeholders).toBe(true);
       expect(pastes).toEqual([pasted]);
+    });
+
+    /** A polish that carried no placeholder reads its reply as given: placeholder-shaped text in it is the reply's own
+     * and is pasted, never refused. */
+    test("an unflagged polish pastes its reply as returned", async () => {
+      const backend = new ChunkBackend(part);
+      completions.enqueue(200, reply("Ticket [CODE_zz9qk] noted."));
+      const { controller, capture, pastes } = makeLong(backend);
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+
+      expect(await eventually(() => settled(controller))).toBe(true);
+      expect(completions.requests).toHaveLength(1);
+      expect(completions.body(0).redacted_placeholders).toBeUndefined();
+      expect(pastes).toEqual(["Ticket [CODE_zz9qk] noted."]);
     });
 
     /** One dictation filters its upload once: every chunk carries the same filtered fields, the same tag for a value. */
