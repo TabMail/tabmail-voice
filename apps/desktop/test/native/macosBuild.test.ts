@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { buildNative } from "../../scripts/macos/build-native.mts";
 import { buildMemoryHelper } from "../../scripts/memory-helper.mts";
 import { universalKeyring } from "../../scripts/macos/universal-keyring.mts";
@@ -30,11 +30,26 @@ const helpers = ["voice-field-reader", "voice-hotkey", "voice-macos", "voice-mic
 describe("the macOS helper build", () => {
   const roots: string[] = [];
   const environment = process.env.VOICE_MAC_ARCH;
+  const realArch = Object.getOwnPropertyDescriptor(process, "arch");
   afterEach(() => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
     if (environment === undefined) delete process.env.VOICE_MAC_ARCH;
     else process.env.VOICE_MAC_ARCH = environment;
+    // A test that stands in another host architecture never restores it itself: one that timed out would restore
+    // it later, in the middle of the next test.
+    if (realArch) Object.defineProperty(process, "arch", realArch);
     vi.unstubAllGlobals();
+  });
+
+  // electron-builder's own target choice. Imported once, before the tests that change process.arch, so no test
+  // waits on the first import (several seconds on a CI runner) while it stands in another architecture.
+  let builderTargets: () => string[];
+  beforeAll(async () => {
+    const builder = JSON.parse(readFileSync(join(__dirname, "../../electron-builder.json"), "utf8")) as { mac: object };
+    const { computeArchToTargetNamesMap } = (await import("app-builder-lib/out/targets/targetFactory.js")) as { computeArchToTargetNamesMap: (raw: Map<number, string[]>, packager: object, platform: object) => Map<number, string[]> };
+    const { Platform } = (await import("app-builder-lib")) as { Platform: { MAC: object } };
+    const { Arch } = (await import("builder-util")) as { Arch: Record<number, string> };
+    builderTargets = () => [...computeArchToTargetNamesMap(new Map(), { platformSpecificBuildOptions: builder.mac }, Platform.MAC).keys()].map((key) => Arch[key] ?? "");
   });
 
   function file(path: string, contents: string): void {
@@ -236,20 +251,10 @@ describe("the macOS helper build", () => {
   test.each([["arm64", "arm64-apple-macosx15.0", "aarch64-apple-darwin"], ["x64", "x86_64-apple-macosx15.0", "x86_64-apple-darwin"]])("on a %s Mac, the default build's helpers are for the app electron-builder builds", async (host, triple, rustTarget) => {
     const { root, commands, fetched } = checkout({}, {});
     delete process.env.VOICE_MAC_ARCH;
-    const arch = Object.getOwnPropertyDescriptor(process, "arch");
     Object.defineProperty(process, "arch", { value: host, configurable: true });
-    try {
-      const builder = JSON.parse(readFileSync(join(__dirname, "../../electron-builder.json"), "utf8")) as { mac: object };
-      const { computeArchToTargetNamesMap } = (await import("app-builder-lib/out/targets/targetFactory.js")) as { computeArchToTargetNamesMap: (raw: Map<number, string[]>, packager: object, platform: object) => Map<number, string[]> };
-      const { Platform } = (await import("app-builder-lib")) as { Platform: { MAC: object } };
-      const { Arch } = (await import("builder-util")) as { Arch: Record<number, string> };
-      const built = [...computeArchToTargetNamesMap(new Map(), { platformSpecificBuildOptions: builder.mac }, Platform.MAC).keys()].map((key) => Arch[key]);
-      expect(built).toEqual([host]);
+    expect(builderTargets()).toEqual([host]);
 
-      await buildNative(root);
-    } finally {
-      if (arch) Object.defineProperty(process, "arch", arch);
-    }
+    await buildNative(root);
 
     expect(fetched).toEqual([]);
     expect(commands).toContainEqual(["swift", "build", "-c", "release", "--triple", triple, "--scratch-path", join(root, "native/macos/.build", host), "--package-path", join(root, "native/macos")]);
