@@ -292,7 +292,10 @@ jobs:
       - name: Install the locked dependencies
         shell: bash
         working-directory: apps/desktop
-        run: npx --yes npm@11.19.1 ci
+        run: |
+          set -euo pipefail
+          npx --yes npm@11.19.1 ci
+          node node_modules/electron/install.js
 
       - name: Build the app
         shell: bash
@@ -373,7 +376,10 @@ jobs:
       - name: Install the locked dependencies
         shell: bash
         working-directory: apps/desktop
-        run: npx --yes npm@11.19.1 ci
+        run: |
+          set -euo pipefail
+          npx --yes npm@11.19.1 ci
+          node node_modules/electron/install.js
 
       - name: Build the app
         shell: bash
@@ -455,6 +461,7 @@ jobs:
         run: |
           set -euo pipefail
           npx --yes npm@11.19.1 ci
+          node node_modules/electron/install.js
           npm run build
 
       - name: Run the Linux release checks' suites
@@ -545,6 +552,7 @@ jobs:
         run: |
           set -euo pipefail
           npx --yes npm@11.19.1 ci
+          node node_modules/electron/install.js
           npm run build
 
       - name: Run the Linux release checks' suites

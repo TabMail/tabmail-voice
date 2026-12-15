@@ -308,11 +308,19 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
             in_order(self, self.job_text[name], "Check the toolchain", "npx --yes npm@11.19.1 ci")
         self.assertEqual(self.body.count("npm install"), 0)
 
-    def test_the_jobs_that_read_electrons_runtime_install_it_after_the_lockfile(self):
-        # Electron 45 no longer downloads its runtime at npm ci. The checks job's packaging test and the macOS package
-        # (electron-builder.json mac.extraResources) read node_modules/electron/dist, so both jobs install it first.
-        for name in ("checks", "build-macos"):
-            in_order(self, self.job_text[name], "npx --yes npm@11.19.1 ci", "node node_modules/electron/install.js")
+    def test_every_job_that_installs_the_dependencies_installs_electrons_runtime_next(self):
+        # Electron 45 no longer downloads its runtime at npm ci, and several jobs read node_modules/electron/dist (the
+        # packaging test, the macOS package's licences, the Linux packages' --config.electronDist). Listing the jobs
+        # that read it missed the Linux ones, so every job that installs the dependencies installs the runtime too.
+        installing = [name for name in self.job_text if "npx --yes npm@11.19.1 ci" in self.job_text[name]]
+        self.assertEqual(len(installing), 6, installing)
+        for name in installing:
+            text = self.job_text[name]
+            self.assertEqual(text.count("npx --yes npm@11.19.1 ci"), 1, name)
+            self.assertEqual(text.count("node node_modules/electron/install.js"), 1, name)
+            in_order(self, text, "npx --yes npm@11.19.1 ci\n", "node node_modules/electron/install.js\n")
+            after = text.split("npx --yes npm@11.19.1 ci\n", 1)[1].lstrip()
+            self.assertTrue(after.startswith("node node_modules/electron/install.js"), name)
 
     def test_pull_requests_run_the_checks_job_step_for_step_on_the_same_toolchain(self):
         # A Mac with newer tools can pass what the pinned ones fail (Xcode 26.5's SDK imports AVFAudio's converter input
