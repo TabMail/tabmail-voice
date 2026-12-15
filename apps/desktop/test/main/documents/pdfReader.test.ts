@@ -16,7 +16,7 @@ afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { rec
 async function setup(request: HelperClient["request"]) {
   const home = await mkdtemp(join(tmpdir(), "voice-pdf-pipeline-")); roots.push(home);
   const path = join(home, "example.pdf"); await writeFile(path, "%PDF-test");
-  const parse = vi.fn(async (): Promise<PDFText> => ({ totalPages: 2, pages: [{ number: 1, text: "token=" }, { number: 2, text: "syntheticPrivate123" }], nextPage: null, truncated: false, before: "", after: "" }));
+  const parse = vi.fn(async (): Promise<PDFText> => ({ totalPages: 2, pages: [{ number: 1, text: "token=" }, { number: 2, text: "syntheticPrivate123" }], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" }));
   const reader = new LocalPDFReader(home, parse, new NativeTextRedactor({ request }));
   return { path, parse, reader };
 }
@@ -50,7 +50,7 @@ test.each(["refusal", "timeout", "helper unavailable", "helper restarting", "mal
 test("passes the parser's context to native redaction and returns only the range", async () => {
   const request = vi.fn().mockResolvedValue({ text: "Public." });
   const { path, parse, reader } = await setup(request);
-  parse.mockResolvedValue({ totalPages: 3, pages: [{ number: 2, text: "Public." }], nextPage: 3, truncated: false, before: "Earlier context.\n\n", after: "\n\nLater context." });
+  parse.mockResolvedValue({ totalPages: 3, pages: [{ number: 2, text: "Public." }], nextPage: 3, withheldPage: null, stopped: false, before: "Earlier context.\n\n", after: "\n\nLater context." });
   const signal = new AbortController().signal;
   const result = JSON.parse(await (await reader.prepare(path, signal)).read({ startPage: 2, pageCount: 1 }, signal));
   expect(request.mock.calls[0]?.[1]).toEqual({ text: "Public.", before: "Earlier context.\n\n", after: "\n\nLater context." });
@@ -68,7 +68,7 @@ test("text with a lone surrogate is still read", async () => {
     return { text: params.text };
   });
   const { path, parse, reader } = await setup(request as unknown as HelperClient["request"]);
-  parse.mockResolvedValue({ totalPages: 3, pages: [{ number: 2, text: "Caf\uD800e." }], nextPage: 3, truncated: false, before: "\uDC00Earlier.\n\n", after: "\n\nLater.\uD83D" });
+  parse.mockResolvedValue({ totalPages: 3, pages: [{ number: 2, text: "Caf\uD800e." }], nextPage: 3, withheldPage: null, stopped: false, before: "\uDC00Earlier.\n\n", after: "\n\nLater.\uD83D" });
   const signal = new AbortController().signal;
   const result = JSON.parse(await (await reader.prepare(path, signal)).read({ startPage: 2, pageCount: 1 }, signal));
   expect(result.document_text).toBe("Caf\uFFFDe.");
@@ -77,7 +77,7 @@ test("text with a lone surrogate is still read", async () => {
 test("a start past the end says how many pages the PDF has", async () => {
   const request = vi.fn();
   const { path, parse, reader } = await setup(request);
-  parse.mockResolvedValue({ totalPages: 3, pages: [], nextPage: null, truncated: false, before: "", after: "" });
+  parse.mockResolvedValue({ totalPages: 3, pages: [], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" });
   const signal = new AbortController().signal;
   const result = JSON.parse(await (await reader.prepare(path, signal)).read({ startPage: 5, pageCount: 2 }, signal));
   expect(result).toMatchObject({ total_pages: 3, document_text: "", next_page: null });
@@ -88,19 +88,29 @@ test("a start past the end says how many pages the PDF has", async () => {
 test("pages with no text say OCR is not available", async () => {
   const request = vi.fn().mockResolvedValue({ text: "" });
   const { path, parse, reader } = await setup(request);
-  parse.mockResolvedValue({ totalPages: 2, pages: [{ number: 1, text: "" }, { number: 2, text: "" }], nextPage: null, truncated: false, before: "", after: "" });
+  parse.mockResolvedValue({ totalPages: 2, pages: [{ number: 1, text: "" }, { number: 2, text: "" }], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" });
   const signal = new AbortController().signal;
   const result = JSON.parse(await (await reader.prepare(path, signal)).read({ startPage: 1, pageCount: 2 }, signal));
   expect(result.notice).toBe("No extractable text. This may be an image-only PDF; OCR is not available.");
 });
 
-test("a page cut at the text budget says the rest of it was omitted", async () => {
+test("a call that stops before a page that doesn't fit says where to go on", async () => {
   const request = vi.fn().mockResolvedValue({ text: "Public." });
   const { path, parse, reader } = await setup(request);
-  parse.mockResolvedValue({ totalPages: 3, pages: [{ number: 1, text: "Public." }], nextPage: 2, truncated: true, before: "", after: "rest" });
+  parse.mockResolvedValue({ totalPages: 3, pages: [{ number: 1, text: "Public." }], nextPage: 2, withheldPage: null, stopped: true, before: "", after: "rest" });
   const signal = new AbortController().signal;
   const result = JSON.parse(await (await reader.prepare(path, signal)).read({ startPage: 1, pageCount: 3 }, signal));
-  expect(result).toMatchObject({ truncated: true, next_page: 2, notice: "Remaining text on the last returned page was omitted." });
+  expect(result).toMatchObject({ next_page: 2, last_page: 1, document_text: "Public.", notice: "Stopped at the per-call text limit; continue with start_page 2." });
+});
+
+/** A withheld page says so truthfully: not that the PDF has no text. */
+test("a withheld page is named, counted as read, and sends no text", async () => {
+  const request = vi.fn().mockResolvedValue({ text: "" });
+  const { path, parse, reader } = await setup(request);
+  parse.mockResolvedValue({ totalPages: 3, pages: [{ number: 1, text: "" }], nextPage: 2, withheldPage: 1, stopped: false, before: "", after: "" });
+  const signal = new AbortController().signal;
+  const result = JSON.parse(await (await reader.prepare(path, signal)).read({ startPage: 1, pageCount: 3 }, signal));
+  expect(result).toMatchObject({ next_page: 2, last_page: 1, document_text: "", notice: "Page 1 is longer than one call can return, so its text is not included; it counts as read." });
 });
 
 /** A read canceled as parsing finishes returns nothing, and sends nothing to redact. */
@@ -111,7 +121,7 @@ test("a read canceled as parsing finishes returns no text", async () => {
   const prepared = await reader.prepare(path, controller.signal);
   parse.mockImplementationOnce(async () => {
     controller.abort();
-    return { totalPages: 1, pages: [{ number: 1, text: "Public." }], nextPage: null, truncated: false, before: "", after: "" };
+    return { totalPages: 1, pages: [{ number: 1, text: "Public." }], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" };
   });
   await expect(prepared.read({ startPage: 1, pageCount: 1 }, controller.signal)).rejects.toBeInstanceOf(CancellationError);
   expect(request).not.toHaveBeenCalled();

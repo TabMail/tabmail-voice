@@ -9,8 +9,11 @@ export interface PDFText {
   totalPages: number;
   pages: { number: number; text: string }[];
   nextPage: number | null;
-  /** Remaining text in the last returned page was omitted. */
-  truncated: boolean;
+  /** The call's first page, when it is longer than one call returns: withheld whole (its text is ""), since a cut
+   * could split a value the privacy filter must see whole, and counted as read so every call makes progress. */
+  withheldPage: number | null;
+  /** The call stopped before a page that did not fit what was left of the text limit; `nextPage` is that page. */
+  stopped: boolean;
   /** The text just before and after the pages returned, read only for the redactor and never
    * returned: empty at the document's start and end. */
   before: string;

@@ -12,7 +12,7 @@ import { parsePDF } from "../../../src/main/documents/pdfProcess.js";
 let alive: boolean;
 let child: EventEmitter & { pid: number | undefined; kill: ReturnType<typeof vi.fn>; postMessage: ReturnType<typeof vi.fn> };
 const range = { startPage: 1, pageCount: 1 };
-const result = { totalPages: 1, pages: [{ number: 1, text: "synthetic" }], nextPage: null, truncated: false, before: "", after: "" };
+const result = { totalPages: 1, pages: [{ number: 1, text: "synthetic" }], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" };
 beforeEach(() => {
   vi.useFakeTimers();
   alive = false;
@@ -131,14 +131,24 @@ test("a password refusal from the worker is reported as one", async () => {
 
 /** The worker has just parsed a hostile file: its pages must be the ones asked for, in order. */
 test.each([
-  ["a page out of sequence", { startPage: 1, pageCount: 2 }, { totalPages: 3, pages: [{ number: 1, text: "a" }, { number: 3, text: "b" }], nextPage: 3, truncated: false, before: "", after: "" }],
-  ["a first page that wasn't asked for", { startPage: 2, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: 3, truncated: false, before: "", after: "" }],
-  ["more pages than asked for", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }, { number: 2, text: "b" }], nextPage: 3, truncated: false, before: "", after: "" }],
-  ["a page past the PDF's end", { startPage: 1, pageCount: 2 }, { totalPages: 1, pages: [{ number: 1, text: "a" }, { number: 2, text: "b" }], nextPage: null, truncated: false, before: "", after: "" }],
-  ["no pages within the PDF", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [], nextPage: null, truncated: false, before: "", after: "" }],
-  ["no pages past the end, but a next page", { startPage: 5, pageCount: 1 }, { totalPages: 3, pages: [], nextPage: 6, truncated: false, before: "", after: "" }],
-  ["no next page with pages left", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: null, truncated: false, before: "", after: "" }],
-  ["a next page off by one", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: 3, truncated: false, before: "", after: "" }],
+  ["a page out of sequence", { startPage: 1, pageCount: 2 }, { totalPages: 3, pages: [{ number: 1, text: "a" }, { number: 3, text: "b" }], nextPage: 3, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["a first page that wasn't asked for", { startPage: 2, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: 3, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["more pages than asked for", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }, { number: 2, text: "b" }], nextPage: 3, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["a page past the PDF's end", { startPage: 1, pageCount: 2 }, { totalPages: 1, pages: [{ number: 1, text: "a" }, { number: 2, text: "b" }], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["no pages within the PDF", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["no pages past the end, but a next page", { startPage: 5, pageCount: 1 }, { totalPages: 3, pages: [], nextPage: 6, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["no next page with pages left", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["a next page off by one", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: 3, withheldPage: null, stopped: false, before: "", after: "" }],
+  ["a withheld page that is not the call's first", { startPage: 1, pageCount: 2 }, { totalPages: 3, pages: [{ number: 1, text: "a" }, { number: 2, text: "" }], nextPage: 3, withheldPage: 2, stopped: false, before: "", after: "" }],
+  ["a withheld page with text", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: 2, withheldPage: 1, stopped: false, before: "", after: "" }],
+  ["a withheld page beside another", { startPage: 1, pageCount: 2 }, { totalPages: 3, pages: [{ number: 1, text: "" }, { number: 2, text: "b" }], nextPage: 3, withheldPage: 1, stopped: false, before: "", after: "" }],
+  ["a withheld page and a stop", { startPage: 1, pageCount: 2 }, { totalPages: 3, pages: [{ number: 1, text: "" }], nextPage: 2, withheldPage: 1, stopped: true, before: "", after: "" }],
+  ["a stop with no page to go on from", { startPage: 1, pageCount: 1 }, { totalPages: 1, pages: [{ number: 1, text: "a" }], nextPage: null, withheldPage: null, stopped: true, before: "", after: "" }],
+  ["a stop that is not a flag", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: 2, withheldPage: null, stopped: 1, before: "", after: "" }],
+  ["no withheld page named", { startPage: 1, pageCount: 1 }, { totalPages: 3, pages: [{ number: 1, text: "a" }], nextPage: 2, stopped: false, before: "", after: "" }],
+  ["no pages, with a withheld page", { startPage: 5, pageCount: 1 }, { totalPages: 3, pages: [], nextPage: null, withheldPage: 5, stopped: false, before: "", after: "" }],
+  ["a withheld page it never returned", { startPage: 1, pageCount: 2 }, { totalPages: 3, pages: [{ number: 1, text: "" }], nextPage: 2, withheldPage: 2, stopped: false, before: "", after: "" }],
+  ["no pages, with a stop", { startPage: 5, pageCount: 1 }, { totalPages: 3, pages: [], nextPage: null, withheldPage: null, stopped: true, before: "", after: "" }],
 ])("refuses a worker reply with %s", async (_name, asked, reply) => {
   const pending = parsePDF(new Uint8Array([1]), asked, new AbortController().signal);
   spawn();
@@ -150,7 +160,18 @@ test.each([
 test("accepts a range with pages left, naming the next", async () => {
   const pending = parsePDF(new Uint8Array([1]), { startPage: 1, pageCount: 2 }, new AbortController().signal);
   spawn();
-  const reply = { totalPages: 5, pages: [{ number: 1, text: "a" }, { number: 2, text: "b" }], nextPage: 3, truncated: false, before: "", after: "" };
+  const reply = { totalPages: 5, pages: [{ number: 1, text: "a" }, { number: 2, text: "b" }], nextPage: 3, withheldPage: null, stopped: false, before: "", after: "" };
+  child.emit("message", { ok: true, result: reply });
+  expect(await pending).toEqual(reply);
+});
+
+/** Pages are whole units: a call withholds its first page when it doesn't fit, or stops before a later one. */
+test.each([
+  ["a withheld first page", { totalPages: 3, pages: [{ number: 2, text: "" }], nextPage: 3, withheldPage: 2, stopped: false, before: "a\n\n", after: "" }],
+  ["a stop before a page", { totalPages: 3, pages: [{ number: 2, text: "b" }], nextPage: 3, withheldPage: null, stopped: true, before: "", after: "\n\nc" }],
+])("accepts %s", async (_name, reply) => {
+  const pending = parsePDF(new Uint8Array([1]), { startPage: 2, pageCount: 2 }, new AbortController().signal);
+  spawn();
   child.emit("message", { ok: true, result: reply });
   expect(await pending).toEqual(reply);
 });
@@ -158,7 +179,7 @@ test("accepts a range with pages left, naming the next", async () => {
 test("accepts no pages for a start past the PDF's end", async () => {
   const pending = parsePDF(new Uint8Array([1]), { startPage: 5, pageCount: 1 }, new AbortController().signal);
   spawn();
-  const reply = { totalPages: 3, pages: [], nextPage: null, truncated: false, before: "", after: "" };
+  const reply = { totalPages: 3, pages: [], nextPage: null, withheldPage: null, stopped: false, before: "", after: "" };
   child.emit("message", { ok: true, result: reply });
   expect(await pending).toEqual(reply);
 });

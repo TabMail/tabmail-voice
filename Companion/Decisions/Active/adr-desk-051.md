@@ -19,9 +19,12 @@ approves the exact file. `src/main/documents/`:
   encoding and the bundled predefined CJK CMaps (`bundledCMap`, by file name only). Errors leave the
   process as classifications, never parser messages. The reply is bounded and checked page by page.
 - **The text** (`pdfExtraction.ts`, `pdfReader.ts`): at most `pdfMaxTextBytes`, streamed page by
-  page. The pages are joined and redacted in the platform helper by the shared Rust core
+  page. Pages are whole units (amended with the privacy filter, as in the Thunderbird add-on): a page
+  that doesn't fit what is left is not cut; the call stops before it and names it as the next page,
+  or, when it is the call's first page, withholds it whole, counts it as read and says so, since a cut
+  could split a value the filter must see whole. The pages are joined and redacted in the platform helper by the shared Rust core
   (`redactText`, ADR-DESK-046) together with up to `pdfRedactionContext` of the text just outside
-  the range on each side (the previous page's end, the next page's start or a cut page's rest), so a
+  the range on each side (the previous page's end, the next page's start), so a
   secret crossing an edge is recognized whole; only the range comes back. A redaction failure
   returns no text. A private key longer than that context, whose header is outside it, is still
   found: a text that starts inside a key's body (two or more full lines of base64 at its very start)
@@ -47,7 +50,7 @@ text without spaces included.
   pages next to it as well. The tool's description tells the agent a refusal may come from a
   neighbouring page, so it does not retry the same pages.
 - The package keeps only PDF.js's `legacy/build/pdf.mjs`, `pdf.worker.mjs` and `cmaps/`
-  (`electron-builder.json`); the release check asserts it (`verify-pdf.cjs` in the helpers repo).
+  (`electron-builder.json`); the release check asserts it (`scripts/release/verify-pdf.cjs`, ADR-DESK-068).
 
 ---
 

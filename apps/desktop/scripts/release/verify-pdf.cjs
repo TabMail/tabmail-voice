@@ -131,7 +131,10 @@ app.whenReady().then(async () => {
     { name: 'whole-pages', streams: [plain('token='), plain('syntheticPrivate123. Visible.')], preserve: 'Visible.', absent: 'syntheticPrivate123', marker: true },
     // A secret crossing the edge of the pages read is recognized whole, and none of it is returned.
     { name: 'later-page', streams: [plain('token='), plain('syntheticPrivate123. Visible.')], start: 2, preserve: 'Visible.', absent: 'syntheticPrivate123', marker: true },
-    { name: 'budget-edge', streams: [`BT /F1 0.001 Tf 30 700 Td (Visible. ${'x'.repeat(60000)} token=synthetic) Tj /F2 0.001 Tf (Private123 ${'y'.repeat(65536)}) Tj ET`], preserve: 'Visible.', absent: 'synthetic', marker: true, truncated: true },
+    // Pages are whole: a later page past the text limit is not returned at all; the call stops before it and names it.
+    { name: 'budget-stop', streams: [`BT /F1 0.001 Tf 30 700 Td (Visible. ${'x'.repeat(60000)}) Tj ET`, `BT /F2 0.001 Tf 30 700 Td (Private123 ${'y'.repeat(65536)}) Tj ET`], preserve: 'Visible.', absent: 'Private123', nextPage: 2, notice: 'Stopped at the per-call text limit; continue with start_page 2.' },
+    // The call's first page past the text limit is withheld whole and counts as read.
+    { name: 'budget-withheld', streams: [`BT /F1 0.001 Tf 30 700 Td (Visible. ${'x'.repeat(70000)}) Tj ET`], exact: '', notice: 'Page 1 is longer than one call can return, so its text is not included; it counts as read.' },
     // A private key longer than that context, its header on the page before: read from the page
     // after, its body is still recognized and none of the key is returned. The match starts in the
     // context, so its placeholder goes where the page read starts.
@@ -170,11 +173,11 @@ app.whenReady().then(async () => {
     const prepared = await reader.prepare(file, signal);
     const result = JSON.parse(await prepared.read({ startPage: item.start ?? 1, pageCount: item.count ?? 10 }, signal));
     assert.equal(result.total_pages, item.streams.length, item.name);
-    if (item.exact) assert.equal(result.document_text, item.exact, item.name);
+    if (item.exact !== undefined) assert.equal(result.document_text, item.exact, item.name);
     if (item.preserve) assert.ok(result.document_text.includes(item.preserve), item.name + ': benign text missing');
     for (const text of [item.absent ?? []].flat()) assert.ok(!result.document_text.includes(text), item.name + ': private or ambiguous text escaped');
     if (item.marker) assert.ok(result.document_text.includes('[redacted]'), item.name + ': no redaction');
-    if (item.truncated) assert.equal(result.truncated, true, item.name);
+    if (item.notice) assert.equal(result.notice, item.notice, item.name);
     assert.equal(result.next_page, item.nextPage ?? null, item.name);
   }
   for (let attempt = 0; children.size && attempt < 100; attempt++) {
