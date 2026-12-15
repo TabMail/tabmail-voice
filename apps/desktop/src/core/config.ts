@@ -512,6 +512,9 @@ export const memorySearchMaxResults = 100;
 export const memoryListFetchRows = 5;
 /** A search result without a snippet shows this many characters of its exchange. */
 export const memorySearchPreviewLength = 400;
+/** The marks the memory helper's snippet carries when asked for `marks` (native-fts ADR-NF-028): each match between
+ * U+0001 and U+0002, which the privacy filter removes, and U+2026 where it cut, as Thunderbird's `searchExcerptMarks`. */
+export const memorySearchExcerptMarks = Object.freeze({ open: "\u0001", close: "\u0002", ellipsis: "\u2026" });
 /** `memory_read`: the window around the timestamp it is given (minutes), unless the model gives
  * one, and the most exchanges it returns, centred on the closest, as Thunderbird's tool. */
 export const memoryReadToleranceMinutes = 10;

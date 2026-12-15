@@ -19,7 +19,7 @@
 //
 // It records, in the `--record-dir` it is given (the test's, apart from memory's folder):
 // `starts.log` (a line per start), `args.json` (the last start's arguments), `init.json` (the last
-// `init`'s params) and `ends.log` (a line per stdin closed). Flags, after the script's path:
+// `init`'s params), `search.json` (the last `memorySearch`'s params) and `ends.log` (a line per stdin closed). Flags, after the script's path:
 //   --record-dir <dir>      where it records
 //   --clear-keeps-rows      answers `memoryClear` ok and keeps every row, as the real helper does
 //                           when the files can't be deleted (Windows, with them open)
@@ -123,6 +123,7 @@ function answer(method, params) {
       return { ok: true, count: params.rows.length, skippedDuplicates: 0, ...trim };
     }
     case "memorySearch": {
+      writeFileSync(join(recordDir, "search.json"), JSON.stringify(params));
       process.stderr.write(`WARN memory search: "${params.q}"\n`);
       logLine(`Memory search params: "${params.q}"`);
       if (refused(params.q)) throw new Error(`fts5: syntax error near "${params.q}"`);

@@ -336,4 +336,23 @@ the round's recorder so the filter reads the whole exchange and a value the cut 
 in no part; an exchange longer than the filter reads as a source (`excerptSourceMaximumUnits`) is
 shown as withheld, with the filter's note. The helper's snippet is not sent: the pinned native-fts
 gives no marks to align it with its exchange. This replaces Thunderbird's result text for a hit's
-snippet until the pin moves to a native-fts that gives them.
+snippet until the pin moves to a native-fts that gives them. (Since the 0.12.6 amendment below, a hit
+with a snippet shows it.)
+
+**Amendment 2026-12-15: the helper is native-fts 0.12.6, and a hit shows its snippet, aligned.**
+The pin moves to the 0.12.6 release commit (`b66c4af`, tag v0.12.6), from the 0.12.5 one
+(`b916f9d`). It gives `memorySearch` a `marks: true` option (TabMail/tabmail-native-fts#92, its
+ADR-NF-028): a snippet's matches are marked with U+0001 and U+0002, which the privacy filter
+removes, in place of brackets. `memory_search` asks for them, and shows a hit that has a snippet
+by that snippet, as Thunderbird's tool does: recorded on the round's recorder as an excerpt whose
+source is the whole exchange (the search reply carries it whole), so the filter removes the marks,
+finds the snippet in the exchange, moves each cut edge out of a value, its cue or a link, and
+withholds it with the filter's note when it is not found there. A hit with no snippet (a listing,
+or an empty snippet) still shows its exchange's start, and an exchange longer than the filter
+reads is still withheld. Settings › Memory sends no `marks` and reads no snippet, so it is
+unchanged. Between the two pins, a memory whose first setup stopped after `memory_meta` is
+completed on open rather than failing every write (TabMail/tabmail-native-fts#84); the rest
+(#86, the email index; #88 to #91, the helper's own release builds and notices; #93, dependencies;
+#95, a test) changes nothing Voice asks for. The requests Voice sends and the replies it reads keep
+their shape, `readSources` is not used (the reply already carries each exchange whole), and the
+schema version is unchanged, so nothing is indexed again.

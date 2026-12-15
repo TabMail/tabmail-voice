@@ -50,7 +50,7 @@ export class MemoryTools {
         const limit = config.memorySearchMaxResults;
         let hits: MemoryHit[];
         try {
-          hits = (await this.store.search({ query, from, to, limit })).slice(0, limit);
+          hits = (await this.store.search({ query, from, to, limit, marks: true })).slice(0, limit);
         } catch (error) {
           return searchFailed(error);
         }
@@ -188,12 +188,14 @@ function positive(value: unknown): number | null {
   return Number.isFinite(number) && number > 0 ? number : null;
 }
 
-/** What a search hit shows of its exchange: its start, cut at `memorySearchPreviewLength` on the round's recorder,
- * so the round's filter reads the whole exchange and no value is cut in two (privacy filter, clipped text). An
- * exchange longer than the filter reads as an excerpt's source is shown as withheld. The memory helper's snippet is
- * not sent: the native-fts revision Voice pins marks no matches, so a snippet cannot be aligned with its exchange. */
+/** What a search hit shows of its exchange, recorded on the round's recorder so the round's filter reads the whole
+ * exchange and no value is cut in two (privacy filter, clipped text): the memory helper's snippet, as an excerpt whose
+ * source is the exchange (aligned with it, or withheld when it can't be), or, for a hit with none (a listing, or an
+ * empty snippet), the exchange's start cut at `memorySearchPreviewLength`. An exchange longer than the filter reads
+ * as an excerpt's source is shown as withheld. */
 function preview(hit: MemoryHit, recorder: PrivacyToolRound): string {
   const sources = recorder.config.toolSources;
   if (hit.content.length > sources.excerptSourceMaximumUnits) return sources.notes.excerptWithheld;
+  if (hit.snippet) return recorder.excerpt(hit.snippet, [hit.content], config.memorySearchExcerptMarks, sources.notes.excerptWithheld);
   return recorder.cut(hit.content, config.memorySearchPreviewLength);
 }

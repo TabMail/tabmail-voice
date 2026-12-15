@@ -90,9 +90,10 @@ export class MemoryHelper implements AgentMemory {
     await this.request("memoryIndexBatch", { rows, maxBytes });
   }
 
-  async search({ query, from, to, limit, previewChars }: MemorySearch): Promise<MemoryHit[]> {
+  async search({ query, from, to, limit, previewChars, marks }: MemorySearch): Promise<MemoryHit[]> {
     const preview = previewChars === undefined ? {} : { previewChars };
-    return hits(await this.request("memorySearch", { q: query, from, to, limit, ignoreDate: from === "" && to === "", ...preview }), "memorySearch");
+    const marked = marks === true ? { marks } : {};
+    return hits(await this.request("memorySearch", { q: query, from, to, limit, ignoreDate: from === "" && to === "", ...preview, ...marked }), "memorySearch");
   }
 
   async read(timestampMs: number, toleranceMs: number): Promise<MemoryHit[]> {
