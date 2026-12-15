@@ -20,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 WORKFLOW = ROOT / ".github" / "workflows" / "build-unsigned.yml"
+PR_CHECKS = ROOT / ".github" / "workflows" / "pr-checks.yml"
 PACKAGE_SH = ROOT / "apps" / "desktop" / "scripts" / "release" / "linux" / "package.sh"
 
 MAC_APPS = {"arm64": "release/arm64/mac-arm64/TabMail Voice.app", "x64": "release/x64/mac/TabMail Voice.app",
@@ -312,6 +313,24 @@ class TestBuildUnsignedWorkflow(unittest.TestCase):
         # (electron-builder.json mac.extraResources) read node_modules/electron/dist, so both jobs install it first.
         for name in ("checks", "build-macos"):
             in_order(self, self.job_text[name], "npx --yes npm@11.19.1 ci", "node node_modules/electron/install.js")
+
+    def test_pull_requests_run_the_checks_job_step_for_step_on_the_same_toolchain(self):
+        # A Mac with newer tools can pass what the pinned ones fail (Xcode 26.5's SDK imports AVFAudio's converter input
+        # block as @Sendable, Xcode 27's does not), so pull requests run this job as it is, on the same pins; a green run
+        # there stands in for checks run locally on other tool versions. Only the checkout's name and the tag check
+        # differ.
+        pr_lines = lines(PR_CHECKS.read_text(encoding="utf-8"))
+        theirs, ours = jobs(pr_lines)["release-checks"], self.jobs["checks"]
+        self.assertEqual(ours[0], "    needs: check-tag")
+        self.assertEqual(theirs[0], "    runs-on: macos-26")
+        renamed = [line.replace("      - name: Check out the pull request", "      - name: Check out the tagged commit")
+                   for line in theirs]
+        self.assertEqual(renamed, ours[1:])
+        self.assertGreater(len(steps(theirs)), 5)
+        for name in ("NODE_VERSION", "RUSTC_VERSION", "XCODE_APP", "XCODE_VERSION"):
+            pinned = [line for line in self.lines if line.startswith(f"  {name}: ")]
+            self.assertEqual(len(pinned), 1, name)
+            self.assertIn(pinned[0], pr_lines, name)
 
     def test_signing_notarization_and_publishing_are_off_in_every_build(self):
         self.assertIn('  CSC_IDENTITY_AUTO_DISCOVERY: "false"', self.lines)

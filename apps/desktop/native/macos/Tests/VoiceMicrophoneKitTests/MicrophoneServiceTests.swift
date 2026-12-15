@@ -160,8 +160,14 @@ struct MicrophoneChunkEventTests {
         let encoded = try #require(object["samples"] as? String)
         let bytes = try #require(Data(base64Encoded: encoded))
         #expect(bytes.count == samples.count * 4)
-        let decoded = (0..<samples.count).map { index in
-            Float(bitPattern: UInt32(bytes[index * 4]) | UInt32(bytes[index * 4 + 1]) << 8 | UInt32(bytes[index * 4 + 2]) << 16 | UInt32(bytes[index * 4 + 3]) << 24)
+        // One statement per byte: Xcode 26.5's type checker gives up on the four-term `|` and `<<` chain.
+        let decoded = (0..<samples.count).map { (index: Int) -> Float in
+            var word: UInt32 = 0
+            for byte in 0..<4 {
+                let value = UInt32(bytes[index * 4 + byte])
+                word |= value << UInt32(8 * byte)
+            }
+            return Float(bitPattern: word)
         }
         #expect(decoded == samples)
     }

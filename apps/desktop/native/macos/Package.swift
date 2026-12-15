@@ -56,5 +56,6 @@ let package = Package(
     ]
 )
 
-/// Warnings are errors, as in every TabMail target.
-var strict: [SwiftSetting] { [.unsafeFlags(["-warnings-as-errors"])] }
+/// Swift 6 language mode (complete concurrency checking) and warnings as errors, as in every TabMail target,
+/// stated here rather than left to the tools version.
+var strict: [SwiftSetting] { [.swiftLanguageMode(.v6), .unsafeFlags(["-warnings-as-errors"])] }

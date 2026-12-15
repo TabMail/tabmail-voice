@@ -19,6 +19,9 @@ vi.mock("node:os", async (original) => {
 });
 const realCopy = vi.mocked(copyFileSync).getMockImplementation() ?? copyFileSync;
 const realTmpdir = vi.mocked(tmpdir).getMockImplementation() ?? tmpdir;
+// Each test compiles two objects with clang and runs lipo: about 0.1 s here, but on a fresh CI runner the first
+// clang call alone has taken over Vitest's 5 s default (pull request checks, 2026-12-15).
+const REAL_TOOLS_TIMEOUT_MS = 60_000;
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -39,7 +42,7 @@ function fixture(): { root: string; binaries: string[]; slices: Buffer[] } {
   return { root, binaries, slices: binaries.map(binary => readFileSync(binary)) };
 }
 
-test.skipIf(process.platform !== "darwin")("both loader paths have both original Mach-O slices, byte for byte", () => {
+test.skipIf(process.platform !== "darwin")("both loader paths have both original Mach-O slices, byte for byte", { timeout: REAL_TOOLS_TIMEOUT_MS }, () => {
   const { root, binaries, slices } = fixture();
   universalKeyring(root);
   expect(readFileSync(binaries[0] ?? "")).toEqual(readFileSync(binaries[1] ?? ""));
@@ -54,7 +57,7 @@ test.skipIf(process.platform !== "darwin")("both loader paths have both original
   }
 });
 
-test.skipIf(process.platform !== "darwin").each([0, 1])("missing binding %i refuses without changing the other", (missing) => {
+test.skipIf(process.platform !== "darwin").each([0, 1])("missing binding %i refuses without changing the other", { timeout: REAL_TOOLS_TIMEOUT_MS }, (missing) => {
   const { root, binaries, slices } = fixture();
   rmSync(binaries[missing] ?? "");
   expect(() => universalKeyring(root)).toThrow();
@@ -62,7 +65,7 @@ test.skipIf(process.platform !== "darwin").each([0, 1])("missing binding %i refu
   expect(readFileSync(binaries[1 - missing] ?? "")).toEqual(slices[1 - missing]);
 });
 
-test.skipIf(process.platform !== "darwin")("invalid Mach-O input refuses without replacing either input", () => {
+test.skipIf(process.platform !== "darwin")("invalid Mach-O input refuses without replacing either input", { timeout: REAL_TOOLS_TIMEOUT_MS }, () => {
   const { root, binaries } = fixture();
   writeFileSync(binaries[1] ?? "", "invalid synthetic binary");
   const before = binaries.map(binary => readFileSync(binary));
@@ -71,7 +74,7 @@ test.skipIf(process.platform !== "darwin")("invalid Mach-O input refuses without
 });
 
 
-test.skipIf(process.platform !== "darwin").each(["success", "missing", "malformed", "first copy", "second copy"])("temporary output is removed after %s", (outcome) => {
+test.skipIf(process.platform !== "darwin").each(["success", "missing", "malformed", "first copy", "second copy"])("temporary output is removed after %s", { timeout: REAL_TOOLS_TIMEOUT_MS }, (outcome) => {
   const { root, binaries } = fixture();
   if (outcome === "missing") rmSync(binaries[0] ?? "");
   if (outcome === "malformed") writeFileSync(binaries[1] ?? "", "invalid synthetic binary");
