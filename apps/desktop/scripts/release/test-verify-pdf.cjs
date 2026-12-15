@@ -44,13 +44,15 @@ exports.LocalPDFReader = class {
 `);
 }
 
-// An installed resources directory holding only what the smoke loads and checks.
-function resources(root) {
+// An installed resources directory holding only what the smoke loads and checks, or with a PDF.js
+// folder the package must leave out.
+function resources(root, extraFolder) {
   const archive = path.join(root, 'resources', 'app.asar');
   appFiles(archive);
   const pdfjs = path.join(archive, 'node_modules', 'pdfjs-dist');
   for (const file of ['LICENSE', 'package.json', 'cmaps/UniJIS-UCS2-H.bcmap', 'legacy/build/pdf.mjs', 'legacy/build/pdf.worker.mjs'])
     writeFile(path.join(pdfjs, file), '\n');
+  if (extraFolder) writeFile(path.join(pdfjs, 'web', 'pdf_viewer.mjs'), '\n');
   return path.join(root, 'resources');
 }
 
@@ -82,6 +84,8 @@ function runScenario(name, root) {
       realSetTimeout(() => { if (!limit.cleared) limit.callback(); });
     }),
     'case-failure': () => Promise.reject(new Error('Synthetic read failure')),
+    // The package's file list is checked before any case: never read.
+    payload: () => { scenario.reads++; return Promise.reject(new Error('Synthetic read')); },
     // Every case reads to its end, and its worker exits.
     healthy: readToEnd,
     unpackaged: readToEnd,
@@ -120,7 +124,7 @@ function runScenario(name, root) {
     return load.call(this, request, ...rest);
   };
   const evidence = name === 'write-failure' ? path.join(root, 'missing', 'evidence.json') : path.join(root, 'evidence.json');
-  const folders = name === 'unpackaged' ? ['--unpackaged', ...unpackagedBuild(root)] : [resources(root)];
+  const folders = name === 'unpackaged' ? ['--unpackaged', ...unpackagedBuild(root)] : [resources(root, name === 'payload')];
   process.argv = [process.argv[0], smoke, ...folders, evidence];
   function report() {
     const written = fs.existsSync(evidence) ? JSON.parse(fs.readFileSync(evidence, 'utf8')) : null;
@@ -167,6 +171,16 @@ if (process.argv.length === 4) {
   assert.match(failure.evidence.error, /intact \(.*Synthetic read failure/);
   assert.deepEqual(failure.temporary, []);
 
+  // A package carrying a PDF.js file the reader does not load fails before any case is read, and
+  // still removes its files.
+  const payload = scenario('payload');
+  assert.deepEqual(payload.exits, [1]);
+  assert.equal(payload.evidence?.ok, false);
+  assert.match(payload.evidence.error, /'web'/, 'the extra PDF.js folder is named');
+  assert.equal(payload.reads, 0);
+  assert.deepEqual([payload.helperStarts, payload.helperStops], [0, 0]);
+  assert.deepEqual(payload.temporary, []);
+
   // Every case read: the smoke passes, and says so in its evidence.
   const healthy = scenario('healthy');
   assert.deepEqual(healthy.exits, [0]);
@@ -196,5 +210,5 @@ if (process.argv.length === 4) {
   assert.deepEqual([unwritten.helperStarts, unwritten.helperStops], [1, 1]);
   assert.deepEqual(unwritten.temporary, []);
 
-  process.stdout.write('PDF_SMOKE_TEST_PASS 5 scenarios\n');
+  process.stdout.write('PDF_SMOKE_TEST_PASS 6 scenarios\n');
 }
