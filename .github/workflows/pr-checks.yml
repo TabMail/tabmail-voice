@@ -4,8 +4,11 @@
 
 # Runs the desktop app's lint and type checks on every pull request to main, so an error in either is seen before
 # it merges rather than at the next release build. Both checks need no native build, so the dependencies are
-# installed without their install scripts. No secrets, no cache, read-only token; every action pinned to a full
-# commit SHA, with the same Node and npm as build-unsigned.yml.
+# installed without their install scripts. The PDF reader's release check (scripts/release/verify-pdf.cjs, which
+# build-unsigned.yml runs on each packaged Mac app) runs its cases here too, on a build that is not packaged: the
+# app's main code and the one helper the reader calls, built on a Mac with the release build's toolchain; its install
+# runs only Electron's own install script, which fetches the Electron the lockfile pins. No secrets, no cache,
+# read-only token; every action pinned to a full commit SHA, with the same Node and npm as build-unsigned.yml.
 
 name: Pull request checks
 
@@ -22,6 +25,9 @@ concurrency:
 
 env:
   NODE_VERSION: "v24.22.1"
+  RUSTC_VERSION: "rustc 1.97.1 (8bab26f4f 2026-07-14)"
+  XCODE_APP: "/Applications/Xcode_26.5.app"
+  XCODE_VERSION: "Xcode 26.5"
 
 jobs:
   lint-and-types:
@@ -64,3 +70,64 @@ jobs:
         shell: bash
         working-directory: apps/desktop
         run: npm run lint
+
+  pdf-release-check:
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(node -v)" = "$NODE_VERSION" ] || {
+            echo "::error::Node $NODE_VERSION is required"
+            exit 1
+          }
+          sudo xcode-select -s "$XCODE_APP"
+          [ "$(xcodebuild -version | head -n 1)" = "$XCODE_VERSION" ] || {
+            echo "::error::$XCODE_VERSION is required"
+            exit 1
+          }
+          cd apps/desktop/native/shared/rust
+          rustup toolchain install --no-self-update
+          [ "$(rustc -V)" = "$RUSTC_VERSION" ] || {
+            echo "::error::$RUSTC_VERSION is required"
+            exit 1
+          }
+
+      - name: Install the locked dependencies and Electron
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npx --yes npm@11.19.1 ci --ignore-scripts
+          node node_modules/electron/install.js
+
+      - name: Build the main code and the macOS helper
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm run build:main
+          ./scripts/swift-errors.sh build -c release --product voice-macos
+
+      - name: Run the PDF reader's release check
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          helpers="$(cd native/macos && swift build -c release --product voice-macos --show-bin-path)"
+          node node_modules/electron/cli.js scripts/release/verify-pdf.cjs --unpackaged . "$helpers" "$RUNNER_TEMP/pdf.json"

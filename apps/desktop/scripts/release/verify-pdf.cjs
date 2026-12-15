@@ -6,6 +6,9 @@
 // app's own Electron executable, not Node:
 // electron verify-pdf.cjs <the packaged app's resources directory> <result.json>
 // Loads only the packaged PDF modules; does not start the app or sign in.
+// Pull-request checks run the same cases on a build that is not packaged:
+// electron verify-pdf.cjs --unpackaged <apps/desktop, built> <its helpers' folder> <result.json>
+// There is no package then, so its file list (checkPayload) is not checked.
 const { app, utilityProcess } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,14 +16,16 @@ const os = require('node:os');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 
-// Electron retains platform switches in argv on Linux; the two positional
+// Electron retains platform switches in argv on Linux; the positional
 // arguments follow the script and all launcher switches.
-const [resourcesArgument, evidenceArgument] = process.argv.slice(-2);
+const unpackaged = process.argv.includes('--unpackaged');
+const positional = process.argv.slice(unpackaged ? -3 : -2);
 // The app forks its PDF worker by the real path; macOS's temporary folder is under a symlink
-// (/var is /private/var).
-const resources = fs.realpathSync(path.resolve(resourcesArgument));
-const evidence = path.resolve(evidenceArgument);
-const archive = path.join(resources, 'app.asar');
+// (/var is /private/var). Unpackaged, the first argument is the app folder itself.
+const resources = fs.realpathSync(path.resolve(positional[0]));
+const evidence = path.resolve(positional.at(-1));
+const archive = unpackaged ? resources : path.join(resources, 'app.asar');
+const helpers = unpackaged ? path.resolve(positional[1]) : path.join(resources, 'helpers');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-package-pdf-'));
 if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
 app.setPath('userData', path.join(temporary, 'profile'));
@@ -108,7 +113,7 @@ function checkPayload() {
 }
 
 app.whenReady().then(async () => {
-  checkPayload();
+  if (!unpackaged) checkPayload();
   const load = name => require(path.join(archive, 'dist/node/main', name));
   const { parsePDF } = load('documents/pdfProcess.js');
   const { LocalPDFReader } = load('documents/pdfReader.js');
@@ -116,7 +121,7 @@ app.whenReady().then(async () => {
   const { HelperClient } = load('native/helperClient.js');
   const executable = { darwin: 'voice-macos', win32: 'voice-windows.exe', linux: 'voice-linux' }[process.platform];
   assert.ok(executable, 'Unsupported smoke platform');
-  helper = new HelperClient({ name: 'package-pdf', executable: path.join(resources, 'helpers', executable) });
+  helper = new HelperClient({ name: 'package-pdf', executable: path.join(helpers, executable) });
   helper.start();
   const reader = new LocalPDFReader(temporary, parsePDF, new NativeTextRedactor(helper));
   const signal = new AbortController().signal;
