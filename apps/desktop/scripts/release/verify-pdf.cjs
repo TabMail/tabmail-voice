@@ -131,9 +131,8 @@ app.whenReady().then(async () => {
     { name: 'whole-pages', streams: [plain('token='), plain('syntheticPrivate123. Visible.')], preserve: 'Visible.', absent: 'syntheticPrivate123', marker: true },
     // A secret crossing the edge of the pages read is recognized whole, and none of it is returned.
     { name: 'later-page', streams: [plain('token='), plain('syntheticPrivate123. Visible.')], start: 2, preserve: 'Visible.', absent: 'syntheticPrivate123', marker: true },
-    // Pages are whole: a later page past the text limit is not returned (the call stops before it and names it), and its
-    // start is the redactor's context, so a secret split across the page edge is still recognized.
-    { name: 'budget-stop', streams: [`BT /F1 0.001 Tf 30 700 Td (Visible. ${'x'.repeat(60000)} token=synthetic) Tj ET`, `BT /F2 0.001 Tf 30 700 Td (Private123 ${'y'.repeat(65536)}) Tj ET`], preserve: 'Visible.', absent: 'synthetic', marker: true, nextPage: 2, notice: 'Stopped at the per-call text limit; continue with start_page 2.' },
+    // Pages are whole: a later page past the text limit is not returned at all; the call stops before it and names it.
+    { name: 'budget-stop', streams: [`BT /F1 0.001 Tf 30 700 Td (Visible. ${'x'.repeat(60000)}) Tj ET`, `BT /F2 0.001 Tf 30 700 Td (Private123 ${'y'.repeat(65536)}) Tj ET`], preserve: 'Visible.', absent: 'Private123', nextPage: 2, notice: 'Stopped at the per-call text limit; continue with start_page 2.' },
     // The call's first page past the text limit is withheld whole and counts as read.
     { name: 'budget-withheld', streams: [`BT /F1 0.001 Tf 30 700 Td (Visible. ${'x'.repeat(70000)}) Tj ET`], exact: '', notice: 'Page 1 is longer than one call can return, so its text is not included; it counts as read.' },
     // A private key longer than that context, its header on the page before: read from the page

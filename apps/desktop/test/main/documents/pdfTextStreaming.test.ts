@@ -61,3 +61,27 @@ test("past the budget, a later page is not returned and its start is the redacto
   });
   expect(getPage).toHaveBeenCalledTimes(2);
 });
+
+test("an overflow on a short item keeps reading the stopped page's start, up to the redactor's context", async () => {
+  read.mockResolvedValueOnce({ done: false, value: { items: [{ str: "a".repeat(pdfMaxTextBytes - 10), hasEOL: false }] } })
+    .mockResolvedValueOnce({ done: true })
+    .mockResolvedValueOnce({ done: false, value: { items: [{ str: "SHORT-OVER-12", hasEOL: false }] } })
+    .mockResolvedValueOnce({ done: false, value: { items: [{ str: "NEXT", hasEOL: false }] } })
+    .mockResolvedValueOnce({ done: false, value: { items: [{ str: "z".repeat(pdfRedactionContext), hasEOL: false }] } })
+    .mockRejectedValue(new Error("Must not request text past the redactor's context"));
+  const result = await extractPDF(new Uint8Array([1]), { startPage: 1, pageCount: 2 });
+  expect(result).toMatchObject({ nextPage: 2, withheldPage: null, stopped: true, before: "" });
+  expect(result.pages).toEqual([{ number: 1, text: "a".repeat(pdfMaxTextBytes - 10) }]);
+  expect(result.after).toBe(`\n\nSHORT-OVER-12NEXT${"z".repeat(pdfRedactionContext)}`.slice(0, pdfRedactionContext));
+  expect(read).toHaveBeenCalledTimes(5);
+});
+
+test("a withheld first page is the call's start page, not page 1", async () => {
+  read.mockResolvedValueOnce({ done: false, value: { items: [{ str: "page one", hasEOL: false }] } })
+    .mockResolvedValueOnce({ done: true })
+    .mockResolvedValueOnce({ done: false, value: { items: [{ str: "x".repeat(pdfMaxTextBytes + 1), hasEOL: false }] } })
+    .mockRejectedValue(new Error("Must not request remaining page text"));
+  expect(await extractPDF(new Uint8Array([1]), { startPage: 2, pageCount: 1 })).toEqual({
+    totalPages: 2, pages: [{ number: 2, text: "" }], nextPage: null, withheldPage: 2, stopped: false, before: "page one\n\n", after: "",
+  });
+});
