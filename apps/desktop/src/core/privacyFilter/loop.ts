@@ -64,7 +64,7 @@ export interface PrivacyScope {
 }
 
 /** The scope Voice's tool loops filter in (privacyLoop.js `PrivacyLoopScope`). A dictation's sends filter in
- * `cleanupPrivacy.ts` and send as a `PrivacyPreparedRequest`. */
+ * `cleanupPrivacy.ts`; its polish sends as a `PrivacyPreparedRequest`. */
 export const PrivacyLoopScope = Object.freeze({
   /** An agent chat's request, on the chat's context; every request is flagged. */
   session: (session: PrivacySessionContext): PrivacyScope =>
@@ -108,8 +108,8 @@ export class PrivacyPreparedRequest implements RequestPrivacy {
   }
 }
 
-/** A tool call ready to run, with its arguments as the tool uses them on the device, and beside them, when the chain
- * is flagged, the arguments the tool forwards to a third party as the model wrote them. */
+/** A tool call ready to run, with its arguments as the tool uses them on the device, and beside them the arguments
+ * the tool forwards to a third party as the model wrote them. */
 export type PreparedToolCall = ToolCall & { forwardedArguments?: Record<string, unknown> };
 
 /**

@@ -32,8 +32,6 @@ function selectionScreen(selected: string) {
   });
 }
 
-/** A request's privacy loop on its own context. */
-
 function setup() {
   const completions = new StubTransport();
   const client = new CompletionsClient("https://api.example.com", "v", completions.transport);

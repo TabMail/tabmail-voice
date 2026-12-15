@@ -11,7 +11,6 @@ import { type ScreenContext, ScreenContextProbe } from "../../src/core/dictation
 import { charCount } from "../../src/core/util/text.js";
 import { Fixtures, loggedContent, plainRequest, StubTransport } from "../support/stubs.js";
 
-
 const baseURL = "https://api.example.com";
 
 function screen(overrides: Partial<ScreenContext> = {}): ScreenContext {
