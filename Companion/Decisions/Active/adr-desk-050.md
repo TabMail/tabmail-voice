@@ -85,7 +85,7 @@ the feed's own SHA-512.
   authorization. Install now?" (Install Now / Later). Later stays the default and the cancel button,
   and it still waits for the user to stop dictating and close the chat window (ADR-DESK-041).
 - **Release** (`tabmail-release-helpers`): each architecture's installer and feed go to its own folder,
-  the feed last, so it never names a file not yet there; the Linux feed is signed there. *(Amended by ADR-DESK-068, 2026-12-04: the unpacked Windows app and the Linux packages are built from the release tag by this repository's workflow and attested; the installers are signed and the feeds written later from the attested files.)*
+  the feed last, so it never names a file not yet there; the Linux feed is signed there. *(Amended by ADR-DESK-068, 2026-12-04: the unpacked Windows app and the Linux packages are built from the release tag by this repository's workflow and attested; the installers are signed and the feeds written later from the attested files.)* *(Amended 2026-12-15: tabmail-release-helpers' `voice-sign.yml` signs the installers and the Linux statements, and its `cdn-publish.yml` writes each feed from the listed files, after the files it names.)*
 
 **Consequences:**
 - A Windows release must be signed by a certificate whose common name and organization are
