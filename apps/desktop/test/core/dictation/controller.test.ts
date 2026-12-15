@@ -791,7 +791,28 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
   });
 
-  /** A whole window too large for the filter's bound is left out of the scan, so a dictation that worked before the
+  /** Each dictation filters with a context of its own: the next one hides the same value under a new placeholder. */
+  test("the next dictation hides the same value with a new placeholder", async () => {
+    prefs.value = { ...defaultSettings(), smartDictation: true };
+    transcription.enqueue(200, cleanedReply);
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Notes", windowTitle: "notes", renderedText: "» Your verification code is 482193. ‸" });
+
+    await holdAndRelease(controller);
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    await holdAndRelease(controller);
+    expect(await eventually(() => pastes.length === 2 && settled(controller))).toBe(true);
+
+    const placeholderOf = (index: number) => {
+      const found = String((transcription.body(index).cleanup as Record<string, unknown> | undefined)?.screen_text).match(/\[CODE_[^\]\s]+\]/g) ?? [];
+      expect(found).toHaveLength(1);
+      return found[0];
+    };
+    expect(placeholderOf(1)).not.toBe(placeholderOf(0));
+  });
+
+  /** A huge whole window is read only around its end (it has no marker), so a dictation that worked before the
    * filter still works; the screen's other terms still go. */
   test("a dictation over a huge window with Smart Dictation off still dictates", async () => {
     prefs.value = { ...defaultSettings(), smartDictation: false };

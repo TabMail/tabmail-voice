@@ -22,11 +22,10 @@ import type { PersonalizationState } from "../../src/core/personalization/page.j
 import { memoryRow, type MemorySearch } from "../../src/core/memory/store.js";
 import { memoryFolders } from "../../src/main/native/memoryHelper.js";
 import { channels, type SettingsState } from "../../src/shared/ipc.js";
-import { deferred, eventually, toolSettings, testRecorder } from "../support/stubs.js";
-import { bundledEngine, PrivacyLoopScope, PrivacyToolLoop } from "../../src/core/privacyFilter/loop.js";
+import { deferred, eventually, plainRequest, toolSettings, testRecorder } from "../support/stubs.js";
 
-/** A request's privacy loop on its own context, as the polish and a single request use. */
-const privacyLoop = () => new PrivacyToolLoop(PrivacyLoopScope.single(bundledEngine()));
+/** A completions request with nothing to hide. */
+const hello = { role: "user", content: "hello", vars: {} };
 
 /** The texts of bullets as Settings shows them. */
 function texts(bullets: readonly { text: string }[] | undefined): string[] {
@@ -3444,7 +3443,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await expect(app.backend?.warmUp("https://api.example.com", "token")).rejects.toThrow(aiOffLine);
     // The two that carry what the user said, the audio and the text.
     await expect(app.backend?.makeTranscriptionClient("https://api.example.com").transcribe(new Uint8Array([1]), null, [], "token")).rejects.toThrow(aiOffLine);
-    await expect(app.backend?.makeCompletionsClient("https://api.example.com").complete({ role: "user", content: "hello", vars: {} }, privacyLoop(), "token")).rejects.toThrow(aiOffLine);
+    await expect(app.backend?.makeCompletionsClient("https://api.example.com").complete(hello, plainRequest(hello), "token")).rejects.toThrow(aiOffLine);
     expect(app.requests).toEqual([]);
 
     // Signing in isn't AI: it reaches TabMail as ever.
@@ -3468,7 +3467,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     if (backend === null) throw new Error("no controller");
     await backend.warmUp("https://api.example.com", "token").catch(() => {});
     await backend.makeTranscriptionClient("https://api.example.com").transcribe(new Uint8Array([1]), null, [], "token").catch(() => {});
-    await backend.makeCompletionsClient("https://api.example.com").complete({ role: "user", content: "hello", vars: {} }, privacyLoop(), "token").catch(() => {});
+    await backend.makeCompletionsClient("https://api.example.com").complete(hello, plainRequest(hello), "token").catch(() => {});
     expect(app.requests).toHaveLength(4);
   });
 
@@ -3495,7 +3494,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await expect(onItsWay).resolves.toMatchObject({ text: "We ship on Friday." });
     app.requestGate = null;
     await expect(transcriber.transcribe(new Uint8Array([1]), null, [], "token")).rejects.toThrow(`${optedOutOfAILine}.`);
-    await expect(completer.complete({ role: "user", content: "hello", vars: {} }, privacyLoop(), "token")).rejects.toThrow(`${optedOutOfAILine}.`);
+    await expect(completer.complete(hello, plainRequest(hello), "token")).rejects.toThrow(`${optedOutOfAILine}.`);
     await expect(backend.warmUp(url, "token")).rejects.toThrow(`${optedOutOfAILine}.`);
     expect(app.requests).toHaveLength(1);
     // Signing in isn't AI: it reaches TabMail as ever.
@@ -3504,7 +3503,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     expect(await send({ type: "setOptsOutOfAI", value: false })).toEqual({ error: null });
     await transcriber.transcribe(new Uint8Array([1]), null, [], "token").catch(() => {});
-    await completer.complete({ role: "user", content: "hello", vars: {} }, privacyLoop(), "token").catch(() => {});
+    await completer.complete(hello, plainRequest(hello), "token").catch(() => {});
     await backend.warmUp(url, "token").catch(() => {});
     expect(app.requests).toHaveLength(5);
   });

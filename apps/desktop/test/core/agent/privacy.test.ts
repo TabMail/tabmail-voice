@@ -8,7 +8,7 @@ import { ToolRegistry, type RegisteredTool } from "../../../src/core/agent/toolR
 import { AgentError } from "../../../src/core/agent/tools.js";
 import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../../src/core/backend/completions.js";
 import * as config from "../../../src/core/config.js";
-import { bundledEngine, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+import { bundledEngine, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
 import { screen } from "../../support/screens.js";
 import { Fixtures, loggedContent, signedIn, StubTransport } from "../../support/stubs.js";
 
@@ -313,15 +313,17 @@ describe("the agent's privacy filter", () => {
 
 describe("CompletionsClient and the privacy filter", () => {
   const message = (text: string) => ({ role: "system", content: "system_prompt_example", vars: { dictation: text, app_name: "Example Notes" } });
-  const single = () => new PrivacyToolLoop(PrivacyLoopScope.single(bundledEngine()));
+  /** A request its caller filtered (the polish): `sent` goes in place of `text`, flagged when it carries a placeholder. */
+  const prepared = (text: string, sent: string, flagged: boolean) =>
+    new PrivacyPreparedRequest(message(text), message(sent), { flagged, restored: (reply) => reply });
 
-  test("a single request with a value hidden carries the flag; one with none is sent as given, unflagged (control)", async () => {
+  test("a prepared request with a value hidden carries the flag; one with none is sent as given, unflagged (control)", async () => {
     const { completions, client } = setup();
     completions.enqueue(200, Fixtures.reply("ok"));
     completions.enqueue(200, Fixtures.reply("ok"));
 
-    await client.complete(message(REQUEST), single(), "t");
-    await client.complete(message("Plain words."), single(), "t");
+    await client.complete(message(REQUEST), prepared(REQUEST, REQUEST.replace(CODE, "[CODE_abcde]"), true), "t");
+    await client.complete(message("Plain words."), prepared("Plain words.", "Plain words.", false), "t");
 
     expect(completions.body(0).redacted_placeholders).toBe(true);
     expect(completions.requests[0]?.body).not.toContain(CODE);

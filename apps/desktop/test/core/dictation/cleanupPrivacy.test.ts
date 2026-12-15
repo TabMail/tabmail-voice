@@ -7,7 +7,7 @@ import { DictationCleanup } from "../../../src/core/dictation/cleanup.js";
 import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText, sendable } from "../../../src/core/dictation/cleanupPrivacy.js";
 import * as config from "../../../src/core/config.js";
 import { bundledEngine } from "../../../src/core/privacyFilter/loop.js";
-import { unheldEndLookAhead } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
+import { PrivacyFilterError, unheldEndLookAhead } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import { PrivacyExchange, TEXT_READER } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderText } from "../../../src/core/privacyFilter/module/privacyFilter/placeholder.js";
 import type { ScreenContext } from "../../../src/core/dictation/screenContext.js";
@@ -24,6 +24,26 @@ const inputs = (context: ScreenContext | null, dictionary: string[] = [], vocabu
 const placeholders = (text: string) => text.match(PLACEHOLDER) ?? [];
 /** A placeholder shaped as the filter writes them that `issued` is not. */
 const unissued = (issued: string) => (issued === "[CODE_zz9qk]" ? "[CODE_zz9qj]" : "[CODE_zz9qk]");
+/** A terminal showing `rendered`, its exact cursor at `selected`, which is selected. */
+function terminalSelecting(rendered: string, selected: string): ScreenContext {
+  const at = rendered.indexOf(selected);
+  const end = at + selected.length;
+  return screen({
+    terminalViewport: {
+      renderedText: rendered,
+      complete: true,
+      caret: { status: "exact", surface: 1, run: 1, offset: at, renderedOffset: at },
+      selectedText: selected,
+      selectionComplete: true,
+      surfaces: [{
+        id: 1,
+        frame: [0, 0, 100, 20],
+        runs: [{ id: 1, text: rendered, connected: false, complete: true, renderedOffset: 0 }],
+        selection: { complete: true, ranges: [{ run: 1, start: at, end, redacted: false, renderedStart: at, renderedEnd: end }] },
+      }],
+    },
+  });
+}
 
 describe("filteredDictation", () => {
   test("with nothing to hide, sends the cleanup's variables as they are, unflagged", () => {
@@ -94,25 +114,21 @@ describe("filteredDictation", () => {
   });
 
   test("the terminal's selection is left out the same way", () => {
-    const rendered = `Your verification code is ${CODE} today`;
-    const at = rendered.indexOf("193");
-    const context = screen({
-      terminalViewport: {
-        renderedText: rendered,
-        complete: true,
-        caret: { status: "exact", surface: 1, run: 1, offset: at, renderedOffset: at },
-        selectedText: "193 to",
-        selectionComplete: true,
-        surfaces: [{
-          id: 1,
-          frame: [0, 0, 100, 20],
-          runs: [{ id: 1, text: rendered, connected: false, complete: true, renderedOffset: 0 }],
-          selection: { complete: true, ranges: [{ run: 1, start: at, end: at + 6, redacted: false, renderedStart: at, renderedEnd: at + 6 }] },
-        }],
-      },
-    });
-    const text = filteredDictation(inputs(context), exchange()).cleanup?.screen_text ?? "";
+    const text = filteredDictation(inputs(terminalSelecting(`Your verification code is ${CODE} today`, "193 to")), exchange()).cleanup?.screen_text ?? "";
     expect(text).not.toMatch(/482/);
+    expect(text).toContain("day");
+  });
+
+  /** The selection's ends move out of a value whose cue is in another text the filter reads: a read the send only
+   * scans, or a field it sends. Otherwise the unselected part of the value would go without its cue. */
+  test.each([
+    ["a read the send only scans", screen(), [CUED]],
+    ["the window title", screen({ windowTitle: CUED }), []],
+  ])("a selection in a value cued only in %s leaves out the value whole", (_, fields, scanOnly) => {
+    const context = { ...terminalSelecting(`Note ${CODE} today`, "193 to"), windowTitle: fields.windowTitle };
+    const text = filteredDictation(inputs(context), exchange(scanOnly)).cleanup?.screen_text ?? "";
+    expect(text).not.toMatch(/482/);
+    expect(text).toContain("Note");
     expect(text).toContain("day");
   });
 
@@ -164,6 +180,47 @@ describe("filteredDictation", () => {
   ])("a spaced code across the limit %s is not sent in part", (_, renderedText) => {
     const text = filteredDictation(inputs(screen({ renderedText })), exchange()).cleanup?.screen_text ?? "";
     expect(text).not.toMatch(/482|193|CODE/);
+    expect(text).toContain("aaaa");
+  });
+
+  /** The selection is removed from the text the filter reads, whose control characters the filter deletes first: a
+   * deleted character before it moves nothing. */
+  test("a control character before the selection does not move what is left out", () => {
+    const plain = screen({ renderedText: `» ${CUED} Say ‸hi‸ there`, selectedText: "hi" });
+    const controlled = screen({ renderedText: `» \u0001\u0002${CUED} Say ‸hi‸ there`, selectedText: "hi" });
+    const sent = (context: ScreenContext) => (filteredDictation(inputs(context), exchange()).cleanup?.screen_text ?? "").replace(PLACEHOLDER, "[CODE]");
+    expect(sent(controlled)).toBe("» Your verification code is [CODE]. Say ‸ there");
+    expect(sent(controlled)).toBe(sent(plain));
+  });
+
+  /** Two selected ranges in one value widen to the same range, which is left out once, the caret where it was. */
+  test("two selected ranges in one value leave it out once", () => {
+    const rendered = `Your verification code is ${CODE} today`;
+    const value = rendered.indexOf(CODE);
+    const context = terminalSelecting(rendered, CODE.slice(1, 2));
+    const viewport = context.terminalViewport!;
+    const range = (start: number) => ({ run: 1, start, end: start + 1, redacted: false, renderedStart: start, renderedEnd: start + 1 });
+    viewport.selectedText = `${CODE[1]}${CODE[4]}`;
+    viewport.surfaces[0]!.selection = { complete: true, ranges: [range(value + 1), range(value + 4)] };
+    expect(filteredDictation(inputs(context), exchange()).cleanup?.screen_text).toBe("Your verification ‸ today");
+  });
+
+  /** An end moved out of one range can land in another (a link's source inside a code's evidence): it moves again,
+   * until it is in none. */
+  test("a selection end moved into another range moves again", () => {
+    const text = filteredDictation(inputs(terminalSelecting(`Your verification code is [${CODE}](https://example.com/page) today`, "page")), exchange()).cleanup?.screen_text;
+    expect(text).toBe("Your verification ‸ today");
+  });
+
+  /** The selection the cleanup leaves out widens the part the filter reads by its length: a value just past the
+   * cleanup's limit once the selection is gone is still read whole. */
+  test("a spaced code across the limit after a long selection is not sent in part", () => {
+    const selected = "b".repeat(1000);
+    const lead = " Your verification code is 482 ";
+    // Without the selection's length in the window, the window would end inside "193": "482" would go alone.
+    const renderedText = `» ‸${selected}‸${"a".repeat(config.cleanupContextAfter + LOOK_AHEAD - selected.length - lead.length - 1)}${lead}193 today`;
+    const text = filteredDictation(inputs(screen({ renderedText, selectedText: selected })), exchange()).cleanup?.screen_text ?? "";
+    expect(text).not.toMatch(/482|193|b{10}/);
     expect(text).toContain("aaaa");
   });
 
@@ -244,6 +301,19 @@ describe("filteredFitting", () => {
     const sent = filteredFitting({ cleanup: null, vocabulary: ["KxmQpLzwRtYv", "Xyvora"] }, bundledEngine(), [[shown, huge], [shown], []]);
     expect(sent.scanOnly).toEqual([shown]);
     expect(sent.vocabulary).toEqual(["Xyvora"]);
+  });
+
+  test("any other filter failure throws at once, never trying fewer reads", () => {
+    const original = PrivacyExchange.prototype.filtered;
+    PrivacyExchange.prototype.filtered = function (this: PrivacyExchange, texts: string[]) {
+      if (this.scanOnly.includes("the first choice")) throw new PrivacyFilterError("tagDrawExhausted");
+      return original.call(this, texts);
+    };
+    try {
+      expect(() => filteredFitting({ cleanup: null, vocabulary: ["Xyvora"] }, bundledEngine(), [["the first choice"], []])).toThrow(/tagDrawExhausted/);
+    } finally {
+      PrivacyExchange.prototype.filtered = original;
+    }
   });
 
   test("throws any other failure at once, and the bound when nothing fits", () => {

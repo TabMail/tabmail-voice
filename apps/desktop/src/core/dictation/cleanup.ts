@@ -130,7 +130,7 @@ export interface Span {
 
 /** The screen the cleanup reads, before its selection is left out: the text with no caret or selection marker, the
  * caret's offset in it, and the selected spans (the dictation replaces them, owner 2026-09-28), which the text still
- * holds so a value running across a selection's edge is seen whole (`DictationCleanup.filtered`). Null without a
+ * holds so a value running across a selection's edge is seen whole (`filteredDictation`). Null without a
  * screen read or an exact terminal caret. */
 export function placedScreen(context: ScreenContext | null): { text: string; caret: number; selection: Span[] } | null {
   if (context === null) return null;

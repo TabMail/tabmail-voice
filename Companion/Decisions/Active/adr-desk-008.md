@@ -211,7 +211,8 @@ only what the cleanup could send of each read: the screen and every scan-only re
 cleanup's window around the caret it places (a terminal's cursor; a terminal without an exact one from its
 start) and the filter's look-ahead past it, each cut edge dropping its whitespace-separated token, so a value
 across the cleanup's limit goes as a placeholder kept or dropped whole, the filter's cost does not grow with
-the screen, and a full screen never fails it; a
-scan-only read still past the filter's bound is left out, the whole window first. A screen read is filtered as
+the screen, and a full screen never fails it; what
+a dictation sends is always filtered, and its scan-only reads are scanned within the filter's bound, the shown
+read before the whole window. A screen read is filtered as
 the helper returns it: the agent's first message also takes the finished whole-window read as scan-only. The
 client protocol moves to 2.0.0 with it. Code: `cleanupPrivacy.ts`.

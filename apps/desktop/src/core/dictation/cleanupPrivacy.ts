@@ -74,7 +74,8 @@ export class DictationPrivacy {
 /** The text a screen read holds, without the helper's markers, for a send's scan-only texts: every read the dictation
  * took text from is read for values to hide, never sent. Each part is the window the cleanup could send of it
  * (`sendable`): around the caret the cleanup places (`placedScreen`: the helper's marker, a field line, the appended
- * field or a terminal's cursor), or from the start for a read without one (the whole window). */
+ * field or a terminal's cursor; a read with no marker, a whole window included, is placed at its appended field, so
+ * it is read around its end), or from the start for a terminal without an exact cursor. */
 export function scanText(screen: ScreenContext | null): string {
   if (screen === null) return "";
   const placed = placedScreen(screen);
@@ -122,10 +123,10 @@ function windowed(placed: { text: string; caret: number; selection: Span[] }): {
 }
 
 /**
- * `filteredDictation` with a fresh exchange on `engine`, its scan-only texts the first of `choices` (each a list of
- * them, from all of a dictation's reads down to fewer) that fits the filter's context bound. A read too large to scan
- * (a very long whole window) is left out of the scan rather than failing a dictation that worked before the filter;
- * the texts the send carries are always filtered. Any other failure throws, as does a bound the last choice passes.
+ * `filteredDictation` with a fresh exchange on `engine`. The texts the send carries are always filtered; its scan-only
+ * texts are the first of `choices` (each a list of them, from all of a dictation's reads down to fewer) that fits the
+ * filter's context bound, so a read past the bound does not fail a dictation that worked before the filter. Any other
+ * failure throws, as does a bound the last choice passes.
  */
 export function filteredFitting(inputs: DictationInputs, engine: PrivacyEngine, choices: readonly (readonly string[])[], dictation?: string): FilteredDictation & { scanOnly: readonly string[] } {
   let failure: unknown = null;
