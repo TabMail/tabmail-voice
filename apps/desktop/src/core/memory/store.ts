@@ -45,13 +45,16 @@ export interface MemoryTrim {
 }
 
 /** A search: `query` empty lists the newest first; `from` and `to` are ISO dates, both empty for
- * any date; `previewChars`, the most of each exchange's content the reply carries (whole without it). */
+ * any date; `previewChars`, the most of each exchange's content the reply carries (whole without it);
+ * `marks`, a snippet's matches marked with U+0001 and U+0002, which the privacy filter removes, in place
+ * of brackets (`memorySearchExcerptMarks`). */
 export interface MemorySearch {
   query: string;
   from: string;
   to: string;
   limit: number;
   previewChars?: number;
+  marks?: boolean;
 }
 
 /**

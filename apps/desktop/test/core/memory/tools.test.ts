@@ -401,29 +401,79 @@ describe("MemoryTools", () => {
       expect(text).toHaveLength(config.memorySearchPreviewLength);
     });
 
-    /** The helper gives the words around a match, which can lie past the start of a long exchange:
-     * that passage is what the result shows; without one, the start of the exchange. */
-    /** A hit shows its exchange's start, cut on the round's recorder, so the round's filter reads the whole exchange
-     * (privacy filter, clipped text). The helper's snippet is not sent: the native-fts revision Voice pins marks no
-     * matches, so a snippet cannot be aligned with the exchange it came from. */
-    test("shows each exchange's start, never the helper's snippet", async () => {
+    /** The helper gives the words around a match, which can lie past the start of a long exchange: that passage is
+     * what the result shows, its match marks removed and aligned with the exchange it came from by the round's filter
+     * (an excerpt whose source is the exchange); a hit with an empty snippet shows the start of the exchange. */
+    test("shows the helper's snippet without its marks, and the exchange's start for a hit with none", async () => {
       const content = `[USER]: ${"earlier words ".repeat(60)}\n\n[AGENT]: the launch is on Friday`;
       vi.spyOn(memory, "search").mockResolvedValue([
-        { memId: "turn:matched", content, snippet: "…the launch is on Friday", dateMs: now - day },
+        { memId: "turn:matched", content, snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - day },
         { memId: "turn:plain", content, snippet: "", dateMs: now - 2 * day },
       ]);
       const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
       expect(result.results).toBe(
         [
-          `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${content.slice(0, config.memorySearchPreviewLength)}`,
+          `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n…the launch is on Friday`,
           `2. [timestamp: ${now - 2 * day}] ${memoryDate(now - 2 * day)}\n${content.slice(0, config.memorySearchPreviewLength)}`,
         ].join("\n\n"),
       );
     });
 
+    /** A search asks the helper for the marks the filter removes; a listing (no query) has no snippets to mark. */
+    test("a search asks for match marks the filter removes", async () => {
+      keep(1, "budget");
+      const search = vi.spyOn(memory, "search");
+      await run(config.memorySearchTool, { query: "budget" });
+      expect(search.mock.calls.map(([asked]) => asked.marks)).toEqual([true]);
+    });
+
+    /** A cued code on its own line: a snippet holding only the code, and one whose marks split it, are aligned with the
+     * whole exchange, so the filter sees the cue: no part of the code, and no mark, reaches the model. The same
+     * snippet shape of a plain exchange is sent as the helper cut it, marks removed (control). */
+    test.each([
+      ["…\u0001482193\u0002…", false],
+      ["…48\u00012193\u0002\nthanks", false],
+      ["…\u0001482193\u0002…", true],
+    ])("a snippet %j of a code whose cue is on the line before (plain exchange: %s)", async (snippet, plain) => {
+      const cue = plain ? "Your lucky number is:" : "Your verification code is:";
+      const content = `[USER]: ${"earlier words ".repeat(10)}\n${cue}\n482193\nthanks`;
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:code", content, snippet, dateMs: now - day }]);
+      const result = (await run(config.memorySearchTool, { query: "482193" })) as { results: string };
+      // The text after the result's header line (its timestamp can hold any digits).
+      const shown = result.results.split("\n").slice(1).join("\n");
+      for (const mark of ["\u0001", "\u0002"]) expect(shown).not.toContain(mark);
+      if (plain) expect(shown).toBe("…482193…");
+      else for (const part of ["482", "193"]) expect(shown).not.toContain(part);
+    });
+
+    /** The source limit holds for a hit with a snippet too: an exchange of exactly that length shows its snippet,
+     * one unit more is withheld, never handed to the filter. */
+    test.each([
+      [0, false],
+      [1, true],
+    ])("a snippet's exchange %i unit(s) past the filter's source limit is withheld: %s", async (extra, withheld) => {
+      const sources = testRecorder().config.toolSources;
+      const end = " the launch is on Friday";
+      const content = `[USER]: ${"w".repeat(sources.excerptSourceMaximumUnits - "[USER]: ".length - end.length + extra)}${end}`;
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:long", content, snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - day }]);
+      const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
+      const shown = result.results.split("\n").slice(1).join("\n");
+      expect(shown).toBe(withheld ? sources.notes.excerptWithheld : "…the launch is on Friday");
+    });
+
+    /** A snippet that is not the exchange's text (here marked with brackets, as a helper not asked for marks writes)
+     * can't be aligned with it, so it is withheld with the filter's note, never sent as it came. */
+    test("a snippet not found in its exchange is withheld", async () => {
+      const sources = testRecorder().config.toolSources;
+      const content = "[USER]: when is it?\n\n[AGENT]: the launch is on Friday";
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:old", content, snippet: "…the [launch] is on Friday", dateMs: now - day }]);
+      const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
+      expect(result.results).toBe(`1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${sources.notes.excerptWithheld}`);
+    });
+
     /** The filter reads each whole exchange: a code the preview's cut runs through, whose cue is in the preview, and a
-     * personal link the cut runs through, are sent in no part, through a search and through a listing (no query); a
-     * snippet holding only the code is not sent either. A plain exchange's preview is unchanged (control). */
+     * personal link the cut runs through, are sent in no part, through a search (hits with an empty snippet) and through
+     * a listing (no query). A plain exchange's preview is unchanged (control). */
     test.each(["invoice", ""])("a value the preview's cut runs through is sent in no part (query %j)", async (query) => {
       const length = config.memorySearchPreviewLength;
       // `length` UTF-16 units of plain words, then `text`, with `at` in `text` landing on the cut.
@@ -438,7 +488,7 @@ describe("MemoryTools", () => {
         { ...memoryRow("q", "a", now - 3 * day, "plain"), content: plain },
       );
       vi.spyOn(memory, "search").mockImplementation(async () =>
-        memory.rows.map((row) => ({ memId: row.memId, content: row.content, snippet: row.memId === "code" ? "…482193…" : "", dateMs: row.dateMs })),
+        memory.rows.map((row) => ({ memId: row.memId, content: row.content, snippet: "", dateMs: row.dateMs })),
       );
       const result = (await run(config.memorySearchTool, { query })) as { results: string };
       for (const part of ["482", "193", "token=", "Zq7"]) expect(result.results).not.toContain(part);
@@ -516,7 +566,7 @@ describe("MemoryTools", () => {
       expect(listed(last.results)).toEqual(Array.from({ length: 5 }, (_, i) => config.memorySearchPageSize * 2 + i + 1));
 
       expect(memory.searches).toEqual([
-        { query: "budget", from: "", to: "", limit: config.memorySearchMaxResults },
+        { query: "budget", from: "", to: "", limit: config.memorySearchMaxResults, marks: true },
       ]);
     });
 
@@ -531,7 +581,7 @@ describe("MemoryTools", () => {
       expect(last).toMatchObject({ page: 5, totalPages: 5 });
       expect(last.comment).toBeUndefined();
       expect(listed(last.results)).toEqual(Array.from({ length: 20 }, (_, i) => 81 + i));
-      expect(memory.searches).toEqual([{ query: "budget", from: "", to: "", limit: 100 }]);
+      expect(memory.searches).toEqual([{ query: "budget", from: "", to: "", limit: 100, marks: true }]);
     });
 
     test("keeps a page asked for within the pages there are", async () => {

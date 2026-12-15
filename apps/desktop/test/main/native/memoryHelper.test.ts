@@ -165,6 +165,16 @@ describe("MemoryHelper", () => {
     expect((await memory.search({ query: "", from: "", to: "", limit: 5 })).map((hit) => hit.content)).toEqual(["[USER]: a long request\n\n[AGENT]: a long reply"]);
   });
 
+  /** `marks` goes on the wire only when asked (native-fts marks matches with brackets without it). */
+  test("a search asks for match marks only when given marks", async () => {
+    const memory = make();
+    const asked = () => JSON.parse(readFileSync(join(record, "search.json"), "utf8")) as Record<string, unknown>;
+    await memory.search({ query: "a", from: "", to: "", limit: 5, marks: true });
+    expect(asked().marks).toBe(true);
+    await memory.search({ query: "a", from: "", to: "", limit: 5 });
+    expect("marks" in asked()).toBe(false);
+  });
+
   test("what the helper writes to stderr, which can name the query, reaches only the content log", async () => {
     const seen: string[] = [];
     const stop = observeContent((label, text) => seen.push(`${label}: ${text}`));
