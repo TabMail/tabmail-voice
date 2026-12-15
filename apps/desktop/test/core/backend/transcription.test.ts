@@ -50,7 +50,7 @@ describe("TranscriptionClient", () => {
     expect(request?.headers.Authorization).toBe("Bearer token-abc");
     expect(request?.headers["X-Client-Type"]).toBe("voice");
     expect(request?.headers["X-Client-Version"]).toBe("0.1.0");
-    expect(request?.headers["X-Client-Protocol"]).toBe("1.11.4");
+    expect(request?.headers["X-Client-Protocol"]).toBe("2.0.0");
     expect(stub.body(0)).toEqual({ format: "flac", audio: Buffer.from(flac).toString("base64") });
   });
 
@@ -67,7 +67,7 @@ describe("TranscriptionClient", () => {
     expect(request?.headers.Authorization).toBe("Bearer token-abc");
     expect(request?.headers["X-Client-Type"]).toBe("voice");
     expect(request?.headers["X-Client-Version"]).toBe("0.1.0");
-    expect(request?.headers["X-Client-Protocol"]).toBe("1.11.4");
+    expect(request?.headers["X-Client-Protocol"]).toBe("2.0.0");
     expect(request?.body).toBe("");
   });
 
@@ -121,6 +121,21 @@ describe("TranscriptionClient", () => {
 
     expect(stub.body(0).cleanup).toEqual(cleanup);
     expect(Object.keys(stub.body(0)).sort()).toEqual(["audio", "cleanup", "format"]);
+  });
+
+  /** A filtered upload: the body is flagged only when it carries a placeholder, and a cleaned-up text
+   * holding one is no cleanup (the transcript is pasted as heard, the dictation does not fail). */
+  test("flags an upload carrying a placeholder, and drops a cleaned text holding one", async () => {
+    const stub = new StubTransport();
+    stub.enqueue(200, { text: "send it", cleaned_text: "Send [CODE_abcde]." });
+    stub.enqueue(200, { text: "send it", cleaned_text: "Send it." });
+    const client = makeClient(stub);
+    const privacy = (flagged: boolean) => ({ flagged, holdsPlaceholder: (text: string) => text.includes("[CODE_") });
+    expect(await client.transcribe(flac, null, [], "t", undefined, cleanup, privacy(true))).toEqual({ text: "send it", cleanedText: null });
+    expect(await client.transcribe(flac, null, [], "t", undefined, cleanup, privacy(false))).toEqual({ text: "send it", cleanedText: "Send it." });
+    expect(stub.body(0).redacted_placeholders).toBe(true);
+    expect(Object.keys(stub.body(1)).sort()).toEqual(["audio", "cleanup", "format"]);
+    expect(TranscriptionClient.loggedBody(12, null, [], cleanup, true)).toContain(`"redacted_placeholders":true`);
   });
 
   test("rejects a cleaned text that is not a string", async () => {

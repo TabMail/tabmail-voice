@@ -16,10 +16,12 @@ import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
-import { bundledEngine, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound } from "../privacyFilter/loop.js";
+import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound, unmarked } from "../privacyFilter/loop.js";
+import { PrivacyExchange, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
 import { DictationCleanup, spacedFromCaret } from "./cleanup.js";
+import { type DictationInputs, filteredDictation, filteredFitting, scanText } from "./cleanupPrivacy.js";
 import * as config from "../config.js";
 import { contextTerms, termCandidates, type WordFrequencies } from "../dictionary/contextTerms.js";
 import type { DictionaryWords } from "../dictionary/entries.js";
@@ -712,7 +714,9 @@ export class DictationController extends Observable {
    * asked once for both reads (`wordFrequencies`, amended 2026-11-05), for at most
    * `wordFrequenciesTimeout`; a dictation whose answer doesn't come sends no screen terms. */
   private async vocabulary(dictionary: DictionaryWords, cleans: boolean): Promise<string[]> {
-    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${screen.renderedText}` : null);
+    // The read without the helper's caret and selection markers: a marker inside a value would split it into a term
+    // the privacy filter does not know as that value.
+    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${unmarked(screen.renderedText).text}` : null);
     const shown = textOf(this.screenRead);
     const window = textOf(this.screenRead && this.windowScreen);
     const candidates = [...new Set([shown, window].flatMap((text) => (text === null ? [] : termCandidates(text))))];
@@ -800,19 +804,47 @@ export class DictationController extends Observable {
       if (waited?.late) log.debug(`DictationController: screen read not done in time (waited ${elapsed(waiting)}); continuing without it`);
       else if (waited) log.debug(() => `DictationController: waited ${elapsed(waiting)} for the screen read${waited.stopped ? ", stopped with what it had read" : ""}`);
     }
-    const cleanup = cleans ? DictationCleanup.variables(context, cleanupDictionary(settings.dictionary)) : undefined;
     const client = this.deps.makeTranscriptionClient(settings.backendURL);
     const completions = this.deps.makeCompletionsClient(settings.backendURL);
-    const vocabulary = await this.vocabulary(settings.dictionary, cleans);
+    // Every read this dictation took text from, read for values to hide and never sent: the screen it waited for and
+    // what the window shows, then the whole window, as the vocabulary reads them. A read past the filter's bound is
+    // left out of the scan, the whole window first (`filteredFitting`).
+    const shown = [...new Set([context, this.screenRead].filter((read) => read !== null).map(scanText))];
+    const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)].filter((text) => !shown.includes(text)) : [];
+    const choices = [[...shown, ...whole], shown, []].filter((choice, index, all) => index === 0 || choice.length < (all[index - 1]?.length ?? 0));
+    const inputs: DictationInputs = {
+      cleanup: cleans ? { context, dictionary: cleanupDictionary(settings.dictionary) } : null,
+      vocabulary: await this.vocabulary(settings.dictionary, cleans),
+    };
+    // Filtered once, in this dictation's own context, and sent as is by every upload of it: a failure fails the
+    // upload with the plain failed line, and nothing goes out unfiltered.
+    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), choices));
+    const real = { vocabulary: inputs.vocabulary, ...(inputs.cleanup ? { cleanup: DictationCleanup.variables(context, inputs.cleanup.dictionary) } : {}) };
     return {
-      send: (flac, signal) => sendForHold(release, account, userID, (token) => client.transcribe(flac, language, vocabulary, token, signal, cleanup)),
-      polish: cleanup ? (text, signal) => {
-        // Its own context: a retry after a refreshed token resends the filtered message, and the reply is restored with it.
-        const privacy = new PrivacyToolLoop(PrivacyLoopScope.single(bundledEngine()));
-        const message = { role: "system", content: DictationCleanup.prompt, vars: { ...cleanup, dictation: text } };
+      send: (flac, signal) => sendForHold(release, account, userID, (token) => client.transcribe(flac, language, sent.vocabulary, token, signal, sent.cleanup, { flagged: sent.privacy.flagged, holdsPlaceholder: (cleaned) => sent.privacy.holdsPlaceholder(cleaned), real })),
+      polish: cleans ? (text, signal) => {
+        // Its own context, with the scan-only reads the upload's filter took: a retry after a refreshed token resends
+        // the filtered message, and the reply is restored with it.
+        const polish = filteredDictation(inputs, new PrivacyExchange(TEXT_READER, bundledEngine(), [...sent.scanOnly]), text);
+        const message = { role: "system", content: DictationCleanup.prompt, vars: { ...real.cleanup, dictation: text } };
+        const filtered = { ...message, vars: { ...polish.cleanup, dictation: polish.dictation ?? "" } };
+        const privacy = new PrivacyPreparedRequest(message, filtered, polish.privacy);
         return sendForHold(release, account, userID, (token) => completions.complete(message, privacy, token, signal));
       } : null,
     };
+  }
+
+  /** `filter`'s result; a privacy filter failure becomes the plain failed line, never the filter's own code. */
+  private static filteredUpload<T>(filter: () => T): T {
+    try {
+      return filter();
+    } catch (error) {
+      if (error instanceof PrivacyFilterError) {
+        log.error(`DictationController: the upload could not be filtered (${error.code}); nothing sent`);
+        throw new Error(dictationFailedMessage, { cause: error });
+      }
+      throw error;
+    }
   }
 
   /** Waits for the transcription `obtain` gets, in its parts (one, or a long dictation's chunks), and
@@ -926,9 +958,11 @@ export class DictationController extends Observable {
         const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal);
         this.chatPrivacy ??= new PrivacySessionContext(bundledEngine());
         const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
+        // The whole-window read, when it has finished, is scanned beside the shown screen (never sent).
+        const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)] : [];
         const { tool, text } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
-          client, account, userID, privacy, (event) => registry.serverEvent(event), signal,
+          client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
         );
         if (!isCurrent()) return;
         if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), settings.memorySizeLimit);
@@ -958,7 +992,7 @@ export class DictationController extends Observable {
       // does, with the line that says why (`aiGatedTransport`), and is not a failure to report.
       if (error instanceof AIOffError) log.debug(`DictationController: ${mode} ended: AI features are off`);
       else log.error(`DictationController: ${mode} failed: ${errorName(error)}`);
-      this.fail(error instanceof Error && error.message !== "" ? error.message : "Dictation failed. Please try again.");
+      this.fail(error instanceof Error && error.message !== "" ? error.message : dictationFailedMessage);
     }
   }
 
@@ -1560,9 +1594,11 @@ export class DictationController extends Observable {
       const language = await this.languageRead;
       if (!isCurrent()) return;
       const client = this.deps.makeTranscriptionClient(settings.backendURL);
+      const vocabulary = dictationVocabulary(settings.dictionary, [], [], false);
+      const sent = DictationController.filteredUpload(() => filteredDictation({ cleanup: null, vocabulary }, new PrivacyExchange(TEXT_READER, bundledEngine())));
       // Past the deadline the answer is abandoned below, which calls off its request and waits.
       const transcription = await this.withinDeadline(deadline, () =>
-        this.transcribeRetrying(() => withFreshToken(account, userID, (token) => client.transcribe(recording.flac, language, dictationVocabulary(settings.dictionary, [], [], false), token, signal)), isCurrent, signal),
+        this.transcribeRetrying(() => withFreshToken(account, userID, (token) => client.transcribe(recording.flac, language, sent.vocabulary, token, signal, undefined, { flagged: sent.privacy.flagged, holdsPlaceholder: (cleaned) => sent.privacy.holdsPlaceholder(cleaned), real: { vocabulary } })), isCurrent, signal),
       );
       if (!isCurrent()) return;
       const transcript = trimWhitespace(transcription.text);
@@ -2080,6 +2116,9 @@ type Timer = ReturnType<typeof setTimeout>;
 /** How the chat window's question ended: the user confirmed or declined it (a question left
  * unanswered for `confirmationTimeout` is declined), or answered it aloud (`spoken`, the words). */
 type ConfirmationAnswer = "confirmed" | "declined" | { spoken: string };
+
+/** What a dictation's pill says when it fails with no message of its own to show. */
+const dictationFailedMessage = "Dictation failed. Please try again.";
 
 /** Sends a recording, or a chunk of one, with what every upload of the dictation sends (`prepareUpload`). */
 interface Upload {

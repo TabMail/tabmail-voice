@@ -76,6 +76,43 @@ export const PrivacyLoopScope = Object.freeze({
     Object.freeze({ engine: session.engine, context: session.context, session, flagsEveryRequest: true }),
 });
 
+/** What a request's send reads of its privacy step: whether to flag it, the message to send, and the reply restored. */
+export interface RequestPrivacy {
+  readonly flagged: boolean;
+  prepare(message: CompletionsMessage): CompletionsMessage;
+  restoredReply(text: string): string;
+}
+
+/** A single request whose message its caller filtered and cut itself (a dictation's polish): every send of it (a retry
+ * after a refreshed token too) sends that message, and its reply is restored with what the message carried. */
+export class PrivacyPreparedRequest implements RequestPrivacy {
+  private readonly input: string;
+
+  /** `message` is the request as built, with its real values (what `prepare` is given and the content log shows);
+   * `sent` is it filtered; `restored` reads the reply back, and `flagged` says whether `sent` carries a placeholder. */
+  constructor(
+    message: CompletionsMessage,
+    private readonly sent: CompletionsMessage,
+    private readonly reader: { readonly flagged: boolean; restored(text: string): string },
+  ) {
+    this.input = JSON.stringify(message);
+  }
+
+  get flagged(): boolean {
+    return this.reader.flagged;
+  }
+
+  /** The filtered message; throws `startedChainChanged`, and nothing is sent, when given another message. */
+  prepare(message: CompletionsMessage): CompletionsMessage {
+    if (JSON.stringify(message) !== this.input) throw new PrivacyFilterError("startedChainChanged");
+    return this.sent;
+  }
+
+  restoredReply(text: string): string {
+    return this.reader.restored(text);
+  }
+}
+
 /** A tool call ready to run, with its arguments as the tool uses them on the device, and beside them, when the chain
  * is flagged, the arguments the tool forwards to a third party as the model wrote them. */
 export type PreparedToolCall = ToolCall & { forwardedArguments?: Record<string, unknown> };
@@ -242,7 +279,7 @@ export class PrivacyToolLoop {
 }
 
 /** `text` without the screen markers on its focused field's lines, and each marker's offset in what is left. */
-function unmarked(text: string): { text: string; at: number[] } {
+export function unmarked(text: string): { text: string; at: number[] } {
   let plain = "";
   let from = 0;
   const at: number[] = [];

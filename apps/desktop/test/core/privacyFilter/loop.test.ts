@@ -11,6 +11,7 @@ import {
   bundledEngine,
   PrivacyFilterError,
   PrivacyLoopScope,
+  PrivacyPreparedRequest,
   PrivacySessionContext,
   PrivacyToolLoop,
 } from "../../../src/core/privacyFilter/loop.js";
@@ -140,6 +141,19 @@ describe("PrivacyToolLoop.prepare", () => {
     const single = PrivacyLoopScope.single(engine);
     new PrivacyToolLoop(single).prepare(message({ request: CUED }));
     expect(errorCode(() => new PrivacyToolLoop(single).prepare(message({ request: "Your code is 771904." })))).toBe("contextBound");
+  });
+});
+
+describe("PrivacyPreparedRequest", () => {
+  test("sends its filtered message for the message it was built from, every time, and nothing for another", () => {
+    const built = message({ request: CUED });
+    const filtered = message({ request: "Your verification code is [CODE_abcde]." });
+    const prepared = new PrivacyPreparedRequest(built, filtered, { flagged: true, restored: (text) => text.replace("[CODE_abcde]", CODE) });
+    expect(prepared.prepare(built)).toBe(filtered);
+    expect(prepared.prepare(structuredClone(built))).toBe(filtered);
+    expect(prepared.flagged).toBe(true);
+    expect(prepared.restoredReply("Code [CODE_abcde]")).toBe(`Code ${CODE}`);
+    expect(errorCode(() => prepared.prepare(message({ request: `${CUED} ` })))).toBe("startedChainChanged");
   });
 });
 

@@ -7,6 +7,7 @@ import * as config from "../config.js";
 import { BackendError, errorCode } from "./errors.js";
 import { BackendLog, type HTTPRequest, type HTTPTransport, joinURL, requestHeaders } from "./http.js";
 import { elapsed, log } from "../log.js";
+import { FLAG_KEY } from "../privacyFilter/loop.js";
 import { base64 } from "../util/text.js";
 
 /** The variables of the backend's cleanup prompt other than the transcript, which the backend fills in
@@ -27,6 +28,15 @@ export interface Transcription {
   cleanedText: string | null;
 }
 
+/** What an upload's privacy filter says of it: whether it carries a placeholder (the body is flagged, so the backend's
+ * cleanup instruction explains them), and whether a text holds one the user must never see. */
+export interface UploadPrivacy {
+  readonly flagged: boolean;
+  holdsPlaceholder(text: string): boolean;
+  /** The fields as built, before the filter: what the debug log file shows (ADR-DESK-015). */
+  readonly real?: { vocabulary: readonly string[]; cleanup?: CleanupVariables };
+}
+
 /** Calls the TabMail backend's `POST /dictation/transcribe` (OpenRouter STT behind it). */
 export class TranscriptionClient {
   constructor(
@@ -38,7 +48,9 @@ export class TranscriptionClient {
   /** `language`: the keyboard's at key-down, which picks the backend's model; null sends none (the
    * default model). `vocabulary`: the user's dictionary words, which the speech model favors
    * (ADR-DESK-038); none are sent when it is empty. `cleanup`: the cleanup's variables, for the backend
-   * to clean up the transcript in the same request (ADR-DESK-008); none for no cleanup. */
+   * to clean up the transcript in the same request (ADR-DESK-008); none for no cleanup. Both are as the privacy filter
+   * left them (`filteredDictation`); `privacy` says whether they carry a placeholder, and a cleaned-up text holding one
+   * comes back null, so the dictation pastes what was heard. */
   async transcribe(
     flac: Uint8Array,
     language: string | null,
@@ -46,16 +58,19 @@ export class TranscriptionClient {
     accessToken: string,
     signal?: AbortSignal,
     cleanup?: CleanupVariables,
+    privacy?: UploadPrivacy,
   ): Promise<Transcription> {
+    const flagged = privacy?.flagged ?? false;
     const request: HTTPRequest = {
       method: "POST",
       url: joinURL(this.baseURL, config.transcribePath),
       timeout: config.transcriptionRequestTimeout,
       headers: requestHeaders(accessToken, this.clientVersion),
-      body: JSON.stringify(TranscriptionClient.body(base64(flac), language, vocabulary, cleanup)),
+      body: JSON.stringify(TranscriptionClient.body(base64(flac), language, vocabulary, cleanup, flagged)),
       signal,
     };
-    log.content("Transcription request", () => BackendLog.request(request, TranscriptionClient.loggedBody(flac.length, language, vocabulary, cleanup)));
+    // The content log keeps the real values (debug builds only, ADR-DESK-015); the body sent is filtered.
+    log.content("Transcription request", () => BackendLog.request(request, TranscriptionClient.loggedBody(flac.length, language, privacy?.real?.vocabulary ?? vocabulary, privacy?.real ? privacy.real.cleanup : cleanup, flagged)));
     const sent = performance.now();
     const response = await this.transport(request);
     log.debug(() => `Transcription: HTTP ${response.status} in ${elapsed(sent)}`);
@@ -73,6 +88,10 @@ export class TranscriptionClient {
     const cleanedText = "cleaned_text" in result ? result.cleaned_text : null;
     if (cleanedText !== null && typeof cleanedText !== "string") throw new BackendError("invalidResponse");
     TranscriptionClient.logServedBy(result as Record<string, unknown>, vocabulary.length);
+    if (cleanedText !== null && privacy?.holdsPlaceholder(cleanedText) === true) {
+      log.debug("Transcription: the cleaned-up text holds a placeholder; treated as no cleanup");
+      return { text: result.text, cleanedText: null };
+    }
     return { text: result.text, cleanedText };
   }
 
@@ -109,18 +128,19 @@ export class TranscriptionClient {
   }
 
   /** The request body as the log shows it: the audio's size in its place, never the audio. */
-  static loggedBody(flacBytes: number, language: string | null, vocabulary: readonly string[], cleanup?: CleanupVariables): string {
-    return JSON.stringify(TranscriptionClient.body(`<${flacBytes} bytes of FLAC, not logged>`, language, vocabulary, cleanup));
+  static loggedBody(flacBytes: number, language: string | null, vocabulary: readonly string[], cleanup?: CleanupVariables, flagged = false): string {
+    return JSON.stringify(TranscriptionClient.body(`<${flacBytes} bytes of FLAC, not logged>`, language, vocabulary, cleanup, flagged));
   }
 
-  /** `language` is left out when null, `vocabulary` when empty, `cleanup` when undefined. */
-  private static body(audio: string, language: string | null, vocabulary: readonly string[], cleanup: CleanupVariables | undefined): Record<string, unknown> {
+  /** `language` is left out when null, `vocabulary` when empty, `cleanup` when undefined, the flag when false. */
+  private static body(audio: string, language: string | null, vocabulary: readonly string[], cleanup: CleanupVariables | undefined, flagged: boolean): Record<string, unknown> {
     return {
       audio,
       format: "flac",
       ...(language === null ? {} : { language }),
       ...(vocabulary.length === 0 ? {} : { vocabulary }),
       ...(cleanup === undefined ? {} : { cleanup }),
+      ...(flagged ? { [FLAG_KEY]: true } : {}),
     };
   }
 }
