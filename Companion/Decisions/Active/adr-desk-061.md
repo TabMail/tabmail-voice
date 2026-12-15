@@ -329,3 +329,11 @@ Thunderbird's copy or its files.
 > shape (`init`, `memoryIndexBatch`, `memorySearch`, `memoryRead`, `memoryStats`, `memoryTrim`,
 > `memoryRemoveBatch`), and the schema version is unchanged, so nothing is indexed again; the
 > helper's own version (0.12.5) is read by nothing in Voice, which sends no `hello`.
+
+**Amendment 2026-12-14: a hit is shown by its exchange's start, cut through the privacy filter.**
+`memory_search` shows each hit as the first `memorySearchPreviewLength` of its exchange, cut through
+the round's recorder so the filter reads the whole exchange and a value the cut runs through is sent
+in no part; an exchange longer than the filter reads as a source (`excerptSourceMaximumUnits`) is
+shown as withheld, with the filter's note. The helper's snippet is not sent: the pinned native-fts
+gives no marks to align it with its exchange. This replaces Thunderbird's result text for a hit's
+snippet until the pin moves to a native-fts that gives them.
