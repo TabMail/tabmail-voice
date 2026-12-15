@@ -53,6 +53,10 @@ npm run dist       # on macOS, a DMG and a ZIP in release/ (signed when a Develo
                    # the keychain); on Windows, an installer; on Linux, a .deb and an AppImage
 ```
 
+`npm run dist` is for development. A release is never built on a developer's machine: pushing its `vX.Y.Z` tag starts
+`.github/workflows/build-unsigned.yml`, which builds every platform unsigned and attests it, and signing and
+publishing happen after, from those attested files (ADR-DESK-068).
+
 `npm run dist` builds the app for the kind of Mac it runs on. To build the Intel app on any Mac:
 `VOICE_MAC_ARCH=x64 npm run dist -- --x64` (and `arm64` likewise); for both in one,
 `VOICE_MAC_ARCH=universal npm run dist -- --universal`.
