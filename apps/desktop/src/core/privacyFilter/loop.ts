@@ -179,13 +179,15 @@ export class PrivacyToolLoop {
       throw error;
     }
     this.record(result.filtered.written);
-    // Each output's first text among the call's filtered texts: a text output is one, a JSON output one per string value.
+    // Each output's first text among the call's filtered texts: a text output is one, a JSON output one per string value
+    // once assembled (a cut recorded in it is one of them), so it is counted in the filtered output, whose keys are
+    // only reordered.
     let first = 0;
     return result.outputs.map((output: string, i: number) => {
       const part = parts[i];
       const at = texts[i]?.at ?? [];
       const map = result.filtered.offsets[first];
-      first += part !== undefined && "json" in part ? partStrings(part).length : 1;
+      first += part !== undefined && "json" in part ? partStrings({ json: JSON.parse(output), structural: part.structural }).length : 1;
       if (at.length === 0) return output;
       // A marked output that parsed as JSON has no single text to put its markers back into: it goes without them.
       if (map === undefined || part === undefined || "json" in part) return output;

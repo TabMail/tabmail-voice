@@ -4,23 +4,26 @@
 
 import * as config from "../../config.js";
 import { CancellationError } from "../../util/timeout.js";
-import { Arguments, type ConnectorServices, type ConnectorTool, defineConnector, ToolArgumentError } from "./contract.js";
+import { Arguments, type ConnectorServices, type ConnectorTool, defineConnector, ToolArgumentError, type ToolSettings } from "./contract.js";
+import type { PrivacyToolRound } from "../../privacyFilter/loop.js";
 
-/** A web page's response as `web_read` reads it: at most `webReadMaxBytes` of its body. */
+/** A web page's response as `web_read` reads it: at most the asked number of bytes of its body, and whether the body
+ * went on past them (`cut`). */
 export interface WebResponse {
   status: number;
   statusText: string;
   contentType: string | null;
   body: Uint8Array;
+  cut: boolean;
 }
 
-/** Gets `url` with `headers`, giving up after `timeout` milliseconds; `signal` ends it with a
- * `CancellationError`. Injectable, so tests never touch the network. */
-export type WebFetch = (url: string, headers: Record<string, string>, timeout: number, signal: AbortSignal) => Promise<WebResponse>;
+/** Gets `url` with `headers`, reading at most `maxBytes` of its body, giving up after `timeout` milliseconds;
+ * `signal` ends it with a `CancellationError`. Injectable, so tests never touch the network. */
+export type WebFetch = (url: string, headers: Record<string, string>, timeout: number, maxBytes: number, signal: AbortSignal) => Promise<WebResponse>;
 
-/** The network, through fetch (redirects followed). The body is read up to `webReadMaxBytes`: a page is
- * cut at `webReadMaxCharacters` anyway, and an endless one must not fill the memory. */
-export const liveWebFetch: WebFetch = async (url, headers, timeout, signal) => {
+/** The network, through fetch (redirects followed). The body is read up to `maxBytes`, and one chunk past them to know
+ * that it goes on: an endless page must not fill the memory. */
+export const liveWebFetch: WebFetch = async (url, headers, timeout, maxBytes, signal) => {
   const timer = AbortSignal.timeout(timeout);
   try {
     const response = await fetch(url, { headers, signal: AbortSignal.any([signal, timer]) });
@@ -28,7 +31,7 @@ export const liveWebFetch: WebFetch = async (url, headers, timeout, signal) => {
     let length = 0;
     if (response.body) {
       const reader = response.body.getReader();
-      while (length < config.webReadMaxBytes) {
+      while (length <= maxBytes) {
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value);
@@ -42,7 +45,7 @@ export const liveWebFetch: WebFetch = async (url, headers, timeout, signal) => {
       body.set(chunk, offset);
       offset += chunk.length;
     }
-    return { status: response.status, statusText: response.statusText, contentType: response.headers.get("content-type"), body: body.subarray(0, config.webReadMaxBytes) };
+    return { status: response.status, statusText: response.statusText, contentType: response.headers.get("content-type"), body: body.subarray(0, maxBytes), cut: length > maxBytes };
   } catch (error) {
     if (signal.aborted) throw new CancellationError();
     if (timer.aborted) throw new Error(`timed out after ${timeout / 1_000} seconds`, { cause: error });
@@ -79,28 +82,33 @@ export class WebReadError extends Error {
 
 /**
  * A web page as `web_read` gives it to the model, read as the Thunderbird add-on's `web_read.js` reads
- * it (ADR-DESK-030): the page alone, as `webUserAgent`, its text extracted when it is HTML, cut at
- * `webReadMaxCharacters`, in the same result format. robots.txt is not asked: it is for crawlers, and
+ * it (ADR-DESK-030): the page alone, as `webUserAgent`, its text extracted when it is HTML, in the same result
+ * format. The privacy filter's caps (`toolSources`) bound it: the body is read up to `webReadMaximumBytes`, and its
+ * text is recorded on the round's recorder as a cut at `webReadMaximumUnits`, the handle written where the text goes,
+ * so the round's filter reads the whole text it was cut from. A page that went on past the byte cap has an unheld
+ * end: the bytes past it are unread, so the cut is kept back from them by the filter's look-ahead. robots.txt is not asked: it is for crawlers, and
  * this reads one page the user asked for, as a browser does (ADR-DESK-030 amendment). The backend has
  * already refused a URL the model composed, a private address and every scheme but http and https.
  */
 export class WebPageReader {
   constructor(private readonly fetch: WebFetch) {}
 
-  async read(url: URL, signal: AbortSignal): Promise<string> {
+  async read(url: URL, signal: AbortSignal, recorder: PrivacyToolRound): Promise<string> {
+    const sources = recorder.config.toolSources;
     let response: WebResponse;
     try {
-      response = await this.fetch(url.href, { "User-Agent": config.webUserAgent }, config.webReadTimeout, signal);
+      response = await this.fetch(url.href, { "User-Agent": config.webUserAgent }, config.webReadTimeout, sources.webReadMaximumBytes, signal);
     } catch (error) {
       if (error instanceof CancellationError) throw error;
       throw new WebReadError(`Failed to fetch URL: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (response.status !== 200) throw new WebReadError(`HTTP error: ${response.status} ${response.statusText}`.trimEnd());
     const contentType = response.contentType ?? "text/plain";
-    // The model's context, not storage: a page longer than this is cut, as on Thunderbird and iOS.
-    const content = decoded(response.body, contentType).slice(0, config.webReadMaxCharacters);
+    const content = decoded(response.body, contentType);
     const text = contentType.includes("text/html") || contentType.includes("application/xhtml") ? WebPageReader.text(content) : content;
-    return [`URL: ${url.href}`, `Content-Type: ${contentType}`, `Content-Length: ${text.length} characters`, "", "Content:", text].join("\n");
+    // The model's context, not storage: a longer page is cut, as on Thunderbird and iOS, and says so.
+    const cut = response.cut || text.length > sources.webReadMaximumUnits;
+    return [`URL: ${url.href}`, `Content-Type: ${contentType}`, ...(cut ? [sources.notes.webPageCut] : []), "", "Content:", recorder.cut(text, sources.webReadMaximumUnits, { unheldEnd: response.cut })].join("\n");
   }
 
   /** A page's readable text: scripts, styles and page chrome dropped, block ends as line breaks, tags
@@ -193,8 +201,8 @@ export class WebReadTool implements ConnectorTool {
     return null;
   }
 
-  run(args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
-    return this.reader.read(webURL(args), signal);
+  run(args: Record<string, unknown>, signal: AbortSignal, _settings: ToolSettings, recorder: PrivacyToolRound): Promise<string> {
+    return this.reader.read(webURL(args), signal, recorder);
   }
 }
 

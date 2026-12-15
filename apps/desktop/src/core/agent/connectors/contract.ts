@@ -15,6 +15,7 @@ import type { FileStore } from "./files.js";
 import type { SettingsWriter } from "./settings.js";
 import type { ConnectorID } from "./registry.js";
 import type { WebFetch, WebOpener } from "./web.js";
+import type { PrivacyToolRound } from "../../privacyFilter/loop.js";
 
 /**
  * A tool agent mode's model can call that runs on this computer (a calendar read, a reminder
@@ -39,8 +40,10 @@ export interface ConnectorTool {
   confirmation(args: Record<string, unknown>, signal: AbortSignal, settings: ToolSettings): ToolQuestion | null | Promise<ToolQuestion | null>;
   /** Runs the tool; the result is what the model reads next. Throws when it can't: the model is told
    * why. `signal` aborts when the request is canceled or its chat window closed: a tool that can
-   * stop what it started (a script) stops it. */
-  run(args: Record<string, unknown>, signal: AbortSignal, settings: ToolSettings): Promise<string>;
+   * stop what it started (a script) stops it. A tool that sends a cut of a longer text (`web_read`) records it on
+   * `recorder`, the round's privacy recorder, and writes the handle it gets back in the text's place, so the round's
+   * filter reads the whole text it was cut from (privacy filter, clipped text). */
+  run(args: Record<string, unknown>, signal: AbortSignal, settings: ToolSettings, recorder: PrivacyToolRound): Promise<string>;
 }
 
 /** The settings a tool works with, those of the request it runs in, read once as the request

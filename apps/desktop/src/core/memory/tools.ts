@@ -6,6 +6,7 @@ import * as config from "../config.js";
 import { errorName, log } from "../log.js";
 import { type MemoryHit, type AgentMemory, MemoryError, memoryDate } from "./store.js";
 import { LocalDateTime } from "../util/localDateTime.js";
+import type { PrivacyToolRound } from "../privacyFilter/loop.js";
 
 /**
  * The agent loop's memory tools, run on this computer: `memory_search` finds past exchanges, and
@@ -24,13 +25,14 @@ export class MemoryTools {
 
   constructor(private readonly store: AgentMemory) {}
 
-  /** Runs the tool `name` with `args` (the call's parsed arguments), and returns what the model reads. */
-  async run(name: string, args: Record<string, unknown>): Promise<string> {
-    const result = name === config.memorySearchTool ? await this.search(args) : await this.read(args);
+  /** Runs the tool `name` with `args` (the call's parsed arguments), and returns what the model reads; a search's
+   * previews are recorded on `recorder`, the round's privacy recorder. */
+  async run(name: string, args: Record<string, unknown>, recorder: PrivacyToolRound): Promise<string> {
+    const result = name === config.memorySearchTool ? await this.search(args, recorder) : await this.read(args);
     return JSON.stringify(result);
   }
 
-  private async search(args: Record<string, unknown>): Promise<unknown> {
+  private async search(args: Record<string, unknown>, recorder: PrivacyToolRound): Promise<unknown> {
     // No query lists the most recent exchanges, newest first ("what have we discussed").
     const query = typeof args.query === "string" ? args.query.trim() : "";
     const fromText = typeof args.from_date === "string" ? args.from_date : "";
@@ -79,7 +81,7 @@ export class MemoryTools {
         : {
             results: hits
               .slice(start, start + pageSize)
-              .map((hit, index) => `${start + index + 1}. [timestamp: ${hit.dateMs || 0}] ${memoryDate(hit.dateMs)}\n${hit.snippet || hit.content.slice(0, config.memorySearchPreviewLength)}`)
+              .map((hit, index) => `${start + index + 1}. [timestamp: ${hit.dateMs || 0}] ${memoryDate(hit.dateMs)}\n${preview(hit, recorder)}`)
               .join("\n\n"),
             page: page + 1,
             // How many there are is known once all are listed.
@@ -184,4 +186,14 @@ function isoDate(text: string, end: boolean): string {
 function positive(value: unknown): number | null {
   const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
   return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+/** What a search hit shows of its exchange: its start, cut at `memorySearchPreviewLength` on the round's recorder,
+ * so the round's filter reads the whole exchange and no value is cut in two (privacy filter, clipped text). An
+ * exchange longer than the filter reads as an excerpt's source is shown as withheld. The memory helper's snippet is
+ * not sent: the native-fts revision Voice pins marks no matches, so a snippet cannot be aligned with its exchange. */
+function preview(hit: MemoryHit, recorder: PrivacyToolRound): string {
+  const sources = recorder.config.toolSources;
+  if (hit.content.length > sources.excerptSourceMaximumUnits) return sources.notes.excerptWithheld;
+  return recorder.cut(hit.content, config.memorySearchPreviewLength);
 }
