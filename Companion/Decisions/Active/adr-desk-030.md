@@ -19,7 +19,7 @@ in the Electron app (ADR-DESK-032).
   (UTF-8 for one the runtime doesn't know), in the same result format. The fetch (`liveWebFetch`,
   injectable as `WebFetch`) follows redirects, as the add-on's does, and reads at most the privacy
   filter's `webReadMaximumBytes` of a body, so an endless page never fills the memory. Amended with the
-  privacy filter (D10): the page is cut where the filter cuts it (`toolSources`: `webReadMaximumUnits`
+  privacy filter: the page is cut where the filter cuts it (`toolSources`: `webReadMaximumUnits`
   of text, `webReadMaximumBytes` read, the add-on's caps), through the round's recorder, so a value
   the cut runs through is sent in no part; a page cut says so in a note, and one past the byte cap
   holds back its end beside the unread bytes. The result has no `Content-Length` line, as the add-on's.

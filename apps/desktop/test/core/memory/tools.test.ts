@@ -445,6 +445,35 @@ describe("MemoryTools", () => {
       expect(result.results).toContain(`${plain.slice(0, length)}`);
     });
 
+    /** The filter reads the whole exchange, so a value inside the preview whose cue lies past the cut is still found:
+     * it is held back with its evidence. With no cue the same digits are no code and are shown (control). */
+    test.each([
+      ["is your verification code.", false],
+      ["is your lucky number.", true],
+    ])("a value in the preview followed past the cut by %j is shown: %s", async (after, shown) => {
+      const length = config.memorySearchPreviewLength;
+      const before = length - "[USER]: ".length - "482193 is ".length;
+      const content = `[USER]: ${"w ".repeat(before / 2)}${"w".repeat(before % 2)}482193 ${after} And more words.`;
+      expect(content.indexOf("482193 is ") + "482193 is ".length).toBe(length);
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:code", content, snippet: "", dateMs: now - day }]);
+      const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
+      expect(result.results.includes("482193")).toBe(shown);
+      // The cut moves back out of the value's evidence (the value and its cue): no part of it is sent.
+      if (!shown) expect(result.results).not.toContain("482");
+    });
+
+    /** The source limit is exact: an exchange of exactly that length is previewed, one unit more is withheld. */
+    test.each([
+      [0, false],
+      [1, true],
+    ])("an exchange %i unit(s) past the filter's source limit is withheld: %s", async (extra, withheld) => {
+      const sources = testRecorder().config.toolSources;
+      const content = `[USER]: ${"w".repeat(sources.excerptSourceMaximumUnits - "[USER]: ".length + extra)}`;
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:long", content, snippet: "", dateMs: now - day }]);
+      const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
+      expect(result.results.includes(sources.notes.excerptWithheld)).toBe(withheld);
+    });
+
     /** An exchange longer than the filter reads as an excerpt's source is shown as withheld, with the filter's note. */
     test("an exchange longer than the filter reads is shown as withheld", async () => {
       const sources = testRecorder().config.toolSources;

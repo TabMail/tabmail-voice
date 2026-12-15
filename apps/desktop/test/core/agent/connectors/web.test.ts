@@ -169,7 +169,7 @@ describe("web_read", () => {
 
   /** The cut is the filter's (privacy filter, clipped text): it reads the whole page, so a value the cut would split
    * is not sent in part, and a value whose cue lies past the cut is still found. */
-  test("a cut through a value sends no part of it, and a cue past the cut still hides the value before it", async () => {
+  test("a cut through a value sends no part of it", async () => {
     const most = sources.webReadMaximumUnits;
     const cued = "Your verification code is 482193.";
     // The cut falls inside the code: its first three digits are before it.
@@ -182,6 +182,22 @@ describe("web_read", () => {
     // The same page with no value: the cut is where the cap is (control).
     web.page("https://example.com/plain", through.replace("482193", "mortar"));
     expect((await read("https://example.com/plain")).split("Content:\n")[1]?.length).toBe(most);
+  });
+
+  /** The filter reads the whole page, so a value inside the text sent whose cue lies past the cut is still found: it
+   * is held back with its evidence. With no cue the same digits are no code and are sent (control). */
+  test.each([
+    ["is your verification code.", false],
+    ["is your lucky number.", true],
+  ])("a value before the cut followed past it by %j is sent: %s", async (after, sent) => {
+    const most = sources.webReadMaximumUnits;
+    const page = `${filler(most - "482193 is ".length)}482193 ${after} More words.`;
+    expect(page.indexOf("482193 is ") + "482193 is ".length).toBe(most);
+    web.page("https://example.com/cue-after", page);
+    const text = await read("https://example.com/cue-after");
+    expect(text.includes("482193")).toBe(sent);
+    // The cut moves back out of the value's evidence (the value and its cue): no part of it is sent.
+    if (!sent) expect(text).not.toContain("482");
   });
 
   /** A page that went on past the byte cap: the bytes past it are unread, so the text read is kept back from that end by
@@ -333,6 +349,23 @@ describe("liveWebFetch", () => {
     };
 
     expect(await liveWebFetch(`${base}/missing`, {}, 5_000, 1_000_000, signal)).toMatchObject({ status: 404, statusText: "Not Found", body: new Uint8Array() });
+  });
+
+  /** The cap is exact on both sides: a page of exactly the cap is whole and not cut, one byte more is cut to the cap,
+   * however its chunks fall (the cap's bytes arrive first, the rest after them). */
+  test.each([
+    ["exactly the cap", 0, false],
+    ["one byte past the cap", 1, true],
+  ])("a page of %s", async (_name, extra, cut) => {
+    handle = (_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      response.write("x".repeat(4_096), () => setTimeout(() => response.end("y".repeat(extra)), 50));
+    };
+
+    const response = await liveWebFetch(`${base}/page`, {}, 5_000, 4_096, signal);
+
+    expect(response.body).toEqual(encoder.encode("x".repeat(4_096)));
+    expect(response.cut).toBe(cut);
   });
 
   /** An endless page is read to the cap asked for and no further, and says it went on: the page never ends, so a read

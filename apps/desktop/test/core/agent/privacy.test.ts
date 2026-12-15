@@ -266,6 +266,28 @@ describe("the agent's privacy filter", () => {
     }
   });
 
+  /** A cut a tool records inside a JSON output is one of the round's filtered texts once assembled: the screen_read
+   * after it takes its own moved offsets, not those of a text before it. */
+  test("a screen_read after a JSON output holding a recorded cut puts its markers back at its own moved offsets", async () => {
+    const { completions, client, account } = setup();
+    const rendered = "» Your verification code is 482193 and ‸this‸ word";
+    completions.enqueue(200, Fixtures.toolCalls(modelCalls([["memory_lookup", {}], [config.screenReadTool, {}]])));
+    completions.enqueue(200, Fixtures.reply("Done."));
+    const tools: RegisteredTool[] = [
+      { name: "memory_lookup", terminal: false, run: async (_call, _round, recorder) => JSON.stringify({ first: "Plain note", preview: recorder.cut("A long plain note that is cut here.", 12) }) },
+      { name: config.screenReadTool, terminal: false, run: async () => rendered },
+      { name: "answer", terminal: true, response: true, advertise: false, run: async (call) => argument(call, "text") },
+    ];
+
+    await run(client, account, tools, { request: "Read it" });
+
+    const results = (completions.body(1).conversation_state as { harmony_messages: { role: string; content: string }[] }).harmony_messages.filter((record) => record.role === "tool");
+    expect(results.map((record) => record.content)).toHaveLength(2);
+    expect(JSON.parse(results[0]?.content ?? "")).toEqual({ first: "Plain note", preview: expect.stringMatching(/^A long plain/u) });
+    expect(results[1]?.content).toMatch(/^» Your verification code is \[CODE_[^\]\s]+\] and ‸this‸ word$/);
+    expect(wire(completions)).not.toContain("482193");
+  });
+
   test("a writing call whose arguments are not JSON goes on as written, as it does with no value hidden", async () => {
     const { completions, client, account } = setup();
     completions.enqueue(200, Fixtures.toolCalls([{ id: "call-0", name: "compose", arguments: "not json" }]));

@@ -5655,6 +5655,23 @@ describe("DictationController", { timeout: 20_000 }, () => {
           expect(told(1)).toEqual(["Error: The page went away."]);
         });
 
+        /** Only the failing tool's cuts are dropped: a cut an earlier tool of the round recorded goes back with its output. */
+        test("a cut an earlier tool of the round recorded survives a later tool's failure", async () => {
+          const reader = Object.assign(new FakeLoopTool("example_read"), {
+            run: async (_args: Record<string, unknown>, _signal: AbortSignal, _settings: ToolSettings, recorder: PrivacyToolRound) =>
+              `Page: ${recorder.cut("A page's text.", 6)}`,
+          });
+          const failing = Object.assign(new FakeLoopTool(), {
+            run: async (_args: Record<string, unknown>, _signal: AbortSignal, _settings: ToolSettings, recorder: PrivacyToolRound) => {
+              recorder.cut("Another page.", 4);
+              throw new Error("The page went away.");
+            },
+          });
+          const { done } = await ask([reader, failing], [calling(["example_read", "{}"], ["example_create", "{}"]), reply(answer)]);
+          await done;
+          expect(told(1)).toEqual(["Page: A page", "Error: The page went away."]);
+        });
+
         test("failed preparation is reported without running the tool", async () => {
           const tool = Object.assign(new FakeLoopTool(), { confirmation: async () => { throw new Error("The file is unavailable."); } });
           const { done } = await ask([tool], [calling(["example_create", "{}"]), reply(answer)]);
