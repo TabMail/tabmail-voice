@@ -50,7 +50,7 @@ built with 14.51).
   until then.
 - The release (`tabmail-release-helpers`) checks that the runtime installer is signed by Microsoft,
   that no installed file was built with a newer Visual C++ (its linker version) than that installer,
-  and that no copy of the runtime is installed with the app.
+  and that no copy of the runtime is installed with the app. *(Amended 2026-12-15: these checks run on each signed installer in `voice-sign.yml`'s Windows payload jobs, `voice/windows/verify.ps1` with `verify-runtime.cjs`.)*
 
 **Consequences:**
 - A user without the runtime, or with an older one, sees Windows' administrator prompt once when
