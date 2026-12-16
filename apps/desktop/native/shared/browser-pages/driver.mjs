@@ -11,12 +11,11 @@ import { checkAnchors, checkField, checkIdentity, checkScreen, verdict } from ".
 import { cases, lines } from "./document.mjs";
 
 /** How long, in milliseconds: a helper may take to answer; a page may take to load and to place a
- * caret; the reads wait for the browser's accessibility events after a caret moves, then between
- * tries of a read the browser has not caught up with; and recording a case's window may take
- * (`run.mjs --record`: a box for every character of a long page). How many tries a read gets, how
+ * caret; and the reads wait for the browser's accessibility events after a caret moves, then
+ * between tries of a read the browser has not caught up with. How many tries a read gets, how
  * many a new window gets to be named as in front, and how many windows a page gets to load in (a
  * busy machine can miss one load). */
-export const timing = { request: 10_000, page: 30_000, settle: 300, retry: 300, record: 300_000, tries: 5, front: 20, loads: 3 };
+export const timing = { request: 10_000, page: 30_000, settle: 300, retry: 300, tries: 5, front: 20, loads: 3 };
 /** The longest field `focusedFieldValue` reads, as the app asks it. */
 export const fieldMaxLength = 20_000;
 export const pages = ["codemirror", "compose"];
@@ -98,10 +97,8 @@ export function pageChannel({ page = timing.page } = {}) {
  * busy with a read that timed out. `launch(browser, url)` opens a page's window (`activate()`,
  * `close()`), `url(page, size)` names it. Writes one line a read, and one for a page whose reads
  * could not go on; resolves with the reads and the run's exit status: 1 if any read fails (or one
- * recorded as failing passes). `recordTree`, where given, is called after each case's reads with the case,
- * the page's report of it, the screen read, the window the helpers read (the main helper's
- * `captureTarget`) and the page's address, while the caret is still placed (`run.mjs --record`). */
-export async function readPages({ platform, browsers, startHelpers, launch, channel, url, write, recordTree = null, wait = delay, times = timing }) {
+ * recorded as failing passes). */
+export async function readPages({ platform, browsers, startHelpers, launch, channel, url, write, wait = delay, times = timing }) {
   const windows = platform === "win32";
   let helpers = startHelpers();
   let reads = 0;
@@ -205,8 +202,7 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
               const placed = await channel.send({ kind: "select", line: testCase.line, from: testCase.from, to: testCase.to });
               const want = documentLines[testCase.line].slice(testCase.from, testCase.to);
               if (placed.selected !== want) throw new Error(`${key}: the page selected ${JSON.stringify(placed.selected)}, not ${JSON.stringify(want)}`);
-              const screen = await readCaret(browser, documentLines, testCase);
-              record(`${key} readScreen`, checkScreen(documentLines, testCase, screen));
+              record(`${key} readScreen`, checkScreen(documentLines, testCase, await readCaret(browser, documentLines, testCase)));
               // The window as the app captures it at key-down.
               const front = await helpers.main.request("captureTarget");
               const target = windows ? { window: front?.window } : { pid: front?.pid };
@@ -216,11 +212,6 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
               const entry = (anchor) => ({ name: testCase.name, report: placed, anchor });
               const anchor = await settled(() => caretAnchor(front), (rect) => checkAnchors([...anchors, entry(rect)], { onScreen: windows }).filter(({ name }) => name === testCase.name));
               anchors.push(entry(anchor));
-              if (recordTree) {
-                // The window as the helpers name it for a later read, so the recording is of it and no other.
-                const target = await helpers.main.request("captureTarget");
-                await recordTree({ browser: browser.name, page, size, testCase, report: placed, screen, target, url: url(page, size) });
-              }
             }
             // Wayland tells a page nothing of its place on the screen, so there only the carets'
             // places relative to each other are checked.

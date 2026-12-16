@@ -11,7 +11,7 @@
 //
 // Run in a signed-in desktop session (GNOME with accessibility on, or Windows), with nothing else
 // in front, from any folder:
-//   node run.mjs --helpers <folder of the built helpers> --browser firefox=<path> --browser chrome=<path> [--record <empty folder>]
+//   node run.mjs --helpers <folder of the built helpers> --browser firefox=<path> --browser chrome=<path>
 // A browser is named `firefox`, `chrome` or `edge`, with the path of its program. It starts with a
 // new profile of its own, deleted after, and opens only this script's own server on 127.0.0.1.
 // On Linux, `--desktop-file <name>=<file>` names the browser's launcher, which the desktop names to
@@ -22,28 +22,23 @@
 // (or one recorded as failing passes). `driver.mjs` makes the reads; this starts the helpers, the
 // browsers and the pages' server for it.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { browserNames } from "./checks.mjs";
-import { pageChannel, readPages, rpc, timing } from "./driver.mjs";
-import { treeRecorder } from "./record.mjs";
+import { pageChannel, readPages, rpc } from "./driver.mjs";
 
 const files = new Set(["codemirror.html", "codemirror-page.mjs", "codemirror.js", "compose.html", "compose.mjs", "document.mjs", "harness.mjs"]);
 const here = import.meta.dirname;
 const windows = process.platform === "win32";
 const exe = windows ? ".exe" : "";
 
-const options = { helpers: "", browsers: [], desktopFiles: {}, record: "" };
+const options = { helpers: "", browsers: [], desktopFiles: {} };
 for (let index = 2; index < process.argv.length; index += 2) {
   const [flag, value] = [process.argv[index], process.argv[index + 1] ?? ""];
   if (flag === "--helpers") options.helpers = value;
-  else if (flag === "--record" && !windows) {
-    if (!value) throw new Error("--record needs the folder to write the recordings to");
-    options.record = value;
-  }
   else if (flag === "--browser" && value.includes("=")) {
     const name = value.slice(0, value.indexOf("="));
     if (!(name in browserNames)) throw new Error(`unknown browser ${name}`);
@@ -53,13 +48,6 @@ for (let index = 2; index < process.argv.length; index += 2) {
   } else throw new Error(`unknown option ${flag}`);
 }
 if (!options.helpers || options.browsers.length === 0) throw new Error("usage: node run.mjs --helpers <folder> --browser <name>=<path> …");
-// Made before any page opens, so a folder that cannot be made fails the run at once. One already
-// holding files is refused: a page failing this run would leave an earlier run's recordings of its
-// cases beside this run's, and nothing could tell them apart.
-if (options.record) {
-  mkdirSync(options.record, { recursive: true });
-  if (readdirSync(options.record).length) throw new Error(`--record ${options.record} holds files already: record into an empty folder`);
-}
 
 /** The helper processes, as the app starts them. */
 function startHelpers() {
@@ -166,9 +154,6 @@ try {
     channel,
     url: (page, size) => `http://127.0.0.1:${port}/${page}.html?size=${size}`,
     write: (line) => process.stdout.write(line),
-    // With `--record <folder>`: each case's window, as `voice-record-tree` (built beside the helpers)
-    // gives it, written there for the Linux unit tests to replay (`record.mjs`).
-    recordTree: options.record ? treeRecorder({ program: join(options.helpers, "voice-record-tree"), folder: options.record, deadline: timing.record }) : null,
   });
   process.exitCode = status;
 } finally {
