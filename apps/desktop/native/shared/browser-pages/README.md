@@ -50,32 +50,8 @@ the desktop tells a program it starts which launcher it is, the helpers know the
 program is not the one its launcher names, so without it, and without the GNOME extension (whose Shell
 names the app), the browser is an unknown app. It prints one line a read and exits 1 when a read fails. These run in
 the Ubuntu and Windows test machines, not in CI: the build machines have no desktop session or browser.
-
-## Recorded pages, replayed in the unit tests
-
-On Linux, `--record <folder>` also writes each case's window as AT-SPI gives it, while its caret is
-placed (`record.mjs`): `voice-record-tree` (built with the helpers' tests) records every element of
-the window the helpers read (the main helper's `captureTarget` names it), and only when every page
-in it (a web document or a document frame, as the helpers take one) is the case's page, or a blank one
-that holds nothing (no address, title, name or children: Chromium keeps one in its window), and none
-holds a password field. A reply the helpers cannot do
-without that AT-SPI fails to give refuses the recording, as does one that takes longer than
-`timing.record`; one they can (an element's attributes or frame, a character's box, a link's element) is
-recorded as failed and replayed failing. The folder must be empty, so a set of recordings never mixes two runs. `run.mjs` writes it to
-`<browser>-<page>-<case>.json` with the case, the page's report of it and the app the screen read
-named; a recording refused fails its page. The recordings kept are in `recorded/linux/`, every case
-of both pages in Firefox and Chrome. The Linux unit tests give them back to the real helper programs
-in place of AT-SPI (`native/linux/tests/recorded-provider.cpp`, linked into `voice-replay-*`) and
-judge every read with `checks.mjs` (`replay.mjs`, run by `native/linux/tests/browser-replay.mjs`,
-ctest `voice-browser-replay`); the carets' anchors are judged against each other only, as on Wayland,
-and only the main helper's: the Shell's input-method caret, taken live where the main helper has
-none, is not in a recording.
-A set of recordings missing a case, or holding one recorded for another version of it, fails before
-anything is replayed. A read the recording cannot answer ends the program, which fails the test as
-the replay's own error, never as a read recorded as failing: record the pages again after a change
-to what the helpers ask. The recorder itself is tested over scenario windows, what it records and
-every recording it refuses (`native/linux/tests/record-tree.mjs` over `record-tree-provider.cpp`, ctest
-`voice-record-tree`), and the replay's provider on its own (ctest `voice-recorded-provider`).
+This live run is the only check of real browser pages on Linux and Windows: no recording of a page is
+replayed in the unit tests.
 
 `codemirror.js` is CodeMirror, bundled by `scripts/browser-pages.mts` (run it after a CodeMirror
 update; a test fails until it is) with each package's version and licence at its top.
