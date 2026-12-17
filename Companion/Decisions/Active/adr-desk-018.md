@@ -77,6 +77,9 @@ so debug mode also picks where an account signs in. `AuthClient` asks for each c
 `AppSettings.isDebugMode` of the email being signed in for `sendCode` and `verify`, then of the session's own
 email for `refresh` (`config.developmentAuth` when on, `config.productionAuth` otherwise).
 
+*Amended by ADR-DESK-070 (2026-12-17):* signing in goes through the website; its project is the stored switch's
+snapshot at start, checked at the end against the project the session's own email uses. The refresh is unchanged.
+
 - **Why the email and not only the switch:** with no account signed in `isDebugMode(null)` is false, so a
   switch left on by an allowed account must not send any other account to the dev project. The email typed
   into sign-in is known at the first request, so the same rule applies to it.

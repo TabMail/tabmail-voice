@@ -84,11 +84,11 @@ async function opened(harness: Harness): Promise<URL> {
 }
 
 /** A GET to the listener, as the browser makes it; `keepAlive` holds the connection open after the answer. */
-function get(port: number, path: string, keepAlive = false): Promise<{ status: number; location: string | undefined; body: string }> {
+function get(port: number, path: string, keepAlive = false, method = "GET"): Promise<{ status: number; location: string | undefined; body: string }> {
   const agent = new Agent({ keepAlive });
   agents.push(agent);
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, path, agent }, (response) => {
+    const req = request({ host: "127.0.0.1", port, path, agent, method }, (response) => {
       let body = "";
       response.on("data", (chunk: Buffer) => (body += chunk.toString()));
       response.on("end", () => resolve({ status: response.statusCode ?? 0, location: response.headers.location, body }));
@@ -153,10 +153,12 @@ describe("a sign-in through the website", () => {
     const key = url.searchParams.get("key")!;
     const other = createECDH("prime256v1");
     other.generateKeys();
-    for (const path of ["/", "/favicon.ico", "/callback", "/callback?c=", `/callback?c=${vector.envelope}`,
+    for (const path of ["/", "//", "/favicon.ico", "/callback", "/callback?c=", `/callback?c=${vector.envelope}`,
       `/callback?c=${seal(JSON.stringify(WIRE), other.getPublicKey().toString("base64url"))}`, `/other?c=${seal(JSON.stringify(WIRE), key)}`]) {
       expect((await get(port, path)).status, path).toBe(404);
     }
+    expect(harness.adopted).toEqual([]);
+    expect((await get(port, `/callback?c=${seal(JSON.stringify(WIRE), key)}`, false, "POST")).status, "POST").toBe(404);
     expect(harness.adopted).toEqual([]);
     const answer = await get(port, `/callback?c=${seal(JSON.stringify(WIRE), key)}`);
     expect(answer).toMatchObject({ status: 303, location: "https://site.example.com/auth/voice-done" });
@@ -233,6 +235,38 @@ describe("a sign-in through the website", () => {
     const answers = await Promise.allSettled([get(port, path), get(port, path)]);
     expect(answers.filter((answer) => answer.status === "fulfilled" && answer.value.status === 303)).toHaveLength(1);
     expect(harness.adopted).toHaveLength(1);
+  });
+
+  test("a request that reaches the listener after the sign-in ended is not adopted (the key is dropped)", async () => {
+    let server: Server | undefined;
+    const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args: unknown[]) {
+      server = this;
+      listen.mockRestore();
+      return (this.listen as (...a: unknown[]) => Server)(...args);
+    });
+    const harness = start();
+    const url = await opened(harness);
+    const path = `/callback?c=${seal(JSON.stringify(WIRE), url.searchParams.get("key")!)}`;
+    await get(Number(url.searchParams.get("port")), path);
+    expect(await harness.outcome).toBe("adopted");
+    // The same request handed to the listener afterwards, as one already accepted on another connection would be.
+    const answered: number[] = [];
+    const response = { writeHead: (status: number) => (answered.push(status), response), end: () => response };
+    server!.emit("request", { method: "GET", url: `/callback?c=${seal(JSON.stringify(WIRE), url.searchParams.get("key")!)}` }, response);
+    expect(answered).toEqual([404]);
+    expect(harness.adopted).toHaveLength(1);
+  });
+
+  test("a listener that cannot open ends the sign-in, and the browser is not opened", async () => {
+    const listen = vi.spyOn(Server.prototype, "listen").mockImplementationOnce(function (this: Server) {
+      process.nextTick(() => this.emit("error", Object.assign(new Error("in use"), { code: "EADDRINUSE" })));
+      return this;
+    });
+    const harness = start();
+    expect(await harness.outcome).toBe("listenFailed");
+    expect(harness.opened).toEqual([]);
+    expect(harness.signIn.isPending).toBe(false);
+    listen.mockRestore();
   });
 
   test("a replay of the accepted request is not adopted again", async () => {

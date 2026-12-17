@@ -133,6 +133,8 @@ class Pending {
       return;
     }
     if (this.ended) return;
+    // A socket error after the listener opened would otherwise go unhandled (Electron's main-process error dialog).
+    this.server.on("error", (error) => log.error(`BrowserSignIn: listener error: ${errorName(error)}`));
     this.timer = setTimeout(() => this.end("timedOut"), this.deps.timeout ?? config.browserSignInTimeout);
     const port = (this.server.address() as AddressInfo).port;
     const query = new URLSearchParams({ client: "voice", port: String(port), key: this.key!.getPublicKey().toString("base64url") });
@@ -149,9 +151,10 @@ class Pending {
    * after the end (the key is dropped), gets 404 and the sign-in keeps waiting. Runs from the decrypt to the adoption without yielding. Never logs the
    * address (it holds the envelope). */
   private handle(request: IncomingMessage, response: ServerResponse): void {
-    const url = new URL(request.url ?? "/", `http://${config.browserSignInHost}`);
-    const envelope = url.searchParams.get("c");
-    const payload = this.key !== null && request.method === "GET" && url.pathname === config.browserSignInPath && envelope !== null
+    // `URL.parse`, not `new URL`: a malformed request target ("//") must get a 404, never throw in the main process.
+    const url = URL.parse(request.url ?? "", `http://${config.browserSignInHost}`);
+    const envelope = url?.searchParams.get("c") ?? null;
+    const payload = this.key !== null && request.method === "GET" && url?.pathname === config.browserSignInPath && envelope !== null
       ? openEnvelope(envelope, this.key)
       : null;
     if (payload === null) {

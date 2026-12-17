@@ -689,7 +689,8 @@ export const developmentAuth: AuthProject = {
 };
 export const authRequestTimeout = 15_000;
 /** Sign-in through the website (ADR-DESK-070): the longest the app waits for the browser to hand the
- * session back, after which the loopback listener closes and the one-time key is dropped. */
+ * session back, in milliseconds (15 minutes), after which the loopback listener closes and the one-time key is
+ * dropped. */
 export const browserSignInTimeout = 900_000;
 /** The address the loopback listener binds to, and the one the website navigates to: the literal IPv4
  * loopback address, never `localhost`, which may resolve elsewhere first. */
