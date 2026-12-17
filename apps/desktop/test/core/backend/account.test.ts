@@ -475,6 +475,8 @@ describe("the dev environment's addresses", () => {
     expect(config.developmentAuth.baseURL).not.toBe(config.productionAuth.baseURL);
     expect(config.developmentAuth.publishableKey).toMatch(/^sb_publishable_/);
     expect(config.developmentAuth.publishableKey).not.toBe(config.productionAuth.publishableKey);
+    // The website a debug-mode sign-in opens (ADR-DESK-070): the dev project's own, never production's.
+    expect(config.developmentAuth.siteURL).toBe("https://tabmail.dev");
     expect(config.productionAuth).toEqual({ baseURL: "https://auth.tabmail.ai", publishableKey: expect.stringMatching(/^sb_publishable_/), siteURL: "https://tabmail.ai" });
   });
 
