@@ -7886,18 +7886,27 @@ describe("DictationController", { timeout: 20_000 }, () => {
       const whatsNewDuration = 300;
       controller.tipDisplayDuration = (tip) => (tip === "agentKnowledgeBase" ? whatsNewDuration : 60_000);
 
+      // The next tip takes its place in the same change, timed out or dismissed: no change in between
+      // tells the overlay there is no tip (it would stop taking clicks under the pointer).
+      const told: (string | null)[] = [];
+      controller.observe(() => {
+        if (told.at(-1) !== controller.tip) told.push(controller.tip);
+      });
       controller.handle("start");
       expect(await eventually(() => controller.tip !== null)).toBe(true);
       expect(controller.tip).toBe("agentKnowledgeBase");
       expect(await eventually(() => controller.tip === "agentAndHistory")).toBe(true);
+      expect(told).toEqual([null, "agentKnowledgeBase", "agentAndHistory"]);
       controller.handle("cancel");
       expect(new TipBook(tipStore).isEligible("agentKnowledgeBase")).toBe(true);
 
       controller.handle("start");
       expect(await eventually(() => controller.tip !== null)).toBe(true);
       expect(controller.tip).toBe("agentKnowledgeBase");
+      told.length = 0;
       controller.dismissTip("agentKnowledgeBase");
       expect(controller.tip).toBe("agentAndHistory");
+      expect(told).toEqual(["agentAndHistory"]);
       controller.handle("cancel");
       expect(new TipBook(tipStore).isEligible("agentKnowledgeBase")).toBe(false);
 

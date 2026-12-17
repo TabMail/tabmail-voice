@@ -15,9 +15,9 @@ export type OverlaySurface = Pick<BrowserWindow,
 >;
 
 /** How the overlay, at the chat window's tallest size while it shows, takes clicks on the chat (and,
- * while it shows, on the note for a text not pasted): only over it, by the page saying when the
+ * while they show, on the note for a text not pasted and on a tip by the pill): only over it, by the page saying when the
  * pointer is over it (`pointerOver`), where the window can let clicks through while still passing the
- * pointer's moves to the page (macOS, Windows); or over its whole frame while either shows, where it
+ * pointer's moves to the page (macOS, Windows); or over its whole frame while one shows, where it
  * can't (Linux). There the app, an X11 client, never learns where the pointer is over a Wayland
  * window, so it can't look either; and cutting the window to the chat's shape (`setShape`) crashed
  * Xwayland on Ubuntu, and every X11 window with it, the app among them (2026-10-09). */
@@ -75,8 +75,8 @@ export class OverlayWindowController {
   private revealed = 0;
   private awaitingDrawing = false;
   private phase: Phase = { kind: "idle" };
-  /** The overlay takes clicks: the pointer is over the chat window, or the note (`ChatHitTest`
-   * "pointer"); or either shows (`ChatHitTest` "frame"). */
+  /** The overlay takes clicks: the pointer is over the chat window, the note or a tip (`ChatHitTest`
+   * "pointer"); or one of them shows (`ChatHitTest` "frame"). */
   private takesClicks = false;
   /** The note for a text not pasted shows, and copies it when clicked (ADR-DESK-042). */
   private note = false;
@@ -97,7 +97,7 @@ export class OverlayWindowController {
     private readonly chatHitTest: ChatHitTest = "pointer",
   ) {}
 
-  /** Whether a click now goes to the overlay (the chat window, its bubbles or the note), not to the
+  /** Whether a click now goes to the overlay (the chat window, its bubbles, the note or a tip), not to the
    * app under it (`ChatHitTest`). */
   get isTakingClicks(): boolean {
     return this.takesClicks;
@@ -274,7 +274,7 @@ export class OverlayWindowController {
     this.onPlace?.();
   }
 
-  /** The pointer went over the chat window or the note, or off it (`ChatHitTest`): the overlay takes
+  /** The pointer went over the chat window, the note or a tip, or off it (`ChatHitTest`): the overlay takes
    * clicks only over it, letting the rest through to the app under it. */
   pointerOver(over: boolean): void {
     if ((this.chat === null && !this.note && !this.tip) || this.chatShrinkTimer !== null || this.chatHitTest !== "pointer") return;

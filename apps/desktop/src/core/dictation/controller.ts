@@ -1893,12 +1893,14 @@ export class DictationController extends Observable {
     if (this.currentTip === tip) this.hideTip();
   }
 
+  /** The next due tip takes its place in the same change, so the overlay never sees the gap between
+   * them (it would stop taking clicks under a pointer resting on the next tip's button). */
   private hideTip(): void {
     cancelTimer(this.tipTimer);
     this.tipTimer = null;
     this.currentTip = null;
-    this.changed();
     this.showDueTip();
+    if (this.currentTip === null) this.changed();
   }
 
   private endTips(): void {

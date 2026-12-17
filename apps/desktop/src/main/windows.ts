@@ -47,7 +47,8 @@ export class Windows {
   constructor(private readonly state: <Name extends WindowName>(name: Name) => WindowStates[Name]) {}
 
   /** The overlay: transparent, never focused, above everything, on every Space, click-through
-   * except while it shows the chat window, whose first click counts (its close button, a link). */
+   * except over the chat window, whose first click counts (its close button, a link), the note for a
+   * text not pasted, and a tip's "Don't show again". */
   overlay(): BrowserWindow {
     return this.window("overlay", {
       ...config.overlayCanvasSize,

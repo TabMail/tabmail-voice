@@ -993,7 +993,7 @@ export const doubleTapTip: TipSettings = {
   lines: ["Double-tap [hotkey]", "to dictate", "without holding"],
   displayDuration: 4_000,
 };
-/** How hands-free listening ends: shown the whole time it listens, every time (owner, 2026-09-27), in
+/** How hands-free listening ends: shown the whole time it listens, every time until its "Don't show again" (owner, 2026-09-27; 2026-12-17), in
  * two wider lines (owner, 2026-09-30: three "looks so bad"). */
 export const handsFreeTip: TipSettings = {
   lines: ["Tap [hotkey] to finish dictating,", "or tap [esc] to cancel"],
