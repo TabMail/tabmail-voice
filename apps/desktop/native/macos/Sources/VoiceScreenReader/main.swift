@@ -10,7 +10,11 @@ import VoiceMacOSKit
 // answers which app is in front; the Accessibility walk runs off it.
 MainActor.assumeIsolated {
     let channel = HelperChannel()
+    #if DEBUG
+    ScreenReaderService.registerWithBackgroundTestApp(on: channel)
+    #else
     ScreenReaderService.register(on: channel)
+    #endif
     channel.start()
     CFRunLoopRun()
 }

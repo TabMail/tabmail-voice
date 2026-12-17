@@ -40,12 +40,12 @@ describe("the Mac helpers' background-app test code", () => {
   test("is named only inside #if DEBUG", () => {
     const files = swiftFiles(sources);
     const using = files.filter((file) => testOnly.test(readFileSync(file, "utf8")));
-    // The test code and its three uses: the focus lookup, the screen reader's setup, its walk's limit.
+    // The test code and its three uses: the focus lookup, the screen reader's start, its walk's limit.
     expect(using.map((file) => file.slice(sources.length + 1)).sort()).toEqual([
       "VoiceMacOSKit/Dictation/CaretLocator.swift",
       "VoiceMacOSKit/HelperConfig.swift",
-      "VoiceMacOSKit/ScreenReaderService.swift",
       "VoiceMacOSKit/System/BackgroundTestApp.swift",
+      "VoiceScreenReader/main.swift",
     ]);
     for (const file of using) expect(outsideDebug(readFileSync(file, "utf8")), file).toEqual([]);
   });

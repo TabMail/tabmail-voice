@@ -6,6 +6,7 @@
 import AppKit
 import ApplicationServices
 import os
+import VoiceHelperSupport
 
 /// Debug builds only, never in a release helper: the Mac browser-page tests
 /// (`native/shared/browser-pages`) read a Chrome window kept behind the windows in front, so they
@@ -16,6 +17,9 @@ import os
 /// the screen reader takes the app a `testBackgroundApp {pid}` request names as the app in front.
 /// Every read after those lookups is the helpers' own. `test/native/macosBackgroundTestApp.test.ts`
 /// keeps every use of this inside `#if DEBUG`, so a release helper is built as if it were not here.
+/// Keep those uses from moving release code down a file: a release build embeds source line numbers
+/// for its runtime errors, so lines added above release code change the binary (measured: 16 lines
+/// added above `ScreenReaderService.register(on:screen:targets:)` changed one instruction).
 enum BackgroundTestApp {
     static let enabled = ProcessInfo.processInfo.environment["VOICE_TEST_BACKGROUND_APP"] == "1"
 
@@ -63,6 +67,26 @@ enum BackgroundTestApp {
             queue.append(contentsOf: (copy(next, kAXChildrenAttribute) as? [AXUIElement]) ?? [])
         }
         return nil
+    }
+}
+
+extension ScreenReaderService {
+    /// The debug screen reader's `register(on:)` (`voice-screen-reader`'s `main.swift`): with
+    /// `VOICE_TEST_BACKGROUND_APP=1`, the app a `testBackgroundApp {pid}` request names is the app in
+    /// front, for the screen read and for the capture; without it, `register(on:)` itself.
+    @MainActor
+    public static func registerWithBackgroundTestApp(on channel: HelperChannel) {
+        guard BackgroundTestApp.enabled else { return register(on: channel) }
+        var screen = ScreenAccess.accessibility
+        screen.frontmost = BackgroundTestApp.frontmost(or: screen.frontmost)
+        var system = TargetWindows.System.live()
+        system.frontmost = BackgroundTestApp.frontmost(or: system.frontmost)
+        register(on: channel, screen: screen, targets: TargetWindows(system: system))
+        channel.on("testBackgroundApp") { params in
+            guard let pid = params["pid"]?.integer.flatMap({ pid_t(exactly: $0) }) else { throw HelperError("testBackgroundApp needs pid") }
+            BackgroundTestApp.name(pid)
+            return .null
+        }
     }
 }
 #endif
