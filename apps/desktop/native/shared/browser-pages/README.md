@@ -68,9 +68,11 @@ and asks it, over its local DevTools port, for the page's window in the backgrou
 come to the front anyway, the run stops at once. An app behind the others gives Accessibility no
 focused window or element, so the debug helpers alone, when `VOICE_TEST_BACKGROUND_APP=1` (`run.mjs`
 sets it), look the focus up in the app's first window instead, and the screen reader reads the app it
-is told (`testBackgroundApp`) as the one in front (`BackgroundTestApp`). That code is compiled into
-debug builds only: release helpers are unchanged (`test/native/macosBackgroundTestApp.test.ts`).
-Every read after those lookups is the helper's own.
+is told (`testBackgroundApp`) as the one in front (`BackgroundTestApp`). With none named, or the named app
+ended, there is no app in front: the app really in front is never read in its place. That code is
+compiled into debug builds only (`test/native/macosBackgroundTestApp.test.ts` keeps it inside
+`#if DEBUG`), and `scripts/macos/compare-release-helpers.sh <base>` shows a change leaves the release
+helpers byte-for-byte as they were. Every read after those lookups is the helper's own.
 
 Only Chrome is read on the Mac. Firefox behind other windows names its own window frame as focused and
 gives its editor no selection, so there is no caret to read; Firefox's reads are checked live on

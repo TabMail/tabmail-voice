@@ -28,21 +28,12 @@ enum BackgroundTestApp {
     /// The app the screen reader reads as the app in front, from the `testBackgroundApp` request.
     static func name(_ pid: pid_t) { named.withLock { $0 = pid } }
 
-    /// The named app as `frontmost` gives an app (its process, name and bundle identifier).
-    private static func front() -> (pid_t, String, String?)? {
+    /// The app read as in front: the named app as `frontmost` gives an app (its process, name and
+    /// bundle identifier), and nil when none is named or it has ended. Never the app really in
+    /// front: that is whoever uses the Mac, whose screen a test must not read.
+    static func frontmost() -> (pid_t, String, String?)? {
         guard let pid = named.withLock({ $0 }), let app = NSRunningApplication(processIdentifier: pid) else { return nil }
         return (pid, app.localizedName ?? "", app.bundleIdentifier)
-    }
-
-    /// The named app, else what `real` gives: for the screen read (`ScreenAccess`).
-    static func frontmost(or real: @escaping @MainActor @Sendable () -> (pid_t, String, String?)?) -> @MainActor @Sendable () -> (pid_t, String, String?)? {
-        { front() ?? real() }
-    }
-
-    /// The same, for the capture (`TargetWindows.System`).
-    @MainActor
-    static func frontmost(or real: @escaping () -> (pid_t, String, String?)?) -> () -> (pid_t, String, String?)? {
-        { front() ?? real() }
     }
 
     /// The focused window or element an app (`element`) gave none of: its first window, and the
@@ -73,14 +64,15 @@ enum BackgroundTestApp {
 extension ScreenReaderService {
     /// The debug screen reader's `register(on:)` (`voice-screen-reader`'s `main.swift`): with
     /// `VOICE_TEST_BACKGROUND_APP=1`, the app a `testBackgroundApp {pid}` request names is the app in
-    /// front, for the screen read and for the capture; without it, `register(on:)` itself.
+    /// front, for the screen read and for the capture, and with none named there is none; without
+    /// it, `register(on:)` itself.
     @MainActor
     public static func registerWithBackgroundTestApp(on channel: HelperChannel) {
         guard BackgroundTestApp.enabled else { return register(on: channel) }
         var screen = ScreenAccess.accessibility
-        screen.frontmost = BackgroundTestApp.frontmost(or: screen.frontmost)
+        screen.frontmost = { BackgroundTestApp.frontmost() }
         var system = TargetWindows.System.live()
-        system.frontmost = BackgroundTestApp.frontmost(or: system.frontmost)
+        system.frontmost = { BackgroundTestApp.frontmost() }
         register(on: channel, screen: screen, targets: TargetWindows(system: system))
         channel.on("testBackgroundApp") { params in
             guard let pid = params["pid"]?.integer.flatMap({ pid_t(exactly: $0) }) else { throw HelperError("testBackgroundApp needs pid") }

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -877,7 +877,10 @@ describe("run.mjs", () => {
   // The Mac's \`open -g -n -a <app> --args …\`: starts the app's program with the arguments, apart, and returns.
   const openScript = `
     import { spawn } from "node:child_process";
+    import { appendFileSync } from "node:fs";
+    import { join } from "node:path";
     const args = process.argv.slice(2);
+    appendFileSync(join(process.env.FAKE_STATE, "open.log"), \`\${JSON.stringify(args)}\\n\`);
     spawn(args[args.indexOf("-a") + 1], args.slice(args.indexOf("--args") + 1), { detached: true, stdio: "ignore" }).unref();
   `;
   // The Mac's \`lsappinfo\`: the app in front is another one, or with FAKE_FRONT set the first browser started.
@@ -932,8 +935,10 @@ describe("run.mjs", () => {
     const helperNames = readdirSync(state).filter((name) => name.startsWith("pid-helper-")).map((name) => name.split("-").slice(2, -1).join("-"));
     const activated = readdirSync(state).filter((name) => name.startsWith("activated-")).map((name) => Number(name.split("-").at(-1)));
     const switches = readdirSync(state).filter((name) => name.startsWith("pid-helper-")).map((name) => readFileSync(join(state, name), "utf8"));
+    const opened = existsSync(join(state, "open.log")) ? readFileSync(join(state, "open.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]) : [];
+    const requested = existsSync(join(state, "requests.log")) ? readFileSync(join(state, "requests.log"), "utf8") : "";
     const devtools = readdirSync(state).filter((name) => name.startsWith("devtools-")).map((name) => JSON.parse(readFileSync(join(state, name), "utf8")) as { method: string; params: { url: string; newWindow: boolean; background: boolean } });
-    return { root, home, launcher, output, errors, status, started, browsers: pids("browser"), helpers: pids("helper"), helperNames, switches, devtools, activated, other };
+    return { root, home, launcher, output, errors, status, started, browsers: pids("browser"), helpers: pids("helper"), helperNames, switches, devtools, opened, requested, activated, other };
   }
 
   // The stand-ins are POSIX shell scripts; on Windows the driver starts the helpers' .exe programs,
@@ -1001,7 +1006,7 @@ describe("run.mjs", () => {
   }, 120_000);
 
   test.skipIf(process.platform === "win32")("on the Mac, starts the debug helpers reading the app behind, and opens each page in Chrome in the background over its DevTools port", async () => {
-    const { root, home, output, status, started, browsers, helpers, helperNames, switches, devtools, activated, other } = await runDriver("darwin", { browsers: ["chrome"] });
+    const { root, home, output, status, started, browsers, helpers, helperNames, switches, devtools, opened, activated, other } = await runDriver("darwin", { browsers: ["chrome"] });
     try {
       expect(output).toContain("PASS chrome codemirror short-document identity");
       // The short code page read whole and right (a read recorded as failing on the Mac that reads right is "FIXED").
@@ -1010,7 +1015,10 @@ describe("run.mjs", () => {
       expect(status).toBe(1);
       expect(new Set(helperNames)).toEqual(new Set(["voice-macos", "voice-screen-reader", "voice-field-reader"]));
       expect(new Set(switches)).toEqual(new Set(["1"]));
-      // Chrome started with no window of its own and its DevTools port, then asked for each page's window behind.
+      // Chrome started by \`open\` without bringing it to the front (-g), a new instance each page (-n), with no
+      // window of its own and its DevTools port, then asked for each page's window behind.
+      expect(opened).toHaveLength(4);
+      for (const args of opened) expect(args.slice(0, args.indexOf("-a"))).toEqual(["-g", "-n"]);
       expect(started).toHaveLength(4);
       for (const each of started) {
         expect(each.args).toContain("--no-startup-window");
@@ -1034,11 +1042,15 @@ describe("run.mjs", () => {
   }, 120_000);
 
   test.skipIf(process.platform === "win32")("on the Mac, stops at once when Chrome comes to the front, ending it and deleting its profile", async () => {
-    const { root, home, errors, status, browsers, helpers, other } = await runDriver("darwin", { browsers: ["chrome"], front: true });
+    const { root, home, errors, status, browsers, helpers, devtools, requested, output, other } = await runDriver("darwin", { browsers: ["chrome"], front: true });
     try {
       expect(status).toBe(2);
       expect(errors).toContain("Chrome came to the front: the run stops");
       expect(browsers).toHaveLength(1);
+      // Stopped before its page's window was asked for: nothing read, no read written.
+      expect(devtools).toEqual([]);
+      expect(requested).not.toContain("readScreen");
+      expect(output).toBe("");
       await vi.waitFor(() => { expect([...browsers, ...helpers].filter(alive)).toEqual([]); }, { timeout: 10_000 });
       expect(readdirSync(home)).toEqual([]);
     } finally {

@@ -111,12 +111,27 @@ function launchMac(browser, url) {
     "--disable-sync", "--disable-extensions", "--force-renderer-accessibility", "--disable-features=MacAppCodeSignClone",
     "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--no-startup-window", "--remote-debugging-port=0"], { stdio: "ignore" });
   let watch = null;
+  let closed = false;
+  /** Ends Chrome: its own process once found, else every process started with its profile. */
+  const stop = () => {
+    if (window.pid) { try { process.kill(window.pid, "SIGTERM"); } catch { /* already gone */ } }
+    else spawnSync("pkill", ["-f", `user-data-dir=${profile}`]);
+  };
+  /** Stops the run at once, Chrome ended and its profile deleted, should Chrome be in front. */
+  const guard = () => {
+    if (frontPid() !== window.pid) return;
+    process.stderr.write("Chrome came to the front: the run stops\n");
+    stop();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    process.exit(2);
+  };
   const window = {
     pid: undefined,
     activate() {},
     async close() {
+      closed = true;
       clearInterval(watch);
-      if (window.pid) { try { process.kill(window.pid, "SIGTERM"); } catch { /* already gone */ } }
+      stop();
       await delay(1000);
       try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
       catch (error) { process.stderr.write(`the profile ${profile} was left: ${error.code}\n`); }
@@ -126,18 +141,15 @@ function launchMac(browser, url) {
     // Chrome writes the port it took, and its browser target's path, once it listens.
     const portFile = join(profile, "DevToolsActivePort");
     for (let waited = 0; !existsSync(portFile) && waited < timing.page; waited += timing.retry) await delay(timing.retry);
+    if (closed) return;
     const [port, path] = readFileSync(portFile, "utf8").split("\n");
     // Chrome's own process: the one started with this profile that is no helper of another type.
     window.pid = spawnSync("pgrep", ["-f", `user-data-dir=${profile}`], { encoding: "utf8" }).stdout.trim().split("\n").map(Number)
-      .find((pid) => !spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes("--type="));
-    watch = setInterval(() => {
-      if (window.pid && frontPid() === window.pid) {
-        process.stderr.write("Chrome came to the front: the run stops\n");
-        try { process.kill(window.pid, "SIGTERM"); } catch { /* already gone */ }
-        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
-        process.exit(2);
-      }
-    }, timing.retry);
+      .find((pid) => pid > 0 && !spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes("--type="));
+    if (!window.pid) throw new Error("no Chrome process was started with its profile");
+    // Checked before the page's window is asked for, then all along.
+    guard();
+    watch = setInterval(guard, timing.retry);
     const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
     await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("error", reject); });
     const made = new Promise((resolve) => socket.addEventListener("message", resolve));

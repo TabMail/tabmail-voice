@@ -511,6 +511,43 @@ struct MarkerCaretSourceTests {
         #expect(provider.boundsAsked.isEmpty)
     }
 
+    /// A caret on an empty line of a code editor in Firefox, as Gecko gives it (Overleaf, issue #355):
+    /// each line a block of many highlighted pieces, more elements in all than the walk's budget; the
+    /// empty line's break left out of the text, the caret at the end of the line above, its marker in
+    /// that line's last piece, and drawn at the editor's left edge, left of that line's last
+    /// character. The caret starts the line after the one above, so the text before it ends in that
+    /// line's break and a dictation there is not spaced from the line above.
+    @Test func aCaretOnAnEmptyLineOfADenseGeckoEditorGetsTheBreakBeforeIt() throws {
+        let pieces = 16, width = 5, count = 30, caretLine = 14
+        let lines = (0..<count).map { index in
+            let line = LineNode(index * pieces * width, pieces * width)
+            line.children = (0..<pieces).map { LineNode(line.span.location + $0 * width, width, role: "AXStaticText") }
+            return line
+        }
+        let length = count * pieces * width, caret = NSMaxRange(lines[caretLine].span)
+        // Synthetic words: a space after every five letters, never next to the caret. One unbroken run
+        // of letters would look like a secret, and the redaction would hide it whole.
+        let text = String((0..<length).map { $0 % 6 == 5 && $0 != caret - 1 && $0 != caret ? " " : "x" })
+        let provider = Provider(text: text, selection: NSRange(location: caret, length: 0))
+        provider.lines = lines
+        provider.caretLine = lines[caretLine].children[pieces - 1]
+        provider.drawn = { range in
+            range == NSRange(location: caret, length: 0) ? CGRect(x: 900.5, y: 663.5, width: 1, height: 32)
+                : range == NSRange(location: caret - 1, length: 1) ? CGRect(x: 1236.5, y: 663.5, width: 12, height: 25) : nil
+        }
+        let parts = try #require(provider.read()?.parts)
+        #expect(parts[0].hasSuffix("x\n"))
+        #expect(parts[1].isEmpty)
+        #expect(parts[2].hasPrefix("x"))
+        // Only the caret's own start is put back: the window's walk ran out of budget, and the
+        // starts it found before that cover only part of the text shown.
+        #expect(parts[0].filter { $0 == "\n" }.count == 1)
+        // The field's children are asked for once by each walk, and by nothing else: the debug
+        // lines saying why the window's walk stopped make no Accessibility request of their own.
+        let fieldChildren = "\(kAXChildrenAttribute) \(NSRange(location: 0, length: length))"
+        #expect(provider.attributesAsked.filter { $0 == fieldChildren }.count == 2)
+    }
+
     /// A field of more elements than the walk's budget, lines and inline pieces in turn, each a
     /// line's start (a piece follows a line): the window's walk runs out, and the caret's start is
     /// kept alone, even when the last element that walk placed starts a line in the very reply that
