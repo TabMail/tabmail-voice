@@ -371,6 +371,23 @@ describe("overlay page", () => {
   /** A tip that takes another's place under a pointer that has not moved (the next one after a
    * "Don't show again" click, or after a timed tip) says whether the pointer is over it, with no
    * move: over its button, the click that follows is the tip's; off a shorter tip, it is the app's. */
+  test("a tip shown after none knows nothing of the pointer before it", async () => {
+    const page = await overlayPage();
+    const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => document.querySelector(".tip .tip-dismiss") });
+    try {
+      await page.show({ ...listening, tip: "agentKnowledgeBase" });
+      document.querySelector(".tip .tip-dismiss")?.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 64 }));
+      await page.show({ ...listening, tip: null });
+      const count = pointers().length;
+      // A later tip (the next hold's, the window maybe placed elsewhere) waits for the pointer to move.
+      await page.show({ ...listening, tip: "setName" });
+      expect(pointers()).toHaveLength(count);
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
   test("a tip in another's place says whether the resting pointer is over it", async () => {
     const page = await overlayPage();
     const pointers = () => page.commands.filter((command) => command.type === "pointerOver");

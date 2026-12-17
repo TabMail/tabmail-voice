@@ -1848,7 +1848,8 @@ export class DictationController extends Observable {
    * no display duration (hands-free) would never give way, so it steps aside and returns after. */
   private updateNameTip(): void {
     this.dueTips = this.dueTips.filter((tip) => tip !== "setName");
-    if (this.currentMode === "agent" && this.dictationSettings.userName === "") {
+    // A name tip dismissed never shows: it takes no other tip's place (the Bluetooth tip's included).
+    if (this.currentMode === "agent" && this.dictationSettings.userName === "" && this.deps.tips.isEligible("setName")) {
       // The Bluetooth tip shows only when no other tip is due.
       this.dueTips = this.dueTips.filter((tip) => tip !== "bluetoothMic");
       this.dueTips.unshift("setName");

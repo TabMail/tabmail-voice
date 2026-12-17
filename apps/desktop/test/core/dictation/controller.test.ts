@@ -8108,6 +8108,47 @@ describe("DictationController", { timeout: 20_000 }, () => {
       controller.handle("cancel");
     });
 
+    /** A name tip dismissed takes no other tip's place: switched to agent mode with no name, the hold
+     * shows the Bluetooth tip it would have shown. */
+    test("a dismissed name tip leaves the hold's Bluetooth tip in place", async () => {
+      input.bluetooth = true;
+      const { controller } = makeController({ capture: new CountingCapture(true) });
+      controller.tipDisplayDuration = () => 60_000;
+      new TipBook(tipStore).dismiss("agentAndHistory");
+      new TipBook(tipStore).dismiss("setName");
+      prefs.value = { ...prefs.value, userName: "" };
+
+      controller.handle("start");
+      controller.handle("toggleMode");
+      expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
+      controller.handle("cancel");
+    });
+
+    /** The last tip of a hold going, dismissed or timed out, is told to the observers: the overlay
+     * stops taking clicks where it was. */
+    test("observers are told when the hold's last tip goes", async () => {
+      const { controller } = makeController({ capture: new CountingCapture(true) });
+      const told: (string | null)[] = [];
+      controller.observe(() => {
+        if (told.at(-1) !== controller.tip) told.push(controller.tip);
+      });
+      controller.tipDisplayDuration = () => 60_000;
+      controller.handle("start");
+      expect(await eventually(() => controller.tip === "agentAndHistory")).toBe(true);
+      controller.dismissTip("agentAndHistory");
+      expect(told.at(-1)).toBeNull();
+      controller.handle("cancel");
+
+      new TipBook(tipStore).dismiss("agentAndHistory");
+      input.bluetooth = true;
+      controller.tipDisplayDuration = () => 300;
+      controller.handle("start");
+      expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
+      expect(await eventually(() => told.at(-1) === null)).toBe(true);
+      expect(controller.tip).toBeNull();
+      controller.handle("cancel");
+    });
+
     /** The name tip goes by the name set at key-down: set or cleared while the hold runs, it changes
      * the tip from the next hold. */
     test("the name tip goes by the name set at key-down", async () => {
