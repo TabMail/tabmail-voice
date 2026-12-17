@@ -10,16 +10,6 @@ import Testing
 struct CaretLocatorTests {
     private let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
 
-    /// Accessibility reports top-left-origin rects; the overlay is placed in bottom-left-origin
-    /// screen space. A caret 100 pt below the top of an 800 pt screen sits 700 pt above the bottom.
-    @Test func flipsAccessibilityRectsIntoScreenCoordinates() {
-        let caret = CaretLocator.cocoaRect(
-            fromAccessibility: CGRect(x: 50, y: 80, width: 1, height: 20),
-            primaryScreenHeight: 800
-        )
-        #expect(caret == CGRect(x: 50, y: 700, width: 1, height: 20))
-    }
-
     /// Chromium at the start of a field and terminals at a wrapped line return the line's box;
     /// the overlay must anchor at its leading edge, not its middle. Real carets pass through.
     @Test func aLineBoxAnchorsAtItsLeadingEdge() {
@@ -103,5 +93,40 @@ struct CaretLocatorTests {
         for answered: AXError in [.success, .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented, .apiDisabled] {
             #expect(CaretLocator.unansweredLine(answered, kAXSelectedTextRangeAttribute) == nil)
         }
+    }
+}
+
+/// The displays a caret is checked against are the current ones, never a list kept from when the
+/// helper started: after a display change that list put every caret off-screen until a restart.
+struct CaretLocatorScreenTests {
+    /// A caret low on a 1440 pt display is on screen against that layout, and was dropped against
+    /// the 982 pt layout the helper started with.
+    @Test func aCaretIsCheckedAgainstTheLayoutItIsIn() {
+        let caret = CGRect(x: 1227, y: 1142, width: 2, height: 19)
+        #expect(CaretLocator.isPlausible(caret, screens: [CGRect(x: 0, y: 0, width: 2560, height: 1440)]))
+        #expect(!CaretLocator.isPlausible(caret, screens: [CGRect(x: 0, y: 0, width: 1512, height: 982)]))
+    }
+
+    /// In a fresh process AppKit's list is still current, so the window server's displays must be
+    /// the same ones: AppKit's bottom-left frames flipped against its primary display.
+    @Test func currentScreensMatchAppKitInAFreshProcess() throws {
+        let appKit = NSScreen.screens.map(\.frame)
+        let primaryHeight = try #require(appKit.first?.height, "no display to compare against")
+        let flipped = appKit.map { CGRect(x: $0.minX, y: primaryHeight - $0.maxY, width: $0.width, height: $0.height) }
+        #expect(Set(CaretLocator.currentScreens().map(NSStringFromRect)) == Set(flipped.map(NSStringFromRect)))
+    }
+
+    /// No helper reads `NSScreen`: without an NSApplication its list never follows a display change.
+    @Test func noHelperReadsAppKitsScreenList() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(files.count > 20, "the helpers' sources not found at \(sources.path)")
+        let readers = try files.filter { file in
+            try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+                .contains { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains("NSScreen") }
+        }
+        #expect(readers.map(\.lastPathComponent).isEmpty)
     }
 }

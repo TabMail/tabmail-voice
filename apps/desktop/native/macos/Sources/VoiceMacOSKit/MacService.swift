@@ -86,10 +86,8 @@ public enum MacService {
         channel.on("caretAnchor") { params in
             guard let pid = params["pid"]?.integer.flatMap({ pid_t(exactly: $0) }) else { throw HelperError("caretAnchor needs pid") }
             return await Task.detached { () -> JSON in
-                guard let cocoa = CaretLocator.anchorRect(inApp: pid),
-                      let primaryHeight = NSScreen.screens.first?.frame.height else { return .null }
-                // The flip is its own inverse: back to Accessibility's top-left coordinates.
-                return .rect(CaretLocator.cocoaRect(fromAccessibility: cocoa, primaryScreenHeight: primaryHeight))
+                guard let anchor = CaretLocator.anchorRect(inApp: pid) else { return .null }
+                return .rect(anchor)
             }.value
         }
         channel.on("clipboardSave") { _ in
