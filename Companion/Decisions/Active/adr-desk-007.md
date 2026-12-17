@@ -518,9 +518,10 @@ whole before kept only the caret's start. The same walk serves the Chromium valu
 stand in for the provider's own paragraph answer when the window's walk runs out. The Mac and
 Windows walks follow the asks; Linux reads a
 rich editor through its own elements and has no such walk. The owner's field, as Accessibility gave
-it (roles and places, no text), is the test fixture `native/shared/context/gecko-code-editor-tree.json`,
-replayed through the Mac read: red before the change, with the same log line as the owner's
-dictation.
+it (roles and places, no text), was replayed through the Mac read as a test fixture: red before the
+change, with the same log line as the owner's dictation. That recording was removed on 2026-12-17
+(tests read real browsers, never recordings); the modelled fields past the walk's budget
+(`MarkerCaretSourceTests`) pin the same property.
 
 **Amendment 2026-11-07 — Windows reads a rich editor through its IAccessible2 elements, as Linux
 does through AT-SPI's (issue #379).** On Windows, Firefox's rich editors lost their line breaks in the

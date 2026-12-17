@@ -29,7 +29,7 @@ export function readPages(options: {
   platform: string;
   browsers: Browser[];
   startHelpers: () => Helpers;
-  launch: (browser: Browser, url: string) => { activate(): void; close(): Promise<void> };
+  launch: (browser: Browser, url: string) => { activate(): void; close(): Promise<void>; pid?: number };
   channel: PageChannel;
   url: (page: Page, size: Size) => string;
   write: (line: string) => void;

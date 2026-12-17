@@ -30,6 +30,22 @@ import VoiceHelperSupport
 public enum ScreenReaderService {
     @MainActor
     public static func register(on channel: HelperChannel) {
+        #if DEBUG
+        // Debug builds only: the Mac browser-page tests name the app read as in front (`BackgroundTestApp`).
+        if BackgroundTestApp.enabled {
+            var screen = ScreenAccess.accessibility
+            screen.frontmost = BackgroundTestApp.frontmost(or: screen.frontmost)
+            var system = TargetWindows.System.live()
+            system.frontmost = BackgroundTestApp.frontmost(or: system.frontmost)
+            register(on: channel, screen: screen, targets: TargetWindows(system: system))
+            channel.on("testBackgroundApp") { params in
+                guard let pid = params["pid"]?.integer.flatMap({ pid_t(exactly: $0) }) else { throw HelperError("testBackgroundApp needs pid") }
+                BackgroundTestApp.name(pid)
+                return .null
+            }
+            return
+        }
+        #endif
         register(on: channel, screen: .accessibility, targets: TargetWindows())
     }
 
