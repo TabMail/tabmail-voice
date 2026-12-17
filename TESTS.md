@@ -22,7 +22,9 @@ surface can constrain `setBounds`; a mock accepting requested bounds is insuffic
 helpers, in the Ubuntu and Windows test machines and on a Mac (not CI: no desktop session or browser
 there). That live run is the only check of real browser pages: no recording of them is replayed. On
 the Mac it reads Chrome only, in a window kept behind the windows in front, through the debug helpers'
-`BackgroundTestApp` (README there). It opens a
+`BackgroundTestApp` (README there); macOS 27.2 on a Mac mini (ARM64), Chrome 159 (2026-12-17): 31 pass
+and 15 known (#524 the screen read losing a rich editor's line breaks, #525 the field read dropping an
+empty line, #526 CodeMirror's empty-line anchor a few points left), with the app in front unchanged. It opens a
 CodeMirror page (as Overleaf) and a contenteditable page (as Gmail's compose box), each short and
 longer than 300 lines, in Firefox and Chrome (Chromium on Ubuntu ARM64; Edge too on Windows), puts
 the caret on an empty line, at a line's start, mid-line, at its end and around a selection, and
