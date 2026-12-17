@@ -61,6 +61,20 @@ struct InputDevicesTests {
         #expect(devices[1] == .object(["id": .string("00-11-22-33-44-55:input"), "name": .string("Headset"), "bluetooth": .bool(true)]))
     }
 
+    /// An aggregate that lives only as long as some process is never offered: the one an audio
+    /// engine makes in a running app (`CADefaultDeviceAggregate-<pid>-<n>`, seen in Settings next to
+    /// real microphones) and any aggregate flagged private. The user's own aggregates and real
+    /// microphones stay, including one whose name merely mentions an aggregate.
+    @Test func aProcessesOwnAggregateIsNotOffered() {
+        #expect(InputDevices.isTransientAggregate(uid: "CADefaultDeviceAggregate-27265-0", name: "CADefaultDeviceAggregate-27265-0", isPrivateAggregate: false))
+        #expect(InputDevices.isTransientAggregate(uid: "~:AMS2_Aggregate:0", name: "CADefaultDeviceAggregate-27265-0", isPrivateAggregate: false))
+        #expect(InputDevices.isTransientAggregate(uid: "CADefaultDeviceAggregate-81-1", name: "Aggregate Device", isPrivateAggregate: false))
+        #expect(InputDevices.isTransientAggregate(uid: "com.example.private-aggregate", name: "Example Aggregate", isPrivateAggregate: true))
+        #expect(!InputDevices.isTransientAggregate(uid: "~:AMS2_Aggregate:0", name: "Aggregate Device", isPrivateAggregate: false))
+        #expect(!InputDevices.isTransientAggregate(uid: builtIn.uid, name: builtIn.name, isPrivateAggregate: false))
+        #expect(!InputDevices.isTransientAggregate(uid: usb.uid, name: "Studio CADefaultDeviceAggregate- mic", isPrivateAggregate: false))
+    }
+
     /// The listing Core Audio gives on this machine: every device has a UID and a name; listing
     /// needs no microphone permission and opens no device.
     @Test func thisMachinesDevicesEachHaveAUIDAndAName() {
