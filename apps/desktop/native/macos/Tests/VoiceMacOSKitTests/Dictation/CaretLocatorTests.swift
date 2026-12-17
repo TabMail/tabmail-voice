@@ -105,3 +105,48 @@ struct CaretLocatorTests {
         }
     }
 }
+
+/// The displays a caret is checked against are the current ones, never a list kept from when the
+/// helper started: after a display change that list put every caret off-screen until a restart.
+struct CaretLocatorScreenTests {
+    /// The window server's top-left display bounds become Cocoa frames against the primary display:
+    /// a 1440 pt external display above a 982 pt built-in one sits at y 982.
+    @Test func displayBoundsBecomeCocoaFramesAgainstThePrimaryDisplay() {
+        let frames = CaretLocator.cocoaFrames(ofDisplays: [CGRect(x: 0, y: 0, width: 1512, height: 982),
+                                                          CGRect(x: 0, y: -1440, width: 2560, height: 1440)])
+        #expect(frames == [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 0, y: 982, width: 2560, height: 1440)])
+        #expect(CaretLocator.cocoaFrames(ofDisplays: []).isEmpty)
+    }
+
+    /// A caret low on a 1440 pt primary display is on screen when checked against that display, and
+    /// was dropped when checked against the 982 pt layout the helper started with.
+    @Test func aCaretIsCheckedAgainstTheLayoutItIsIn() {
+        let caret = CGRect(x: 1227, y: 1142, width: 2, height: 19)
+        let now = CaretLocator.cocoaFrames(ofDisplays: [CGRect(x: 0, y: 0, width: 2560, height: 1440)])
+        #expect(CaretLocator.isPlausible(CaretLocator.cocoaRect(fromAccessibility: caret, primaryScreenHeight: now[0].height), screens: now))
+        let before = CaretLocator.cocoaFrames(ofDisplays: [CGRect(x: 0, y: 0, width: 1512, height: 982)])
+        #expect(!CaretLocator.isPlausible(CaretLocator.cocoaRect(fromAccessibility: caret, primaryScreenHeight: before[0].height), screens: before))
+    }
+
+    /// In a fresh process AppKit's list is still current, so the two must agree: same frames, primary first.
+    @Test func currentScreensMatchAppKitInAFreshProcess() {
+        let appKit = NSScreen.screens.map(\.frame)
+        let current = CaretLocator.currentScreens()
+        #expect(current.first == appKit.first)
+        #expect(Set(current.map(NSStringFromRect)) == Set(appKit.map(NSStringFromRect)))
+    }
+
+    /// No helper reads `NSScreen`: without an NSApplication its list never follows a display change.
+    @Test func noHelperReadsAppKitsScreenList() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(files.count > 20, "the helpers' sources not found at \(sources.path)")
+        let readers = try files.filter { file in
+            try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+                .contains { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains("NSScreen") }
+        }
+        #expect(readers.map(\.lastPathComponent).isEmpty)
+    }
+}
