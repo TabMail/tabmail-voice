@@ -25,25 +25,12 @@ async function authError(promise: Promise<unknown>): Promise<AuthError | undefin
 }
 
 describe("AuthClient", () => {
-  test("sendCode requests an email code for existing accounts only", async () => {
+  /** A refresh goes to the project named for the session's own email (ADR-DESK-018, dev environment), with that
+   * project's key. */
+  test("a refresh goes to the project named for the session's email, with that project's key", async () => {
     const stub = new StubTransport();
-    stub.enqueue(200, {});
-
-    await client(stub).sendCode(Fixtures.email);
-
-    expect(stub.requests).toHaveLength(1);
-    expect(new URL(stub.requests[0]?.url ?? "").pathname).toBe("/auth/v1/otp");
-    expect(stub.requests[0]?.headers.apikey).toBe("pk");
-    expect(stub.body(0)).toEqual({ email: Fixtures.email, create_user: false });
-  });
-
-  /** Debug mode's sign-in project is chosen per email (ADR-DESK-018, dev environment): the email being
-   * signed in for the code and its check, the session's own for a refresh. */
-  test("each call goes to the project named for its email, with that project's key", async () => {
-    const stub = new StubTransport();
-    stub.enqueue(200, {});
-    stub.enqueue(200, Fixtures.sessionJSON({ access: "a", refresh: "r" }));
     stub.enqueue(200, Fixtures.sessionJSON({ access: "a2", refresh: "r2" }));
+    stub.enqueue(200, Fixtures.sessionJSON({ access: "a3", refresh: "r3", userID: "other" }));
     const asked: string[] = [];
     const projects = new AuthClient(stub.transport, (email) => {
       asked.push(email);
@@ -52,56 +39,26 @@ describe("AuthClient", () => {
         : { baseURL: "https://auth.example.com", publishableKey: "pk", siteURL: "https://site.example.com" };
     });
 
-    await projects.sendCode(Fixtures.email);
-    const session = await projects.verify(Fixtures.email, "123456");
-    await projects.refresh(session);
-    await expect(projects.sendCode("other@example.com")).rejects.toThrow();
+    await projects.refresh(Fixtures.session());
+    await projects.refresh({ ...Fixtures.session({ userID: "other" }), userEmail: "other@example.com" });
 
-    expect(asked).toEqual([Fixtures.email, Fixtures.email, Fixtures.email, "other@example.com"]);
+    expect(asked).toEqual([Fixtures.email, "other@example.com"]);
     expect(stub.requests.map((request) => request.url)).toEqual([
-      "https://dev-project.example.com/auth/v1/otp",
-      "https://dev-project.example.com/auth/v1/verify",
       "https://dev-project.example.com/auth/v1/token?grant_type=refresh_token",
-      "https://auth.example.com/auth/v1/otp",
+      "https://auth.example.com/auth/v1/token?grant_type=refresh_token",
     ]);
     expect(stub.requests.map((request) => [request.headers.apikey, request.headers.Authorization])).toEqual([
-      ["dev-key", "Bearer dev-key"],
-      ["dev-key", "Bearer dev-key"],
       ["dev-key", "Bearer dev-key"],
       ["pk", "Bearer pk"],
     ]);
   });
 
-  test("without a project chooser every call goes to production's sign-in project", async () => {
+  test("without a project chooser a refresh goes to production's sign-in project", async () => {
     const stub = new StubTransport();
-    stub.enqueue(200, {});
-    await new AuthClient(stub.transport).sendCode(Fixtures.email);
-    expect(stub.requests[0]?.url).toBe(`${config.productionAuth.baseURL}/auth/v1/otp`);
+    stub.enqueue(200, Fixtures.sessionJSON({ access: "a2", refresh: "r2" }));
+    await new AuthClient(stub.transport).refresh(Fixtures.session());
+    expect(stub.requests[0]?.url).toBe(`${config.productionAuth.baseURL}/auth/v1/token?grant_type=refresh_token`);
     expect(stub.requests[0]?.headers.apikey).toBe(config.productionAuth.publishableKey);
-  });
-
-  test("sendCode reports an unknown email", async () => {
-    const stub = new StubTransport();
-    stub.enqueue(422, { msg: "Signups not allowed for otp" });
-    expect((await authError(client(stub).sendCode(Fixtures.email)))?.kind).toBe("emailNotRegistered");
-  });
-
-  test("verify returns the session", async () => {
-    const stub = new StubTransport();
-    stub.enqueue(200, Fixtures.sessionJSON({ access: "a", refresh: "r" }));
-
-    const session = await client(stub).verify(Fixtures.email, "123456");
-
-    expect(session.accessToken).toBe("a");
-    expect(session.userEmail).toBe(Fixtures.email);
-    expect(stub.body(0).type).toBe("email");
-    expect(stub.body(0).token).toBe("123456");
-  });
-
-  test("verify reports a wrong code", async () => {
-    const stub = new StubTransport();
-    stub.enqueue(403, { msg: "Token has expired or is invalid" });
-    expect((await authError(client(stub).verify(Fixtures.email, "000000")))?.kind).toBe("invalidCode");
   });
 
   test("refresh rejects a session for a different user", async () => {
@@ -112,19 +69,6 @@ describe("AuthClient", () => {
 });
 
 describe("AccountModel", () => {
-  test("verify persists the session", async () => {
-    const stub = new StubTransport();
-    stub.enqueue(200, Fixtures.sessionJSON({ access: "a", refresh: "r" }));
-    const store = new InMemorySessionStore();
-    const account = new AccountModel(client(stub), store);
-
-    await account.verify(` ${Fixtures.email} `, " 123456 ");
-
-    expect(account.isSignedIn).toBe(true);
-    expect(store.load()?.accessToken).toBe("a");
-    expect(stub.body(0).token).toBe("123456");
-  });
-
   test("adopt saves the session, then signs in with it, and tells the account's observers", () => {
     const store = new InMemorySessionStore(Fixtures.session({ access: "old" }));
     const account = new AccountModel(client(new StubTransport()), store);
@@ -269,8 +213,6 @@ describe("AccountModel", () => {
       refreshing.resolve();
       await release.promise;
     };
-    // Replies go out in the order requests are answered: the sign-in's, then the held refresh's.
-    stub.enqueue(200, Fixtures.sessionJSON({ access: "new-sign-in", refresh: "new-refresh", userID: newUser }));
     stub.enqueue(refreshStatus, refreshStatus === 200 ? Fixtures.sessionJSON({ access: "old-refreshed", refresh: "old-refresh-2" }) : { error: "invalid_grant" });
     const store = new InMemorySessionStore(Fixtures.session({ expiresIn: 0 }));
     const account = new AccountModel(client(stub), store);
@@ -278,7 +220,7 @@ describe("AccountModel", () => {
     const old = account.validToken();
     await refreshing.promise;
     account.signOut();
-    await account.verify(Fixtures.email, "123456");
+    account.adopt({ ...Fixtures.session({ access: "new-sign-in", refresh: "new-refresh", userID: newUser }) });
     const signedIn = store.load();
     expect(signedIn?.accessToken).toBe("new-sign-in");
     release.resolve();
@@ -356,7 +298,6 @@ describe("AccountModel", () => {
     const sent: string[] = [];
     const newSignIn = Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" });
     const auth = {
-      verify: async () => newSignIn,
       refresh: (session: TabMailSession) => {
         sent.push(session.refreshToken);
         return session.userID === "user-2" ? fresh.promise : old.promise;
@@ -367,7 +308,7 @@ describe("AccountModel", () => {
 
     const first = account.validToken();
     account.signOut();
-    await account.verify(Fixtures.email, "123456");
+    account.adopt(newSignIn);
     const second = account.validToken(true);
     old.resolve(Fixtures.session({ access: "obsolete", refresh: "obsolete-r" }));
     expect(await first).toBeNull();
@@ -413,16 +354,14 @@ describe("AccountModel", () => {
     expect(await account.validToken()).toBeNull();
   });
 
-  test("observers hear of a sign-in and a sign-out", async () => {
-    const stub = new StubTransport();
-    stub.enqueue(200, Fixtures.sessionJSON({ access: "a", refresh: "r" }));
-    const account = new AccountModel(client(stub), new InMemorySessionStore());
+  test("observers hear of a sign-in and a sign-out", () => {
+    const account = new AccountModel(client(new StubTransport()), new InMemorySessionStore());
     let changes = 0;
     account.observe(() => {
       changes += 1;
     });
 
-    await account.verify(Fixtures.email, "123456");
+    account.adopt(Fixtures.session({ access: "a", refresh: "r" }));
     account.signOut();
 
     expect(changes).toBe(2);

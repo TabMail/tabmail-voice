@@ -49,6 +49,7 @@ function hotkeyChoices(...keys: DictationHotkey[]): SettingsState["hotkeys"] {
 
 const signedIn: SettingsState = {
   email: "person@example.com",
+  signIn: { waiting: false, problem: null },
   hotkey: "rightOption",
   hotkeys: hotkeyChoices("rightOption", "function"),
   canRecordHotkey: false,
@@ -1333,7 +1334,7 @@ describe("Settings page", () => {
     await act(async () => button("Sign Out").click());
 
     expect(document.querySelector(".error")).toBeNull();
-    expect(button("Email Me a Code")).toBeDefined();
+    expect(button("Sign In with TabMail")).toBeDefined();
   });
 
   /** The sidebar shows one section at a time, Account first: each section shows its own settings
@@ -1574,7 +1575,7 @@ describe("Settings page", () => {
   });
 
   /** Every other control sends its own command: each menu its choice, each Allow… its own
-   * permission's request, and Sign In the email and the code typed. (The email app's menu, hidden
+   * permission's request, and Sign In with TabMail its start. (The email app's menu, hidden
    * with the Thunderbird tool, sent its choice, Default as none: ADR-DESK-037.) */
   test("each menu, Allow… and Sign In sends its command", async () => {
     const shown: SettingsState = {
@@ -1590,21 +1591,13 @@ describe("Settings page", () => {
     await act(async () => pick(menu("Hold to dictate"), "function"));
     await act(async () => allow("Accessibility (hotkey and typing)").click());
     await act(async () => allow("Microphone").click());
-    const email = document.querySelector<HTMLInputElement>('input[type="email"]');
-    if (!email) throw new Error("no email field");
-    await act(async () => type(email, "person@example.com"));
-    await act(async () => button("Email Me a Code").click());
-    const code = document.querySelector<HTMLInputElement>('input[placeholder="Code"]');
-    if (!code) throw new Error("no code field");
-    await act(async () => type(code, "123456"));
-    await act(async () => button("Sign In").click());
+    await act(async () => button("Sign In with TabMail").click());
 
     expect(page.commands).toEqual([
       { type: "setHotkey", hotkey: "function" },
       { type: "requestAccessibility" },
       { type: "requestMicrophone" },
-      { type: "sendCode", email: "person@example.com" },
-      { type: "verify", email: "person@example.com", code: "123456" },
+      { type: "startSignIn" },
     ]);
   });
 
@@ -1723,19 +1716,33 @@ describe("Settings page", () => {
     expect([...(notes() ?? [])].map((note) => note.textContent)).toEqual([directAgent, recording]);
   });
 
-  /** A sign-in half done, or a sign-out warning, is still there after a look at another section. */
+  /** Signing in through the browser (ADR-DESK-070): one button while signed out; while it waits, the waiting line and
+   * Cancel, which sends its command; when one ended without signing in, why, under the button. */
+  test("the browser sign-in shows its button, its wait with Cancel, and why the last one did not sign in", async () => {
+    const signedOut = { ...signedIn, email: null };
+    const waiting = { ...signedOut, signIn: { waiting: true, problem: null } };
+    const page = await settingsPage({ error: null }, waiting, waiting);
+    expect(() => button("Sign In with TabMail")).toThrow();
+    await act(async () => button("Cancel").click());
+    expect(page.commands).toEqual([{ type: "cancelSignIn" }]);
+
+    const timedOut = { ...signedOut, signIn: { waiting: false, problem: "Sign-in took too long. Try again." } };
+    await settingsPage({ error: null }, timedOut, timedOut);
+    expect(button("Sign In with TabMail")).toBeDefined();
+    expect(document.querySelector(".error")?.textContent).toBe("Sign-in took too long. Try again.");
+    expect(document.querySelector('input[type="email"]')).toBeNull();
+  });
+
+  /** A sign-in waiting for the browser, or a sign-out warning, is still there after a look at another section. */
   test("the account's progress outlives a switch of section", async () => {
     const signedOut = { ...signedIn, email: null };
-    await settingsPage({ error: null }, signedOut, signedOut);
-    const email = document.querySelector<HTMLInputElement>('input[type="email"]');
-    if (!email) throw new Error("no email field");
-    await act(async () => type(email, "person@example.com"));
-    await act(async () => button("Email Me a Code").click());
-    expect(visibleText()).toContain("Enter the code we emailed to person@example.com.");
+    const waiting = { ...signedOut, signIn: { waiting: true, problem: null } };
+    await settingsPage({ error: null }, waiting, waiting);
+    expect(visibleText()).toContain("Waiting for your browser.");
 
     await act(async () => button("Permissions").click());
     await act(async () => button("Account").click());
-    expect(visibleText()).toContain("Enter the code we emailed to person@example.com.");
+    expect(visibleText()).toContain("Waiting for your browser.");
 
     const warning = "Signed out, but your saved sign-in couldn't be removed.";
     await settingsPage({ error: warning }, signedOut);

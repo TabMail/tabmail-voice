@@ -19,8 +19,11 @@ import { errorName, log } from "../core/log.js";
 export type BrowserSignInOutcome =
   /** Signed in. */
   | "adopted"
-  /** The website handed back something that is not a session, or a session of another project. */
+  /** The website handed back something that is not a session. */
   | "refused"
+  /** A session of an account that does not use the project the sign-in started at (debug mode changed while it
+   * ran, or an account debug mode is not allowed for, signed in at the dev project). */
+  | "otherProject"
   /** The session could not be saved (the OS credential store refused it). */
   | "saveFailed"
   /** The browser could not be opened. */
@@ -70,6 +73,28 @@ export function openEnvelope(envelope: string, key: ECDH): unknown {
     }
   } catch {
     return null;
+  }
+}
+
+/** What Settings says when a sign-in through the website ended without signing in; null when it signed in or was
+ * cancelled. */
+export function signInProblem(outcome: BrowserSignInOutcome): string | null {
+  switch (outcome) {
+    case "adopted":
+    case "cancelled":
+      return null;
+    case "refused":
+      return "Sign-in didn't finish. Try again.";
+    case "otherProject":
+      return "That account can't sign in with debug mode set as it is now. Change debug mode, then try again.";
+    case "saveFailed":
+      return "Signed in, but the sign-in couldn't be saved on this computer. Try again.";
+    case "browserFailed":
+      return "Couldn't open your browser.";
+    case "listenFailed":
+      return "Couldn't start signing in on this computer. Try again.";
+    case "timedOut":
+      return "Sign-in took too long. Try again.";
   }
 }
 
@@ -177,7 +202,7 @@ class Pending {
     }
     if (this.deps.projectFor(session.userEmail) !== this.project) {
       log.error("BrowserSignIn: refused: a session of another project");
-      return "refused";
+      return "otherProject";
     }
     try {
       this.deps.adopt(session);

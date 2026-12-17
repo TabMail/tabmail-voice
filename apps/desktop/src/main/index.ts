@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { app, autoUpdater as squirrel, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, powerMonitor, screen, session, shell } from "electron";
 import { autoUpdater, NsisUpdater } from "electron-updater";
 import { AccountModel, AuthClient, DebugAccess } from "../core/backend/account.js";
+import { BrowserSignIn, signInProblem } from "./browserSignIn.js";
 import { opensLink } from "../core/agent/chat.js";
 import { connectorsForPlatform } from "../core/agent/connectors/index.js";
 import { EmailClient } from "../core/agent/connectors/thunderbird/emailClient.js";
@@ -139,8 +140,8 @@ const memoryCommands: ReadonlySet<Command["type"]> = new Set(["searchMemory", "s
 /** The file each command writes the user's choice to, if any: while it couldn't be read at launch,
  * the command says so (ADR-DESK-063 amendment). Every command is named, so a new one is decided. */
 const commandWrites: Record<Command["type"], StoredFile | null> = {
-  sendCode: null,
-  verify: null,
+  startSignIn: null,
+  cancelSignIn: null,
   signOut: null,
   setHotkey: "settings",
   // A recording writes nothing; only its Save does.
@@ -251,12 +252,14 @@ function launch(): void {
   // at every request: a hold or agent request under way stops at its next one. Signing in and updates
   // work as ever; Settings › Memory searches nothing and sets no size limit (below).
   const aiTransport: HTTPTransport = aiGatedTransport(liveTransport, settings);
-  // Debug mode signs in at the dev project, for an account debug mode is on for (ADR-DESK-018): the email
-  // being signed in, then the session's own for its refreshes.
-  const account = new AccountModel(
-    new AuthClient(liveTransport, (email) => (settings.isDebugMode(email) ? config.developmentAuth : config.productionAuth)),
-    new KeychainSessionStore(),
-  );
+  // The project an account uses: the dev project while debug mode is on for it (ADR-DESK-018). Refreshes go to
+  // the session's own; a sign-in through the website is held to it at the end (ADR-DESK-070).
+  const projectFor = (email: string) => (settings.isDebugMode(email) ? config.developmentAuth : config.productionAuth);
+  const account = new AccountModel(new AuthClient(liveTransport, projectFor), new KeychainSessionStore());
+  const browserSignIn = new BrowserSignIn({ openBrowser: (url) => shell.openExternal(url), projectFor, adopt: (session) => account.adopt(session) });
+  /** The sign-in Settings shows; `signInAttempt` tells the newest sign-in's end from an earlier one's. */
+  let signIn: SettingsState["signIn"] = { waiting: false, problem: null };
+  let signInAttempt = 0;
 
   const helpers = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "dist"), "helpers");
   const hotkeyHelper = new HelperClient({ name: "voice-hotkey", executable: join(helpers, process.platform === "win32" ? "voice-hotkey.exe" : "voice-hotkey") });
@@ -575,6 +578,7 @@ function launch(): void {
     return {
       hotkeys: hotkeyChoices(),
       email: account.email,
+      signIn,
       hotkey: hotkeyWire(settings.hotkey),
       canRecordHotkey: settings.hotkeyRecorder !== null && hotkeyHold.canRecord,
       hotkeyRecorder: shownRecorder(),
@@ -1246,11 +1250,24 @@ function launch(): void {
 
   async function run(command: Command): Promise<void> {
     switch (command.type) {
-      case "sendCode":
-        return account.sendCode(command.email);
-      case "verify":
-        return account.verify(command.email, command.code);
+      case "startSignIn": {
+        // The project is the snapshot at start (snapshot settings at operation start): no account is signed in
+        // yet, so the stored switch decides, and the session's own email is checked against it at the end.
+        const attempt = ++signInAttempt;
+        signIn = { waiting: true, problem: null };
+        pushSettingsWindows();
+        void browserSignIn.start(settings.debugMode ? config.developmentAuth : config.productionAuth).then((outcome) => {
+          if (attempt !== signInAttempt) return;
+          signIn = { waiting: false, problem: signInProblem(outcome) };
+          pushSettingsWindows();
+        });
+        return;
+      }
+      case "cancelSignIn":
+        browserSignIn.cancel();
+        return;
       case "signOut":
+        browserSignIn.cancel();
         account.signOut();
         return;
       case "setHotkey":

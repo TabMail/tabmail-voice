@@ -234,7 +234,7 @@ describe("Sign Out, end to end", () => {
     expect(app.credential).toBe(stored);
     const { savedSignInKeptMessage } = await import("../../../src/main/storage/keychainSessionStore.js");
     expect(document.querySelector(".error")?.textContent).toBe(savedSignInKeptMessage);
-    expect(button("Email Me a Code")).toBeDefined();
+    expect(button("Sign In with TabMail")).toBeDefined();
   });
 
   test("a sign-out the store carries out signs out, removes the sign-in and says nothing more", async () => {
@@ -245,6 +245,6 @@ describe("Sign Out, end to end", () => {
     expect(app.account?.isSignedIn).toBe(false);
     expect(app.credential).toBeNull();
     expect(document.querySelector(".error")).toBeNull();
-    expect(button("Email Me a Code")).toBeDefined();
+    expect(button("Sign In with TabMail")).toBeDefined();
   });
 });

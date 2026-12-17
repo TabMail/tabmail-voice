@@ -71,6 +71,7 @@ const shown = (texts: string[]) => texts.map((text, index) => ({ text, labels: [
 const settings = {
   hotkeys: [{ id: "rightOption", name: "Right Option (⌥)" }, { id: "function", name: "Fn / Globe (🌐)" }],
   email: null,
+  signIn: { waiting: false, problem: null },
   hotkey: "function",
   canRecordHotkey: true,
   hotkeyRecorder: null,
@@ -319,6 +320,7 @@ const shots: { name: string; page: string; size: { width: number; height: number
   { name: "history-dark", page: "history/index.html", size: historyWindowSize, dark: true, state: history, transparent: true },
   { name: "history-empty", page: "history/index.html", size: historyWindowSize, state: { entries: [] }, transparent: true },
   { name: "settings", page: "settings/index.html", size: settingsWindowSize, state: settings },
+  { name: "settings-signin-waiting", page: "settings/index.html", size: settingsWindowSize, state: { ...settings, signIn: { waiting: true, problem: null } } },
   { name: "settings-signed-in", page: "settings/index.html", size: settingsWindowSize, state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },
   { name: "settings-dark", page: "settings/index.html", size: settingsWindowSize, dark: true, state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },
   // Agent mode's tool and app switches, every app on.

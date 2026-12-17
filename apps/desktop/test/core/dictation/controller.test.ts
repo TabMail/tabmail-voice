@@ -2974,10 +2974,9 @@ describe("DictationController", { timeout: 20_000 }, () => {
   test("an account switch during the request sends nothing under the other account", async () => {
     const account = signedIn(auth);
     transcription.enqueue(200, cleanedReply);
-    auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
     transcription.gate = async () => {
       account.signOut();
-      await account.verify(Fixtures.email, "123456");
+      account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
     };
     const { controller, pastes } = makeController({ account, capture: new CountingCapture(true) });
 
@@ -4823,8 +4822,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         account.signOut();
 
         expect(controller.chat).toBeNull();
-        auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
-        await account.verify(Fixtures.email, "123456");
+        account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
         queue("second account question", "answer", "second account reply");
         await holdAndRelease(controller, "agent");
         expect(await eventually(() => settled(controller) && completions.requests.length === 2)).toBe(true);
@@ -4899,8 +4897,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(await eventually(() => settled(controller))).toBe(true);
             expect(controller.mode).toBe("dictation");
             if (change) {
-              auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
-              await account.verify(Fixtures.email, "123456");
+              account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
             }
             await askAgain(controller, repeat);
 
@@ -4913,8 +4910,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           queue(cued, "answer", answer);
           const { controller } = await carryOut(selectionScreen(""), undefined, () => {}, { account });
           opened.push(controller);
-          auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
-          await account.verify(Fixtures.email, "123456");
+          account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
           await askAgain(controller, repeat);
 
           expect(completionsVars(1)?.user_request).toBe(repeat);
@@ -4942,8 +4938,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         const account = signedIn(auth);
         const { controller } = await openChat(() => {}, undefined, { account });
 
-        auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
-        await account.verify(Fixtures.email, "123456");
+        account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
 
         expect(controller.chat).toBeNull();
         queue("second account question", "answer", "second account reply");
@@ -4968,8 +4963,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         account.signOut();
         expect(prompts.isCurrent(atStart)).toBe(false);
         const signedOut = prompts.captureKnowledgeBase();
-        auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
-        await account.verify(Fixtures.email, "123456");
+        account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
         expect(prompts.isCurrent(signedOut)).toBe(false);
       });
 
@@ -4984,8 +4978,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           expect(await eventually(() => controller.phase.kind === "listening")).toBe(true);
           if (change !== "another account directly") account.signOut();
           const userID = change === "the same account back" ? Fixtures.userID : "user-2";
-          auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID }));
-          await account.verify(Fixtures.email, "123456");
+          account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID }));
           expect(controller.mode).toBe("dictation");
           controller.handle("toggleMode");
           expect(controller.mode).toBe("agent");
@@ -10330,11 +10323,10 @@ describe("DictationController", { timeout: 20_000 }, () => {
      * not sent under the other account (ADR-DESK-008), and the chunks before are pasted. */
     test("an account switch while it is recorded sends no later chunk under the other account", async () => {
       const account = signedIn(auth);
-      auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
       const backend = new ChunkBackend(async (chunk) => {
         if (chunk === 0) {
           account.signOut();
-          await account.verify(Fixtures.email, "123456");
+          account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
         }
         return part(chunk);
       });
@@ -10355,12 +10347,11 @@ describe("DictationController", { timeout: 20_000 }, () => {
      * sent under the other account, and the chunks' cleanups are pasted. */
     test("an account switch before the polish sends it under no other account", async () => {
       const account = signedIn(auth);
-      auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
       completions.enqueue(200, reply("Polished under the other account."));
       const backend = new ChunkBackend(async (chunk) => {
         if (chunk === 2) {
           account.signOut();
-          await account.verify(Fixtures.email, "123456");
+          account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
         }
         return part(chunk);
       });

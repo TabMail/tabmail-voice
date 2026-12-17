@@ -319,14 +319,13 @@ describe("withFreshToken", () => {
     backend.enqueue(200, { text: "Retried." });
     const auth = new StubTransport();
     if (switchAccount) {
-      auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
       auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b2", refresh: "refresh-b2", userID: "user-2" }));
     }
     const account = signedIn(auth);
     const client = makeClient(backend);
     backend.gate = async () => {
       account.signOut();
-      if (switchAccount) await account.verify(Fixtures.email, "123456");
+      if (switchAccount) account.adopt(Fixtures.session({ access: "access-b", refresh: "refresh-b", userID: "user-2" }));
     };
 
     const error = await backendError(withFreshToken(account, Fixtures.userID, (token) => client.transcribe(flac, null, [], token)));

@@ -236,8 +236,7 @@ describe("an account change", () => {
   const fact = "This computer's fact";
 
   async function signIn(voice: VoiceDevice, userID: string): Promise<void> {
-    voice.auth.enqueue(200, Fixtures.sessionJSON({ access: `access-${userID}`, refresh: `refresh-${userID}`, userID }));
-    await voice.account.verify(Fixtures.email, "123456");
+    voice.account.adopt(Fixtures.session({ access: `access-${userID}`, refresh: `refresh-${userID}`, userID }));
     await vi.waitFor(() => expect(voice.account.session?.userID).toBe(userID));
   }
 
@@ -843,8 +842,7 @@ describe("the connect pass", () => {
     expect(relay.passRequests).toHaveLength(1);
 
     relay.passGate = null;
-    voice.auth.enqueue(200, Fixtures.sessionJSON({ access: "access-user-2", refresh: "refresh-user-2", userID: "user-2" }));
-    await voice.account.verify(Fixtures.email, "123456");
+    voice.account.adopt(Fixtures.session({ access: "access-user-2", refresh: "refresh-user-2", userID: "user-2" }));
     await relay.settle();
     release();
     await relay.settle();
@@ -879,8 +877,7 @@ describe("the connect pass", () => {
     {
       name: "another account signed in",
       act: async (voice) => {
-        voice.auth.enqueue(200, Fixtures.sessionJSON({ access: "access-user-2", refresh: "refresh-user-2", userID: "user-2" }));
-        await voice.account.verify(Fixtures.email, "123456");
+        voice.account.adopt(Fixtures.session({ access: "access-user-2", refresh: "refresh-user-2", userID: "user-2" }));
       },
       replaced: true,
     },

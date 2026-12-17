@@ -172,7 +172,7 @@ function HotkeyRecorder({ recorder }: { recorder: NonNullable<SettingsState["hot
 function AccountPane({ state }: { state: SettingsState }) {
   return (
     <Group>
-      <AccountSection email={state.email} />
+      <AccountSection email={state.email} signIn={state.signIn} />
     </Group>
   );
 }
@@ -1323,42 +1323,21 @@ function EmailClientPicker({ state }: { state: SettingsState }) {
   );
 }
 
-/** Email-code sign-in for an existing TabMail account. */
-function AccountSection({ email: signedInEmail }: { email: string | null }) {
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
-  const [codeSent, setCodeSent] = useState(false);
+/** Sign-in through the website in the user's browser (ADR-DESK-070), and the account signed in. */
+function AccountSection({ email: signedInEmail, signIn }: { email: string | null; signIn: SettingsState["signIn"] }) {
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  async function run(work: () => Promise<{ error: string | null }>, then: () => void): Promise<void> {
+  async function run(command: Command): Promise<void> {
     setBusy(true);
     setErrorMessage(null);
-    const { error } = await work();
-    if (error === null) then();
-    else setErrorMessage(error);
+    const { error } = await send(command);
+    setErrorMessage(error);
     setBusy(false);
   }
 
-  const sendCode = (event: FormEvent) => {
-    event.preventDefault();
-    if (busy || !email.includes("@")) return;
-    void run(() => send({ type: "sendCode", email }), () => setCodeSent(true));
-  };
-
-  const verify = (event: FormEvent) => {
-    event.preventDefault();
-    if (busy || code === "") return;
-    void run(
-      () => send({ type: "verify", email, code }),
-      () => {
-        setCode("");
-        setCodeSent(false);
-      },
-    );
-  };
-
-  const error = errorMessage && <span className="error">{errorMessage}</span>;
+  const problem = errorMessage ?? signIn.problem;
+  const error = problem && <span className="error">{problem}</span>;
 
   if (signedInEmail !== null) {
     return (
@@ -1368,48 +1347,36 @@ function AccountSection({ email: signedInEmail }: { email: string | null }) {
           <span className="value">{signedInEmail}</span>
         </div>
         <div className="row">
-          <button onClick={() => void run(() => send({ type: "signOut" }), () => {})}>Sign Out</button>
+          <button onClick={() => void run({ type: "signOut" })}>Sign Out</button>
         </div>
+        {errorMessage && <div className="row">{error}</div>}
       </>
     );
   }
 
-  if (codeSent) {
+  if (signIn.waiting) {
     return (
-      <form className="row stack" onSubmit={verify}>
-        <span>Enter the code we emailed to {email}.</span>
-        <input type="text" placeholder="Code" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} autoFocus />
+      <div className="row stack">
+        <span>Waiting for your browser. Finish signing in there, then come back here.</span>
         <div className="buttons">
-          <button
-            type="button"
-            onClick={() => {
-              setCodeSent(false);
-              setCode("");
-              setErrorMessage(null);
-            }}
-          >
-            Use a Different Email
-          </button>
-          <span className="spacer" />
-          <button type="submit" className="default" disabled={busy || code === ""}>
-            Sign In
+          <button disabled={busy} onClick={() => void run({ type: "cancelSignIn" })}>
+            Cancel
           </button>
         </div>
-        {error}
-      </form>
+      </div>
     );
   }
 
   return (
-    <form className="row stack" onSubmit={sendCode}>
-      <input type="email" placeholder="Email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+    <div className="row stack">
+      <span>Sign in with your TabMail account in your browser.</span>
       <div className="buttons">
-        <button type="submit" className="default" disabled={busy || !email.includes("@")}>
-          Email Me a Code
+        <button className="default" disabled={busy} onClick={() => void run({ type: "startSignIn" })}>
+          Sign In with TabMail
         </button>
       </div>
       {error}
-    </form>
+    </div>
   );
 }
 

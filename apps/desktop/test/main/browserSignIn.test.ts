@@ -6,7 +6,7 @@
 // The website's side is simulated here with node:crypto, written independently of the app's decryption; the shared
 // vector (test/fixtures/voice-signin-vector.json, produced by the website's js/voice-signin.js) ties the two.
 
-import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
+import { createECDH } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { request, Agent, Server } from "node:http";
@@ -14,7 +14,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { TabMailSession } from "../../src/core/backend/account.js";
 import * as config from "../../src/core/config.js";
 import { configureLog, type LogLevel } from "../../src/core/log.js";
-import { BrowserSignIn, openEnvelope, type BrowserSignInOutcome } from "../../src/main/browserSignIn.js";
+import { BrowserSignIn, openEnvelope, signInProblem, type BrowserSignInOutcome } from "../../src/main/browserSignIn.js";
+import { seal } from "../support/browserSignIn.js";
 import { InMemorySessionStore } from "../support/stubs.js";
 
 const vector = JSON.parse(readFileSync(join(__dirname, "../fixtures/voice-signin-vector.json"), "utf8")) as {
@@ -29,17 +30,6 @@ const dev: config.AuthProject = { baseURL: "https://dev-auth.example.com", publi
 const WIRE = { access_token: "synthetic-access", refresh_token: "synthetic-refresh", expires_at: 2_000_000_000, user: { id: "user-1", email: "person@example.com" } };
 
 /** The website's side: encrypt `payload` to the app's public key (section 2a of the design). */
-function seal(payload: string, appKey: string, aad = appKey): string {
-  const page = createECDH("prime256v1");
-  page.generateKeys();
-  const key = Buffer.from(hkdfSync("sha256", page.computeSecret(Buffer.from(appKey, "base64url")), Buffer.alloc(0), "tabmail-voice-signin-v1", 32));
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  cipher.setAAD(Buffer.from(aad, "base64url"));
-  const sealed = Buffer.concat([cipher.update(payload, "utf8"), cipher.final()]);
-  return Buffer.concat([page.getPublicKey(), iv, sealed, cipher.getAuthTag()]).toString("base64url");
-}
-
 interface Harness {
   signIn: BrowserSignIn;
   opened: string[];
@@ -206,7 +196,7 @@ describe("a sign-in through the website", () => {
     const url = await opened(harness);
     const answer = await get(Number(url.searchParams.get("port")), `/callback?c=${seal(JSON.stringify(WIRE), url.searchParams.get("key")!)}`);
     expect(answer.location).toBe("https://site.example.com/auth/voice-done?failed=1");
-    expect(await harness.outcome).toBe("refused");
+    expect(await harness.outcome).toBe("otherProject");
     expect(harness.adopted).toEqual([]);
   });
 
@@ -350,4 +340,18 @@ test("the log says what happened and never holds the key or the envelope", async
   for (const secret of [url.searchParams.get("key")!, envelope, "synthetic-access", "synthetic-refresh"]) {
     expect(text).not.toContain(secret);
   }
+});
+
+/** Settings says why a sign-in ended without signing in, in the app's words; a sign-in or a Cancel says nothing. */
+test.each<[BrowserSignInOutcome, string | null]>([
+  ["adopted", null],
+  ["cancelled", null],
+  ["refused", "Sign-in didn't finish. Try again."],
+  ["otherProject", "That account can't sign in with debug mode set as it is now. Change debug mode, then try again."],
+  ["saveFailed", "Signed in, but the sign-in couldn't be saved on this computer. Try again."],
+  ["browserFailed", "Couldn't open your browser."],
+  ["listenFailed", "Couldn't start signing in on this computer. Try again."],
+  ["timedOut", "Sign-in took too long. Try again."],
+])("a sign-in that ended %s shows %j", (outcome, problem) => {
+  expect(signInProblem(outcome)).toBe(problem);
 });

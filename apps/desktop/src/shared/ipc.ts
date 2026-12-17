@@ -110,6 +110,9 @@ export interface SettingsState {
    * dictation key (ADR-DESK-069). */
   hotkeys: HotkeyChoice[];
   email: string | null;
+  /** A sign-in through the browser: waiting for it, and why the last one did not sign in (null when it did, or
+   * was cancelled). */
+  signIn: { waiting: boolean; problem: string | null };
   /** The dictation key's `id` among `hotkeys`. */
   hotkey: string;
   /** Whether the hotkey helper can record a key here ("Record a Key…"), and the recorder while it is up. */
@@ -241,8 +244,9 @@ export type WindowName = keyof WindowStates;
 
 /** What a window asks the main process to do. */
 export type Command =
-  | { type: "sendCode"; email: string }
-  | { type: "verify"; email: string; code: string }
+  /** Signs in through the website in the user's browser (ADR-DESK-070); `cancelSignIn` ends the wait. */
+  | { type: "startSignIn" }
+  | { type: "cancelSignIn" }
   | { type: "signOut" }
   | { type: "setHotkey"; hotkey: DictationHotkey }
   /** The recorder (ADR-DESK-069): record a key (again), close it, or save the key it recorded. */
@@ -365,6 +369,8 @@ export function isCommand(value: unknown): value is Command {
   if (!value || typeof value !== "object") return false;
   const command = value as Record<string, unknown>;
   switch (command.type) {
+    case "startSignIn":
+    case "cancelSignIn":
     case "signOut":
     case "recordHotkey":
     case "closeHotkeyRecorder":
@@ -413,10 +419,6 @@ export function isCommand(value: unknown): value is Command {
       return typeof command.host === "string" && command.host.length <= config.hostMaxLength;
     case "copyHistoryEntry":
       return Number.isInteger(command.id);
-    case "sendCode":
-      return typeof command.email === "string";
-    case "verify":
-      return typeof command.email === "string" && typeof command.code === "string";
     case "setHotkey":
       return isDictationHotkey(command.hotkey);
     case "setReadsScreen":

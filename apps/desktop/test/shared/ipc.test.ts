@@ -27,8 +27,8 @@ describe("IPC", () => {
 
   test("well-formed commands are accepted", () => {
     for (const command of [
-      { type: "sendCode", email: "user@example.com" },
-      { type: "verify", email: "user@example.com", code: "123456" },
+      { type: "startSignIn" },
+      { type: "cancelSignIn" },
       { type: "signOut" },
       { type: "setHotkey", hotkey: "function" },
       { type: "setReadsScreen", value: false },
@@ -108,8 +108,8 @@ describe("IPC", () => {
     "signOut",
     {},
     { type: "unknown" },
-    { type: "sendCode" },
-    { type: "verify", email: "user@example.com" },
+    { type: "sendCode", email: "user@example.com" },
+    { type: "verify", email: "user@example.com", code: "123456" },
     { type: "setHotkey", hotkey: "leftShift" },
     { type: "setReadsScreen", value: "yes" },
     { type: "setSmartDictation", value: "yes" },

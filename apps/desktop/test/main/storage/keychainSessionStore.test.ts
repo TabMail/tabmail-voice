@@ -47,16 +47,12 @@ function account(stub: StubTransport): AccountModel {
   return new AccountModel(new AuthClient(stub.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: "pk", siteURL: "https://site.example.com" })), new KeychainSessionStore());
 }
 
-function signInReply(): StubTransport {
-  const stub = new StubTransport();
-  stub.enqueue(200, Fixtures.sessionJSON({ access: "access-a", refresh: "refresh-a" }));
-  return stub;
-}
+const signedInSession = () => Fixtures.session({ access: "access-a", refresh: "refresh-a" });
 
 describe("KeychainSessionStore", () => {
   test("a sign-in is there at the next launch, and a sign-out is not", async () => {
-    const model = account(signInReply());
-    await model.verify(Fixtures.email, "123456");
+    const model = account(new StubTransport());
+    model.adopt(signedInSession());
     expect(new KeychainSessionStore().load()?.accessToken).toBe("access-a");
 
     expect(() => model.signOut()).not.toThrow();
@@ -72,9 +68,9 @@ describe("KeychainSessionStore", () => {
    * so in words, not the credential library's. */
   test("a sign-in the store refuses fails and signs nothing in", async () => {
     credentials.refusesSave = true;
-    const model = account(signInReply());
+    const model = account(new StubTransport());
 
-    await expect(model.verify(Fixtures.email, "123456")).rejects.toThrow(new Error(saveFailedMessage));
+    expect(() => model.adopt(signedInSession())).toThrow(new Error(saveFailedMessage));
 
     expect(model.isSignedIn).toBe(false);
     expect(new KeychainSessionStore().load()).toBeNull();
@@ -84,8 +80,8 @@ describe("KeychainSessionStore", () => {
    * error's message), that the saved sign-in is still there, to come back at the next launch (owner,
    * 2026-09-27). */
   test("a sign-out the store refuses still signs out, and says the sign-in was kept", async () => {
-    const model = account(signInReply());
-    await model.verify(Fixtures.email, "123456");
+    const model = account(new StubTransport());
+    model.adopt(signedInSession());
     credentials.refusesDelete = true;
 
     expect(() => model.signOut()).toThrow(new Error(savedSignInKeptMessage));
