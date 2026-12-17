@@ -790,6 +790,8 @@ describe("run.mjs", () => {
     createInterface({ input: process.stdin }).on("line", (line) => {
       const { id, method, params } = JSON.parse(line);
       appendFileSync(join(dir, "requests.log"), \`\${name} \${method} \${JSON.stringify(params)}\\n\`);
+      // A browser that comes to the front partway through a page (\`front: "later"\`): once its first screen read is made.
+      if (method === "readScreen" && process.env.FAKE_FRONT === "later") writeFileSync(join(dir, "front-now"), "");
       // The Mac screen reader told which app to read as in front, before any caret is placed.
       if (method === "testBackgroundApp") return void process.stdout.write(\`\${JSON.stringify({ id, result: null })}\\n\`);
       const { browser, page, size, line: at, from, to } = state();
@@ -883,10 +885,14 @@ describe("run.mjs", () => {
     appendFileSync(join(process.env.FAKE_STATE, "open.log"), \`\${JSON.stringify(args)}\\n\`);
     spawn(args[args.indexOf("-a") + 1], args.slice(args.indexOf("--args") + 1), { detached: true, stdio: "ignore" }).unref();
   `;
-  // The Mac's \`lsappinfo\`: the app in front is another one, or with FAKE_FRONT set the first browser started.
+  // The Mac's \`lsappinfo\`: the app in front is another one, or the first browser started, with FAKE_FRONT
+  // "start" from its start, with "later" once a helper has said so.
   const lsappinfoScript = `
-    import { readdirSync } from "node:fs";
-    const front = process.env.FAKE_FRONT && readdirSync(process.env.FAKE_STATE).find((name) => name.startsWith("pid-browser-"))?.split("-").at(-1);
+    import { existsSync, readdirSync } from "node:fs";
+    import { join } from "node:path";
+    const dir = process.env.FAKE_STATE;
+    const now = process.env.FAKE_FRONT === "start" || (process.env.FAKE_FRONT === "later" && existsSync(join(dir, "front-now")));
+    const front = now && readdirSync(dir).find((name) => name.startsWith("pid-browser-"))?.split("-").at(-1);
     process.stdout.write(process.argv[2] === "front" ? "ASN:0x0-0x1:\\n" : \`"pid"=\${front ?? 1}\\n\`);
   `;
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -894,8 +900,9 @@ describe("run.mjs", () => {
   interface Started { browser: string; args: string[]; launcher: string | null; accessibility: (string | undefined)[]; userJs: string | null }
 
   /** Runs run.mjs with stand-in helpers and browsers, as on Linux, Windows (`win32`) or the Mac
-   * (`darwin`: Chrome alone, or the browsers named; `front`: the browser comes to the front). */
-  async function runDriver(platform: "linux" | "win32" | "darwin" = "linux", { browsers = ["firefox", "chrome"], front = false } = {}) {
+   * (`darwin`: Chrome alone, or the browsers named; `front`: the browser is in front from its start, or comes
+   * to the front at its page's first screen read). */
+  async function runDriver(platform: "linux" | "win32" | "darwin" = "linux", { browsers = ["firefox", "chrome"], front = undefined as "start" | "later" | undefined } = {}) {
     const root = mkdtempSync(join(tmpdir(), "voice-run-"));
     const [home, helpers, state, bin] = ["home", "helpers", "state", "bin"].map((name) => join(root, name)) as [string, string, string, string];
     for (const dir of [home, helpers, state, bin]) mkdirSync(dir);
@@ -922,7 +929,7 @@ describe("run.mjs", () => {
       "--import", `data:text/javascript,Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });`,
       join(pages, "run.mjs"), "--helpers", helpers, ...browsers.flatMap((browser) => ["--browser", `${browser}=${join(root, "browser")}`]),
       ...(windows || mac ? [] : ["--desktop-file", `chrome=${launcher}`])], {
-      env: { ...process.env, HOME: home, FAKE_STATE: state, PATH: `${bin}:${process.env.PATH ?? ""}`, ...(front ? { FAKE_FRONT: "1" } : {}) },
+      env: { ...process.env, HOME: home, FAKE_STATE: state, PATH: `${bin}:${process.env.PATH ?? ""}`, ...(front ? { FAKE_FRONT: front } : {}) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -1042,7 +1049,7 @@ describe("run.mjs", () => {
   }, 120_000);
 
   test.skipIf(process.platform === "win32")("on the Mac, stops at once when Chrome comes to the front, ending it and deleting its profile", async () => {
-    const { root, home, errors, status, browsers, helpers, devtools, requested, output, other } = await runDriver("darwin", { browsers: ["chrome"], front: true });
+    const { root, home, errors, status, browsers, helpers, devtools, requested, output, other } = await runDriver("darwin", { browsers: ["chrome"], front: "start" });
     try {
       expect(status).toBe(2);
       expect(errors).toContain("Chrome came to the front: the run stops");
@@ -1051,6 +1058,24 @@ describe("run.mjs", () => {
       expect(devtools).toEqual([]);
       expect(requested).not.toContain("readScreen");
       expect(output).toBe("");
+      await vi.waitFor(() => { expect([...browsers, ...helpers].filter(alive)).toEqual([]); }, { timeout: 10_000 });
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      other.kill();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("on the Mac, stops at once when Chrome comes to the front partway through a page, reading no further", async () => {
+    const { root, home, errors, status, browsers, helpers, devtools, requested, output, other } = await runDriver("darwin", { browsers: ["chrome"], front: "later" });
+    try {
+      expect(status).toBe(2);
+      expect(errors).toContain("Chrome came to the front: the run stops");
+      // Its page was being read when it came to the front; no later page was opened, and the page's reads never finished.
+      expect(requested).toContain("readScreen");
+      expect(devtools).toHaveLength(1);
+      expect(browsers).toHaveLength(1);
+      expect(output).not.toContain("reads as expected");
       await vi.waitFor(() => { expect([...browsers, ...helpers].filter(alive)).toEqual([]); }, { timeout: 10_000 });
       expect(readdirSync(home)).toEqual([]);
     } finally {
