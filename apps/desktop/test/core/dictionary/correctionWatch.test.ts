@@ -146,6 +146,79 @@ describe("CorrectionWatch", () => {
     expect(learned).toEqual([]);
   });
 
+  /** A dictation of paragraphs, an empty line between them, read from an editor whose text leaves its
+   * empty lines out, break and all (Chrome's rich editors on macOS: each line a block, an empty line a
+   * block with nothing in it), is found and its correction learned; so is one with several empty lines
+   * or a line of blanks between them. A field that keeps its empty lines (the other platforms) is read
+   * as it is. */
+  test("learns a correction in a field read without its empty lines", async () => {
+    const paragraphs = "Please forward the Zivora contract today.\n\nThe signed copy follows.";
+    const dropped = (text: string) => `Hello team,\n${text.replace("\n\n", "\n")}\nBest regards`;
+    const chrome = setup(dropped(paragraphs));
+    chrome.watch.watch(pid, paragraphs, none);
+    await poll();
+    chrome.field.value = dropped(paragraphs.replace("Zivora", "Xyvora"));
+    await poll();
+    await poll();
+    chrome.watch.stop();
+    expect(chrome.learned).toEqual([["Xyvora"]]);
+
+    for (const dictated of [paragraphs.replace("\n\n", "\n\n\n"), paragraphs.replace("\n\n", "\n  \n")]) {
+      const { field, learned, watch } = setup(`Hello team,\n${paragraphs.replace("\n\n", "\n")}`);
+      watch.watch(pid, dictated, none);
+      await poll();
+      field.value = `Hello team,\n${paragraphs.replace("\n\n", "\n").replace("Zivora", "Xyvora")}`;
+      await poll();
+      await poll();
+      watch.stop();
+      expect(learned).toEqual([["Xyvora"]]);
+    }
+
+    const kept = setup(`Hello team,\n${paragraphs}`);
+    kept.watch.watch(pid, paragraphs, none);
+    await poll();
+    kept.field.value = `Hello team,\n${paragraphs.replace("Zivora", "Xyvora")}`;
+    await poll();
+    await poll();
+    kept.watch.stop();
+    expect(kept.learned).toEqual([["Xyvora"]]);
+  });
+
+  /** Read without its empty lines, a correction the user undoes teaches nothing: the field back as it
+   * was holds the pasted text again. */
+  test("a correction undone in a field read without its empty lines teaches nothing", async () => {
+    const paragraphs = "Please forward the Zivora contract today.\n\nThe signed copy follows.";
+    const read = paragraphs.replace("\n\n", "\n");
+    const { field, learned, watch } = setup(read);
+    watch.watch(pid, paragraphs, none);
+    await poll();
+    field.value = read.replace("Zivora", "Xyvora");
+    await poll();
+    await poll();
+    field.value = read;
+    await poll();
+    await poll();
+    watch.stop();
+    expect(learned).toEqual([]);
+  });
+
+  /** Empty lines count as one break, never as none: two paragraphs read as one line, or one line read
+   * as two paragraphs, do not hold the pasted text, and teach nothing. */
+  test("a run of empty lines is still a line break", async () => {
+    const paragraphs = "Please forward the Zivora contract today.\n\nThe signed copy follows.";
+    const oneLine = paragraphs.replace("\n\n", " ");
+    for (const [dictated, read] of [[paragraphs, oneLine], [oneLine, paragraphs]] as const) {
+      const { field, learned, watch } = setup(read);
+      watch.watch(pid, dictated, none);
+      await poll();
+      field.value = read.replace("Zivora", "Xyvora");
+      await poll();
+      await poll();
+      watch.stop();
+      expect(learned).toEqual([]);
+    }
+  });
+
   /** A correction that has stayed for an interval is learned once the watch ends (here, the next
    * dictation's key-down), and only once. */
   test("learns a correction that stayed, when the watch ends", async () => {

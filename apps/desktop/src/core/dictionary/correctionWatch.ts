@@ -12,16 +12,20 @@ import { sleep } from "../util/timeout.js";
  * its cursor, and a row ending at one may be one the terminal wrapped. */
 const rowBreak = "\u2029";
 
-/** The ways a field may hold the pasted text, in order: as read; with the rows a terminal wrapped
- * inside a word joined (its breaks dropped); and with the rows a program wrapped at its words joined
- * by a space (each break and the blanks around it, as a full-screen program indents its next row).
- * Only the core's breaks are joined, never the user's own line breaks. (The core redacted the rows as
- * the lines the screen shows, before marking their breaks; the text joined stays on this computer, and
- * only the words learned reach the debug log.) */
-const joins: ((field: string) => string)[] = [
-  (field) => field,
-  (field) => field.replaceAll(rowBreak, ""),
-  (field) => field.replace(/[^\S\u2029]*\u2029[^\S\u2029]*/gu, " "),
+/** The ways a field may hold the pasted text, in order, each applied alike to the field and to the
+ * pasted text: as read; with the rows a terminal wrapped inside a word joined (its breaks dropped);
+ * with the rows a program wrapped at its words joined by a space (each break and the blanks around
+ * it, as a full-screen program indents its next row); and with each run of empty lines taken as one
+ * line break, as an editor's text may come without its empty lines (Chrome's rich editors on macOS
+ * leave each one out, break and all). Only the core's row breaks are joined, never the user's own
+ * line breaks: a run of them keeps one. (The core redacted the rows as the lines the screen shows,
+ * before marking their breaks; the text joined stays on this computer, and only the words learned
+ * reach the debug log.) The pasted text has no row breaks, so the terminals' joins leave it as it is. */
+const joins: ((text: string) => string)[] = [
+  (text) => text,
+  (text) => text.replaceAll(rowBreak, ""),
+  (text) => text.replace(/[^\S\u2029]*\u2029[^\S\u2029]*/gu, " "),
+  (text) => text.replace(/\n(?:[^\S\n\u2029]*\n)+/gu, "\n"),
 ];
 
 /** The focused field's reader (voice-field-reader, ADR-DESK-053). */
@@ -83,8 +87,10 @@ export class CorrectionWatch {
     const isCurrent = () => this.generation === generation;
     let before: string | null = null;
     let previous: string | null = null;
-    // How the field holds the pasted text, found with it, and every later read joined the same way.
+    // How the field holds the pasted text, found with it, and every later read and the pasted text
+    // joined the same way.
     let join = joins[0]!;
+    let expected = pasted;
     // Each read starts within `duration` of the paste, by the clock: a read that took long leaves
     // fewer reads, never a read after it. The clock is asked again on waking, as a busy app can wake
     // a poll late.
@@ -105,11 +111,12 @@ export class CorrectionWatch {
         return;
       }
       if (before === null) {
-        const found = joins.findIndex((candidate) => candidate(read).includes(pasted));
+        const found = joins.findIndex((candidate) => candidate(read).includes(candidate(pasted)));
         if (found !== -1) {
           join = joins[found]!;
+          expected = join(pasted);
           before = join(read);
-          log.debug(`CorrectionWatch: found the pasted text in the field${found === 0 ? "" : ", its wrapped rows joined"}`);
+          log.debug(`CorrectionWatch: found the pasted text in the field${["", ", its wrapped rows joined", ", its wrapped rows joined", ", each run of empty lines as one break"][found]}`);
         }
         previous = join(read);
         continue;
@@ -123,8 +130,8 @@ export class CorrectionWatch {
       // A terminal rewraps its rows after an edit that changes a word's length, so the join found
       // with the pasted text can run two words together, or split one, in a later read: while the
       // field has rows, only a word read whole on one of them is learned.
-      const words = learnedCorrections(pasted, before, field).filter((word) => !read.includes(rowBreak) || read.includes(word));
-      if ((words.length > 0 || field.includes(pasted)) && words.join("\n") !== this.pending.join("\n")) {
+      const words = learnedCorrections(expected, before, field).filter((word) => !read.includes(rowBreak) || read.includes(word));
+      if ((words.length > 0 || field.includes(expected)) && words.join("\n") !== this.pending.join("\n")) {
         this.pending = field === previous ? words : [];
       }
       previous = field;

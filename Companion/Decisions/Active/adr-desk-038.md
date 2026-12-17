@@ -646,3 +646,17 @@ amendment 2026-11-06), which made a 30 s watch last minutes and learn edits made
 have ended. Now each read starts within the duration, a slow read leaving fewer reads; the read that
 began inside it still counts when it answers, and nothing after it does. With instant reads and timers
 on time nothing changes: the same reads at the same times, and the watch ends with its last one.
+
+### Amendment 2026-12-17 (#525): a run of empty lines is one line break when the watch looks for the pasted text
+
+Chrome's rich editors on macOS (a contenteditable as Gmail's, CodeMirror as Overleaf's) give a
+field's value (`AXValue`) without its empty lines: each line is a block, an empty line a block with
+nothing in it, and the value leaves it out together with its break (measured: a 40-line
+document with 4 empty lines read with 35 breaks for 39; its text markers keep only the empty lines'
+breaks; `AXStringForRange` is not supported). A dictation of paragraphs pasted there was never found,
+so no correction after it was learned. `CorrectionWatch` now also looks for the pasted text with each
+run of empty lines (line breaks with only blanks between them) taken as one line break, applied alike
+to the pasted text and to every read, after the terminals' joins; a read holding the pasted text as
+written is still matched as written first. A run of empty lines is never read as no break, so two
+paragraphs still differ from one line. The rule is one for every platform, in the shared matching.
+The field read itself still leaves the empty lines out (the read's known limitation, #525).
