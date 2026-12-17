@@ -971,16 +971,14 @@ export const agentBubbleSymbolSize = 10;
 
 // MARK: Tips
 
-/** A tip (`DictationTip`): what it says, how long it shows and how many times, all set here
- * (owner, 2026-09-27: "the exact text and duration, or how many times we show it … at a single
- * location"). `lines` are the tooltip's `tipLineCount` lines; any `[key]` in a line is drawn as a
+/** A tip (`DictationTip`): what it says and how long it shows, all set here (owner, 2026-09-27:
+ * "the exact text and duration … at a single location"); each shows until its "Don't show again" is
+ * clicked (owner, 2026-12-17). `lines` are the tooltip's `tipLineCount` lines; any `[key]` in a line is drawn as a
  * keycap reading `key` (`[space]`, `[esc]`), except `[hotkey]`, the dictation key's.
- * `displayDuration` null: shown for as long as it applies. `maxDisplays` null: shown every time;
- * otherwise it shows until the user does what it teaches, or at most this many times. */
+ * `displayDuration` null: shown for as long as it applies. */
 export interface TipSettings {
   readonly lines: readonly string[];
   readonly displayDuration: number | null;
-  readonly maxDisplays: number | null;
 }
 
 /** Space switches to agent mode, and a triple tap shows the paste history: shown as a hold starts
@@ -989,43 +987,36 @@ export interface TipSettings {
 export const agentAndHistoryTip: TipSettings = {
   lines: ["Press [space] for agent mode,", "triple-tap [hotkey] for history"],
   displayDuration: 4_000,
-  maxDisplays: 10,
 };
 /** A double tap dictates without holding: shown once a hold passes `doubleTapTipHoldDuration`. */
 export const doubleTapTip: TipSettings = {
   lines: ["Double-tap [hotkey]", "to dictate", "without holding"],
   displayDuration: 4_000,
-  maxDisplays: 5,
 };
 /** How hands-free listening ends: shown the whole time it listens, every time (owner, 2026-09-27), in
  * two wider lines (owner, 2026-09-30: three "looks so bad"). */
 export const handsFreeTip: TipSettings = {
   lines: ["Tap [hotkey] to finish dictating,", "or tap [esc] to cancel"],
   displayDuration: null,
-  maxDisplays: null,
 };
 /** No name set for agent mode: shown as agent mode is switched on, every time until one is set (owner,
  * 2026-09-28: a neutral, inviting nag; unset is fine). */
 export const setNameTip: TipSettings = {
   lines: ["Add your name in Settings", "so agent mode knows", "which messages are yours"],
   displayDuration: 4_000,
-  maxDisplays: null,
 };
 /** What's new: agent mode keeps its requests on this computer and can look them up (ADR-DESK-061),
- * and what the user asks it to remember there too (ADR-DESK-063), shown once, ahead of the other
+ * and what the user asks it to remember there too (ADR-DESK-063), shown ahead of the other
  * tips (owner, 2026-10-03: "really punchy"), long enough to read twice. It took the place of the one
  * for memory alone (`agentMemory`), which took that of the one for long dictations (ADR-DESK-049). */
 export const agentKnowledgeBaseTip: TipSettings = {
   lines: ["New: agent mode remembers", "your requests and what you", "ask it to, on this computer"],
   displayDuration: 6_000,
-  maxDisplays: 1,
 };
-/** A Bluetooth input is slower to start, and the built-in mic can be picked instead (`bluetoothMic`):
- * shown at most three times in all (owner, 2026-12-12). */
+/** A Bluetooth input is slower to start, and the built-in mic can be picked instead (`bluetoothMic`). */
 export const bluetoothMicTip: TipSettings = {
   lines: ["Bluetooth mic: slower to start.", "Built-in mic in Settings > Dictation"],
   displayDuration: 5_000,
-  maxDisplays: 3,
 };
 /** The longest name the welcome wizard and Settings take for the user. */
 export const userNameMaxLength = 100;
@@ -1036,14 +1027,23 @@ export const doubleTapTipHoldDuration = 20_000;
  * few words around keycaps, on the overlay's glass (owner, 2026-10-09; it was dark in light and dark
  * mode alike, as macOS HUDs are). */
 export const tipFontSize = 13;
-/** A tip is at most `tipLineCount` centered lines of a few words, each `tipLineHeight` tall; its box is
- * as tall as its lines (`tipBoxHeight`), and the overlay leaves room for the tallest (`tipHeight`). */
+/** A tip is at most `tipLineCount` centered lines of a few words, each `tipLineHeight` tall, then its
+ * "Don't show again" (`tipDismiss…`); its box is as tall as those (`tipBoxHeight`), and the overlay
+ * leaves room for the tallest (`tipHeight`). */
 export const tipLineCount = 3;
 export const tipLineHeight = 18;
 export const tipLineSpacing = 1;
 export const tipVerticalPadding = 6;
+/** Each tip's own "Don't show again" (owner, 2026-12-17): a small faint button on a row under its
+ * lines; clicked, that tip never shows again. */
+export const tipDismissLabel = "Don't show again";
+export const tipDismissFontSize = 11;
+export const tipDismissHeight = 16;
+export const tipDismissSpacing = 3;
+export const tipDismissPadding = 6;
+export const tipDismissCornerRadius = 4;
 export function tipBoxHeight(lines: number): number {
-  return 2 * tipVerticalPadding + lines * tipLineHeight + (lines - 1) * tipLineSpacing;
+  return 2 * tipVerticalPadding + lines * tipLineHeight + (lines - 1) * tipLineSpacing + tipDismissSpacing + tipDismissHeight;
 }
 export const tipHeight = tipBoxHeight(tipLineCount);
 export const tipHorizontalPadding = 10;

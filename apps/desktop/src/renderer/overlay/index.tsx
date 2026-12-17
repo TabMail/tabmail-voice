@@ -462,9 +462,9 @@ function ChatBox({ frameOffset, tip, hotkey, gnomeRecordingKeys, chat, below, ma
     if (height !== undefined) void send({ type: "chatHeight", height: height + config.tipFootprint });
   }, [height]);
   useEffect(() => {
-    // Over the chat or the pill's bubbles, or not. Each move says so: the window may have been placed
-    // afresh meanwhile, letting clicks through until told.
-    const moved = (event: PointerEvent) => void send({ type: "pointerOver", over: event.target instanceof Element && event.target.closest(".chat, .bubble") !== null });
+    // Over the chat, the pill's bubbles or a tip (its "Don't show again"), or not. Each move says so:
+    // the window may have been placed afresh meanwhile, letting clicks through until told.
+    const moved = (event: PointerEvent) => void send({ type: "pointerOver", over: event.target instanceof Element && event.target.closest(".chat, .bubble, .chat-tip .tip") !== null });
     const left = () => void send({ type: "pointerOver", over: false });
     document.addEventListener("pointermove", moved);
     document.documentElement.addEventListener("pointerleave", left);
@@ -556,7 +556,7 @@ function ChatBox({ frameOffset, tip, hotkey, gnomeRecordingKeys, chat, below, ma
       </button>
     </div>
     {tip !== null && height !== undefined && (
-      <div className="chat-tip" style={{ position: "absolute", left: margin + (frameOffset?.x ?? 0) + width / 2, transform: "translateX(-50%)", ...(below ? { top: offset + (frameOffset?.top ?? 0) + height + config.tipGap } : { bottom: offset - (frameOffset?.bottom ?? 0) + height + config.tipGap }), pointerEvents: "none" }}>
+      <div className="chat-tip" style={{ position: "absolute", left: margin + (frameOffset?.x ?? 0) + width / 2, transform: "translateX(-50%)", ...(below ? { top: offset + (frameOffset?.top ?? 0) + height + config.tipGap } : { bottom: offset - (frameOffset?.bottom ?? 0) + height + config.tipGap }) }}>
         <TipTooltip tip={tip} hotkey={hotkey} gnomeRecordingKeys={gnomeRecordingKeys} pointsDown={!below} />
       </div>
     )}
@@ -1334,6 +1334,7 @@ function TipSlot({ tip, hotkey, pill, bubbles, opensUpward, gnomeRecordingKeys }
     if (tip !== null) setShown(tip);
   }, [tip]);
   const [ref, size] = useSize<HTMLDivElement>();
+  useTipHitArea(tip !== null);
   if (shown === null) return null;
   const above = tipGoesAbove(tipDetails[shown].displayDuration, opensUpward);
   const center = above ? hintCenterOver(pill, bubbles, size) : hintCenter(underBubbles(pill, bubbles), size);
@@ -1392,9 +1393,34 @@ function TipTooltip({ tip, hotkey, pointsDown, gnomeRecordingKeys }: { gnomeReco
             )}
           </div>
         ))}
+        <button
+          type="button"
+          className="tip-dismiss"
+          style={{ fontSize: config.tipDismissFontSize, height: config.tipDismissHeight, marginTop: config.tipDismissSpacing - config.tipLineSpacing, padding: `0 ${config.tipDismissPadding}px`, borderRadius: config.tipDismissCornerRadius }}
+          onClick={() => void send({ type: "dismissTip", tip })}
+        >
+          {config.tipDismissLabel}
+        </button>
       </div>
     </div>
   );
+}
+
+/** While a tip shows by the pill, the overlay takes clicks over it, for its "Don't show again": the
+ * page says when the pointer is over it (macOS, Windows; on Linux the whole overlay takes clicks
+ * meanwhile). */
+function useTipHitArea(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const moved = (event: PointerEvent) => void send({ type: "pointerOver", over: event.target instanceof Element && event.target.closest(".tip") !== null });
+    const left = () => void send({ type: "pointerOver", over: false });
+    document.addEventListener("pointermove", moved);
+    document.documentElement.addEventListener("pointerleave", left);
+    return () => {
+      document.removeEventListener("pointermove", moved);
+      document.documentElement.removeEventListener("pointerleave", left);
+    };
+  }, [active]);
 }
 
 /** A rounded box under an arrow centered on its top edge, one outline so the fill and the border run

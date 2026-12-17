@@ -4,29 +4,28 @@
 
 import * as config from "../config.js";
 import { type Hotkey, hotkeyName } from "../hotkey/bindings.js";
-import { type KeyValueStore, storedBool, storedInteger } from "../util/keyValueStore.js";
+import { type KeyValueStore, storedBool } from "../util/keyValueStore.js";
 
-/** A tip the overlay shows by the listening pill (`hintCenter`). Most behave as TipKit tips do: a
- * tip shows until the user has done what it teaches, or has seen it `maxDisplays` times, and then
- * never again. Its words, display duration and display count are in the config (`tipDetails`).
+/** A tip the overlay shows by the listening pill (`hintCenter`). Each shows every time its moment
+ * comes, until the user clicks its own "Don't show again" (`markLearned`), which ends that tip alone,
+ * for good (owner, 2026-12-17). Nothing else ends a tip: no display count, nor doing what it teaches.
+ * One tip at a time, in the order below. Its words and display duration are in the config
+ * (`tipDetails`).
  * - `agentAndHistory`: Space switches between dictation and agent mode, and a triple tap shows the
- *   paste history; shown as a hold starts listening. Learned once the history is opened (Space puts it
- *   away for that hold only).
+ *   paste history; shown as a hold starts listening (Space puts it away for that hold only).
  * - `doubleTap`: a double tap of the hotkey dictates without holding it; shown once a hold passes
  *   `config.doubleTapTipHoldDuration`.
  * - `handsFree`: how hands-free listening ends (tap the hotkey, or Escape); shown the whole time it
- *   listens, every time, but for the name tip's turn. Never learned: nothing marks it so.
+ *   listens, but for the name tip's turn.
  * - `setName`: adding a name in Settings lets agent mode tell the user's messages from others'; shown
- *   as agent mode is switched on while no name is set, every time. Never learned: a name set ends it.
- * - `agentKnowledgeBase`: what's new, once (owner, 2026-10-03: "an ordinary tooltip that shows with high
- *   priority only once"): agent mode keeps its requests on this computer and can look them up
- *   (ADR-DESK-061), and what the user asks it to remember there too (ADR-DESK-063). First in line at
- *   the next dictation; learned at launch by a user still in the welcome wizard, whose consent page
- *   says it. A new what's-new has a new id, so the count of the one before (`agentMemory`, which
- *   0.4.0 to 0.5.2 showed) never holds it back.
+ *   as agent mode is switched on while no name is set (a name set ends it).
+ * - `agentKnowledgeBase`: what's new, first in line at each dictation: agent mode keeps its requests on
+ *   this computer and can look them up (ADR-DESK-061), and what the user asks it to remember there too
+ *   (ADR-DESK-063). A new what's-new has a new id, so the click on the one before (`agentMemory`)
+ *   never holds it back.
  * - `bluetoothMic`: the input is a Bluetooth one, slower to start, and the built-in mic can be picked
  *   in Settings › Dictation (ADR-DESK-032); shown as a hold starts listening on a Bluetooth input
- *   when no other hold tip may show, at most once a launch. Learned once the user picks a mic. */
+ *   when no other hold tip may show. Picking a mic does not end it. */
 export type DictationTip = "agentAndHistory" | "doubleTap" | "handsFree" | "setName" | "agentKnowledgeBase" | "bluetoothMic";
 
 export const tipDetails: Record<DictationTip, config.TipSettings> = {
@@ -37,6 +36,11 @@ export const tipDetails: Record<DictationTip, config.TipSettings> = {
   agentKnowledgeBase: config.agentKnowledgeBaseTip,
   bluetoothMic: config.bluetoothMicTip,
 };
+
+/** Whether `value` names a tip (a command from a page names one). */
+export function isDictationTip(value: unknown): value is DictationTip {
+  return typeof value === "string" && Object.hasOwn(tipDetails, value);
+}
 
 /** One piece of a tip's line: words, or a key drawn as a keycap. */
 export type TipPart = { words: string } | { key: string };
@@ -78,33 +82,19 @@ export function tipKeycap(tip: DictationTip, hotkey: Hotkey): string | null {
   return null;
 }
 
-/** Which tips have been shown how often, and which the user has learned, kept in the app's store. */
+/** Which tips the user has asked not to see again, kept in the app's store. */
 export class TipBook {
   constructor(private readonly store: KeyValueStore) {}
 
-  /** Whether `tip` may still show. */
+  /** Whether `tip` may still show: until its "Don't show again" is clicked. */
   isEligible(tip: DictationTip): boolean {
-    if (storedBool(this.store, learnedKey(tip)) ?? false) return false;
-    const { maxDisplays } = tipDetails[tip];
-    return maxDisplays === null || this.displays(tip) < maxDisplays;
+    return !(storedBool(this.store, learnedKey(tip)) ?? false);
   }
 
-  recordDisplay(tip: DictationTip): void {
-    this.store.set(displaysKey(tip), this.displays(tip) + 1);
-  }
-
-  /** The user did what `tip` teaches: it never shows again. */
+  /** The user clicked `tip`'s "Don't show again": it never shows again. */
   markLearned(tip: DictationTip): void {
     this.store.set(learnedKey(tip), true);
   }
-
-  private displays(tip: DictationTip): number {
-    return storedInteger(this.store, displaysKey(tip)) ?? 0;
-  }
-}
-
-function displaysKey(tip: DictationTip): string {
-  return `tip.${tip}.displays`;
 }
 
 function learnedKey(tip: DictationTip): string {

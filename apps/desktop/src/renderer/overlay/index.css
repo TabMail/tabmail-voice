@@ -153,6 +153,24 @@ body {
   font-weight: 500;
 }
 
+/* A tip's "Don't show again": faint words, a disc under the pointer, as the note's x. */
+.tip-dismiss {
+  display: flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: var(--tertiary);
+  font-family: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease-out, color 0.15s ease-out;
+}
+
+.tip-dismiss:hover {
+  background: var(--hover);
+  color: var(--secondary);
+}
+
 .keycap {
   display: inline-flex;
   align-items: center;

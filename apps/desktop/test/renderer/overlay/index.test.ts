@@ -329,6 +329,35 @@ describe("overlay page", () => {
     expect(pointers()).toHaveLength(4);
   });
 
+  /** Every tip has its own "Don't show again" (owner, 2026-12-17): clicked, it names that tip. The
+   * overlay takes clicks over the tip only: each move of the pointer says whether it is over it, and
+   * once the tip is gone the pointer is no longer reported. */
+  test.each(["agentAndHistory", "bluetoothMic", "handsFree"] as const)("the %s tip's Don't show again, and the pointer over it", async (tip) => {
+    const page = await overlayPage();
+    await page.show({ ...listening, tip });
+    const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
+    const move = (target: Element | null) => target?.dispatchEvent(new Event("pointermove", { bubbles: true }));
+    const button = document.querySelector<HTMLButtonElement>(".tip .tip-dismiss");
+    expect(button?.textContent).toBe(config.tipDismissLabel);
+
+    move(button);
+    move(document.querySelector(".pill"));
+    move(document.querySelector(".tip .tip-line"));
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    expect(pointers()).toEqual([
+      { type: "pointerOver", over: true },
+      { type: "pointerOver", over: false },
+      { type: "pointerOver", over: true },
+      { type: "pointerOver", over: false },
+    ]);
+    await act(async () => button?.click());
+    expect(page.commands).toContainEqual({ type: "dismissTip", tip });
+
+    await page.show({ ...listening, tip: null });
+    move(document.querySelector(".pill"));
+    expect(pointers()).toHaveLength(4);
+  });
+
   test.each([["en-US", "EN"], ["en", "EN"], ["zh-Hant-TW", "ZH"], ["pt-BR", "PT"], ["ko-KR", "KO"]])("language %s uses compact badge %s without losing its full accessible label", async (language, badge) => {
     const page = await overlayPage();
     await page.show({ ...listening, language });
@@ -1949,6 +1978,20 @@ describe("the chat window", () => {
       { type: "chatHeight", height: height + config.tipFootprint },
       { type: "chatHeight", height: grown + 2 * config.pillBorderWidth + config.tipFootprint },
     ]);
+  });
+
+  /** A tip beside the chat window has its "Don't show again" too, and takes clicks like the chat. */
+  test("a chat tip's Don't show again", async () => {
+    const page = await overlayPage();
+    await page.show({ ...listening, mode: "agent", tools: ["compose", "answer"], chatPlacement: above, chat: chat(null), tip: "handsFree" });
+    const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
+    const button = document.querySelector<HTMLButtonElement>(".chat-tip .tip-dismiss");
+    expect(button).not.toBeNull();
+    button?.dispatchEvent(new Event("pointermove", { bubbles: true }));
+    document.querySelector(".chat-tip")?.parentElement?.dispatchEvent(new Event("pointermove", { bubbles: true }));
+    expect(pointers().slice(-2)).toEqual([{ type: "pointerOver", over: true }, { type: "pointerOver", over: false }]);
+    await act(async () => button?.click());
+    expect(page.commands).toContainEqual({ type: "dismissTip", tip: "handsFree" });
   });
 
   test.each([false, true])("toggling a chat tip leaves the chat, pill and tools in place (below: %s)", async (below) => {

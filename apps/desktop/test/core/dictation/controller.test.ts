@@ -7820,9 +7820,9 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
   describe("tips and hands-free dictation", () => {
     /** The Space and history tip shows as the pill listens; Space puts it away for that hold, and the
-     * tip shows again at the next, until the user has opened the history with a triple tap; then never
-     * again. */
-    test("the Space and history tip shows until the history is opened", async () => {
+     * tip shows again at the next, every hold, until its "Don't show again" is clicked: opening the
+     * history ends it no more (owner, 2026-12-17). */
+    test("the Space and history tip shows every hold until its Don't show again is clicked", async () => {
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 60_000;
 
@@ -7832,27 +7832,55 @@ describe("DictationController", { timeout: 20_000 }, () => {
       controller.handle("toggleMode");
       expect(controller.tip).toBeNull();
       controller.handle("cancel");
-      expect(new TipBook(tipStore).isEligible("agentAndHistory")).toBe(true);
 
-      controller.handle("start");
-      expect(await eventually(() => controller.tip === "agentAndHistory")).toBe(true);
-      controller.handle("cancel");
       controller.handle("start");
       controller.handle("finish");
       controller.handle("startHandsFree");
       controller.handle("listenHandsFree");
       controller.handle("showHistory");
+      expect(new TipBook(tipStore).isEligible("agentAndHistory")).toBe(true);
 
+      for (let hold = 0; hold < 3; hold += 1) {
+        controller.handle("start");
+        expect(await eventually(() => controller.tip === "agentAndHistory")).toBe(true);
+        controller.handle("cancel");
+      }
+
+      controller.handle("start");
+      expect(await eventually(() => controller.tip === "agentAndHistory")).toBe(true);
+      controller.dismissTip("agentAndHistory");
+      expect(controller.tip).toBeNull();
+      expect(controller.phase).toEqual(listening);
+      controller.handle("cancel");
+      expect(new TipBook(tipStore).isEligible("agentAndHistory")).toBe(false);
       controller.handle("start");
       expect(await eventually(() => controller.phase.kind === "listening" && controller.isHearing)).toBe(true);
       expect(await throughout(300, () => controller.tip === null)).toBe(true);
       controller.handle("cancel");
-      expect(new TipBook(tipStore).isEligible("agentAndHistory")).toBe(false);
     });
 
-    /** What's new (now memory, ADR-DESK-061; the tip of ADR-DESK-049) is a tip, first in line, shown once (owner,
-     * 2026-10-03: "an ordinary tooltip that shows with high priority only once"). */
-    test("the what's-new tip shows first at the next hold, once, then the hold's tips", async () => {
+    /** A tip's "Don't show again" clicked while another tip shows ends that tip alone: the one showing
+     * stays its time, and the dismissed one never comes. */
+    test("dismissing a tip that isn't showing leaves the one that is", async () => {
+      tipStore = new MemoryStore();
+      const { controller } = makeController({ capture: new CountingCapture(true) });
+      const whatsNewDuration = 300;
+      controller.tipDisplayDuration = (tip) => (tip === "agentKnowledgeBase" ? whatsNewDuration : 60_000);
+
+      controller.handle("start");
+      expect(await eventually(() => controller.tip === "agentKnowledgeBase")).toBe(true);
+      controller.dismissTip("agentAndHistory");
+      expect(controller.tip).toBe("agentKnowledgeBase");
+      expect(await eventually(() => controller.tip === null)).toBe(true);
+      expect(await throughout(300, () => controller.tip === null)).toBe(true);
+      controller.handle("cancel");
+      expect(new TipBook(tipStore).isEligible("agentKnowledgeBase")).toBe(true);
+    });
+
+    /** What's new (now memory, ADR-DESK-061; the tip of ADR-DESK-049) is a tip, first in line (owner,
+     * 2026-10-03), at every hold until its "Don't show again" is clicked (owner, 2026-12-17); clicked,
+     * the hold's next tip takes its place at once. */
+    test("the what's-new tip shows first at every hold until dismissed, then the hold's tips", async () => {
       tipStore = new MemoryStore();
       const { controller } = makeController({ capture: new CountingCapture(true) });
       const whatsNewDuration = 300;
@@ -7862,6 +7890,14 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(await eventually(() => controller.tip !== null)).toBe(true);
       expect(controller.tip).toBe("agentKnowledgeBase");
       expect(await eventually(() => controller.tip === "agentAndHistory")).toBe(true);
+      controller.handle("cancel");
+      expect(new TipBook(tipStore).isEligible("agentKnowledgeBase")).toBe(true);
+
+      controller.handle("start");
+      expect(await eventually(() => controller.tip !== null)).toBe(true);
+      expect(controller.tip).toBe("agentKnowledgeBase");
+      controller.dismissTip("agentKnowledgeBase");
+      expect(controller.tip).toBe("agentAndHistory");
       controller.handle("cancel");
       expect(new TipBook(tipStore).isEligible("agentKnowledgeBase")).toBe(false);
 
@@ -7873,7 +7909,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
     /** A user who saw the memory tip of 0.4.0 to 0.5.2 is told what's new now: the knowledge base and
      * writing style go with agent mode, which its consent page did not say (ADR-DESK-063). */
-    test("a user told of memory before is shown the what's-new tip once", async () => {
+    test("a user told of memory before is shown the what's-new tip, every hold", async () => {
       tipStore = new MemoryStore({ "tip.agentMemory.displays": 1, "tip.agentMemory.learned": true });
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 60_000;
@@ -7885,7 +7921,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       controller.handle("cancel");
       controller.handle("start");
       expect(await eventually(() => controller.tip !== null)).toBe(true);
-      expect(controller.tip).not.toBe(shown);
+      expect(controller.tip).toBe(shown);
       controller.handle("cancel");
     });
 
@@ -8022,7 +8058,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       new TipBook(tipStore).markLearned("agentAndHistory");
 
       prefs.value = { ...prefs.value, userName: "" };
-      for (let hold = 0; hold < (config.agentAndHistoryTip.maxDisplays ?? 0) + 2; hold += 1) {
+      for (let hold = 0; hold < 12; hold += 1) {
         controller.handle("start");
         expect(await eventually(() => controller.phase.kind === "listening" && controller.isHearing)).toBe(true);
         expect(controller.tip).toBeNull();
@@ -8117,7 +8153,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(controller.tip).toBeNull();
     });
 
-    /** A tip with a display duration keeps its turn: the name tip follows it, and it shows once. */
+    /** A tip with a display duration keeps its turn: the name tip follows it, and it shows once in
+     * the hold. No count of its showings is kept. */
     test("the name tip waits for a timed tip showing", async () => {
       const { controller } = makeController({ capture: new CountingCapture(true) });
       new TipBook(tipStore).markLearned("agentAndHistory");
@@ -8132,14 +8169,14 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(await throughout(doubleTapTipDuration / 2, () => controller.tip === "doubleTap")).toBe(true);
       expect(await eventually(() => controller.tip === "setName")).toBe(true);
       expect(await throughout(doubleTapTipDuration * 2, () => controller.tip === "setName")).toBe(true);
-      expect(tipStore.get("tip.doubleTap.displays")).toBe(1);
+      expect(tipStore.get("tip.doubleTap.displays")).toBeUndefined();
       controller.handle("cancel");
     });
 
     /** On a Bluetooth input (as the microphone said when it prepared), the Bluetooth tip shows as a
-     * hold listens, only when no other hold tip may show; at most once a launch, three times in all
-     * (ADR-DESK-032, owner 2026-12-12). Never on another input. */
-    test("the Bluetooth tip shows on a Bluetooth input when no other tip may, once a launch, three times in all", async () => {
+     * hold listens, only when no other hold tip may show (ADR-DESK-032), at every hold and every
+     * launch, until its "Don't show again" is clicked (owner, 2026-12-17). Never on another input. */
+    test("the Bluetooth tip shows on a Bluetooth input when no other tip may, every hold until dismissed", async () => {
       input.bluetooth = true;
       const first = makeController({ capture: new CountingCapture(true) }).controller;
       first.tipDisplayDuration = () => 60_000;
@@ -8149,27 +8186,27 @@ describe("DictationController", { timeout: 20_000 }, () => {
       first.handle("cancel");
 
       new TipBook(tipStore).markLearned("agentAndHistory");
-      first.handle("start");
-      expect(await eventually(() => first.tip !== null)).toBe(true);
-      expect(first.tip).toBe("bluetoothMic");
+      for (let hold = 0; hold < 4; hold += 1) {
+        first.handle("start");
+        expect(await eventually(() => first.tip !== null)).toBe(true);
+        expect(first.tip).toBe("bluetoothMic");
+        first.handle("cancel");
+      }
       expect(tipDetails.bluetoothMic.lines).toEqual(["Bluetooth mic: slower to start.", "Built-in mic in Settings > Dictation"]);
-      first.handle("cancel");
-      first.handle("start");
-      expect(await eventually(() => first.phase.kind === "listening" && first.isHearing)).toBe(true);
-      expect(await throughout(300, () => first.tip === null)).toBe(true);
-      first.handle("cancel");
 
-      // Each launch shows it once more, up to three in all.
-      for (let launch = 2; launch <= (config.bluetoothMicTip.maxDisplays ?? 0) + 1; launch += 1) {
-        const controller = makeController({ capture: new CountingCapture(true) }).controller;
+      // A later launch shows it again, until it is dismissed; then no launch does.
+      const second = makeController({ capture: new CountingCapture(true) }).controller;
+      second.tipDisplayDuration = () => 60_000;
+      second.handle("start");
+      expect(await eventually(() => second.tip === "bluetoothMic")).toBe(true);
+      second.dismissTip("bluetoothMic");
+      expect(second.tip).toBeNull();
+      second.handle("cancel");
+      for (const controller of [second, makeController({ capture: new CountingCapture(true) }).controller]) {
         controller.tipDisplayDuration = () => 60_000;
         controller.handle("start");
         expect(await eventually(() => controller.phase.kind === "listening" && controller.isHearing)).toBe(true);
-        if (launch <= (config.bluetoothMicTip.maxDisplays ?? 0)) {
-          expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
-        } else {
-          expect(await throughout(300, () => controller.tip === null)).toBe(true);
-        }
+        expect(await throughout(300, () => controller.tip === null)).toBe(true);
         controller.handle("cancel");
       }
 
@@ -8194,12 +8231,15 @@ describe("DictationController", { timeout: 20_000 }, () => {
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 150;
 
+      const seen = new Set<string | null>();
+      controller.observe(() => seen.add(controller.tip));
+
       controller.handle("start");
       expect(await eventually(() => controller.tip === other)).toBe(true);
       expect(await eventually(() => controller.tip === null)).toBe(true);
       expect(await throughout(300, () => controller.tip === null)).toBe(true);
       controller.handle("cancel");
-      expect(tipStore.get("tip.bluetoothMic.displays")).toBeUndefined();
+      expect(seen.has("bluetoothMic")).toBe(false);
     });
 
     /** A double tap whose second press is still down once a tap is over is a hold, with the hold's
@@ -8220,13 +8260,15 @@ describe("DictationController", { timeout: 20_000 }, () => {
         controller.handle("startHandsFree");
         capture.hear();
       };
+      const seen = new Set<string | null>();
+      controller.observe(() => seen.add(controller.tip));
 
       secondPress();
       controller.handle("listenHandsFree");
       expect(await eventually(() => controller.tip === "handsFree")).toBe(true);
       expect(await throughout(config.minimumHoldDuration * 3, () => controller.tip === "handsFree")).toBe(true);
       controller.handle("cancel");
-      expect(tipStore.get("tip.bluetoothMic.displays")).toBeUndefined();
+      expect(seen.has("bluetoothMic")).toBe(false);
 
       secondPress();
       expect(await eventually(() => controller.tip === "bluetoothMic")).toBe(true);
@@ -8317,7 +8359,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
 
     /** A double tap listens at once, with no hold to wait for, until the hotkey is tapped again: then
-     * it is transcribed, cleaned up and pasted like a hold. The double-tap tip is learned. */
+     * it is transcribed, cleaned up and pasted like a hold. The double-tap tip, unasked for, does not
+     * show; a double tap does not end it (only its "Don't show again" does, owner 2026-12-17). */
     test("a hands-free dictation listens at once until finished", async () => {
       transcription.enqueue(200, cleanedReply);
       const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -8327,7 +8370,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       controller.handle("startHandsFree");
       controller.handle("listenHandsFree");
       expect(controller.phase).toEqual(listening);
-      expect(new TipBook(tipStore).isEligible("doubleTap")).toBe(false);
+      expect(new TipBook(tipStore).isEligible("doubleTap")).toBe(true);
       expect(await throughout(400, () => controller.phase.kind === "listening" && controller.tip !== "doubleTap")).toBe(true);
       controller.handle("finish");
 
@@ -8348,7 +8391,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
       expect(controller.phase).toEqual(listening);
       expect(capture.starts).toBe(1);
-      expect(new TipBook(tipStore).isEligible("doubleTap")).toBe(false);
+      expect(new TipBook(tipStore).isEligible("doubleTap")).toBe(true);
       expect(await throughout(config.doubleTapWindow * 2, () => controller.phase.kind === "listening" && capture.stops === 0)).toBe(true);
       controller.handle("cancel");
     });
@@ -8601,8 +8644,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     test("the hands-free tip shows the whole time, every time", async () => {
       expect(tipDetails.handsFree.displayDuration).toBeNull();
       const longestTimedTip = Math.max(...Object.values(tipDetails).map((details) => details.displayDuration ?? 0));
-      const book = new TipBook(tipStore);
-      for (let index = 0; index < (config.agentAndHistoryTip.maxDisplays ?? 0) + 5; index += 1) book.recordDisplay("handsFree");
+      tipStore.set("tip.handsFree.displays", 1_000);
       const { controller } = makeController({ capture: new CountingCapture(true) });
 
       for (let round = 0; round < 3; round += 1) {

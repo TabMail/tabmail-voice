@@ -113,3 +113,18 @@ lines, it looks so bad. It should just be in two lines."
 - A tip has at most `tipLineCount` lines; its box is as tall as its own (`tipBoxHeight`), and the
   overlay still leaves room for the tallest (`tipHeight`).
 
+**Amendment 2026-12-17 (owner): every tip has its own "Don't show again".** A tip shows every time its
+moment comes (each hold, in the turn order above), until the user clicks the "Don't show again" under
+its lines; that click is the only thing that ends a tip, recorded per tip (`tip.<name>.learned`).
+Nothing else does: there is no display maximum (`TipSettings.maxDisplays` is gone, and the counts
+earlier versions kept in the store are ignored), switching the mode, a double tap, opening the history,
+the welcome wizard and a microphone pick end no tip. Why: tips were used up before they were read (the
+Bluetooth tip, learned by any microphone pick, never showed to a user dictating through a headset).
+- The overlay stays click-through except over a tip: the page reports the pointer over the tip
+  (`ChatHitTest` "pointer", macOS and Windows) as it does for the note for a text not pasted, and the
+  overlay takes clicks there only. On Linux ("frame") the whole overlay frame takes clicks while a tip
+  shows by the pill: a click on the empty part of the frame around a tip is lost meanwhile, the same
+  trade-off the note makes. A tip beside the chat window takes clicks with the chat.
+- A tip dismissed while it shows goes at once, and the hold's next due tip takes its place, as when a
+  tip's time is up; dismissing a tip that isn't showing leaves the one that is.
+- `tipBoxHeight` now counts the button's row, so `tipHeight` and `tipFootprint` grow with it.

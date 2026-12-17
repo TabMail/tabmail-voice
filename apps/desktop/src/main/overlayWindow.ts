@@ -80,6 +80,8 @@ export class OverlayWindowController {
   private takesClicks = false;
   /** The note for a text not pasted shows, and copies it when clicked (ADR-DESK-042). */
   private note = false;
+  /** A tip shows by the pill, its "Don't show again" to click (ADR-DESK-021, amendment 2026-12-17). */
+  private tip = false;
   private measuredChatHeight: number | null = null;
   /** The overlay was placed afresh: its view's state changed. */
   onPlace: (() => void) | undefined;
@@ -275,8 +277,18 @@ export class OverlayWindowController {
   /** The pointer went over the chat window or the note, or off it (`ChatHitTest`): the overlay takes
    * clicks only over it, letting the rest through to the app under it. */
   pointerOver(over: boolean): void {
-    if ((this.chat === null && !this.note) || this.chatShrinkTimer !== null || this.chatHitTest !== "pointer") return;
+    if ((this.chat === null && !this.note && !this.tip) || this.chatShrinkTimer !== null || this.chatHitTest !== "pointer") return;
     this.takeClicks(over);
+  }
+
+  /** A tip shows by the pill, or went. While it shows the overlay takes clicks over it, for its
+   * "Don't show again", once the page says the pointer is there; or over its whole frame
+   * (`ChatHitTest` "frame"). The chat window and the note keep their own clicks. */
+  tipShown(shown: boolean): void {
+    if (shown === this.tip) return;
+    this.tip = shown;
+    if (this.chat !== null || this.note) return;
+    this.takeClicks(shown && this.chatHitTest === "frame");
   }
 
   private takeClicks(over: boolean): void {

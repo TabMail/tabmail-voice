@@ -1228,6 +1228,64 @@ describe("OverlayWindowController", () => {
     expect(overlay.ignoresMouse()).toBe(true);
   });
 
+  /** A tip by the pill takes clicks, for its "Don't show again", where the pointer is over it (macOS,
+   * Windows), the rest of the overlay letting them through; once it goes, nothing takes clicks, and a
+   * tip told again (a state push) changes nothing (ADR-DESK-021, amendment 2026-12-17). */
+  test("a tip takes clicks only under the pointer, until it goes", () => {
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => null);
+    controller.update({ kind: "listening" });
+    // No tip: the pointer over the overlay takes no clicks.
+    controller.pointerOver(true);
+    expect(overlay.ignoresMouse()).toBe(true);
+
+    controller.tipShown(true);
+    expect(overlay.ignoresMouse()).toBe(true);
+    expect(overlay.forwardsMouse()).toBe(true);
+    controller.pointerOver(true);
+    expect(overlay.ignoresMouse()).toBe(false);
+    controller.tipShown(true);
+    expect(overlay.ignoresMouse()).toBe(false);
+    controller.pointerOver(false);
+    expect(overlay.ignoresMouse()).toBe(true);
+    expect(overlay.forwardsMouse()).toBe(true);
+
+    controller.pointerOver(true);
+    controller.tipShown(false);
+    expect(overlay.ignoresMouse()).toBe(true);
+    expect(overlay.forwardsMouse()).toBe(true);
+    controller.pointerOver(true);
+    expect(overlay.ignoresMouse()).toBe(true);
+  });
+
+  /** Where the page can't say where the pointer is (Linux), the whole overlay takes clicks while a tip
+   * shows, and lets them through again once it goes. */
+  test("over its whole frame, a tip takes clicks while it shows", () => {
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => null, undefined, undefined, "frame");
+    controller.update({ kind: "listening" });
+    expect(overlay.ignoresMouse()).toBe(true);
+    controller.tipShown(true);
+    expect(overlay.ignoresMouse()).toBe(false);
+    controller.pointerOver(false);
+    expect(overlay.ignoresMouse()).toBe(false);
+    controller.tipShown(false);
+    expect(overlay.ignoresMouse()).toBe(true);
+  });
+
+  /** The note keeps its own clicks: a tip going while it shows leaves the pointer over the note
+   * taking them. */
+  test("a tip going leaves the note's clicks as they are", () => {
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => null);
+    controller.tipShown(true);
+    controller.update({ kind: "notPasted", message: "Click to copy.", text: "Hello there." });
+    controller.pointerOver(true);
+    expect(overlay.ignoresMouse()).toBe(false);
+    controller.tipShown(false);
+    expect(overlay.ignoresMouse()).toBe(false);
+  });
+
   /** A caret known only after the chat window opened (a later hold's) doesn't move it back to where
    * the pill would be. */
   test("a caret known after the chat opened leaves it where it opened", async () => {

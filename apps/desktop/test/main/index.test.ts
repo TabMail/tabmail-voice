@@ -84,8 +84,8 @@ const app = vi.hoisted(() => ({
   historyClosed: null as ((focused: boolean) => void) | null,
   audioCommands: [] as unknown[],
   placementAreas: [] as (Rect | null | undefined)[],
-  overlay: null as { caret: () => Rect | null; opensUpward: boolean; bubblesFitUnder: boolean; chatPlacement: object | null; onPlace: (() => void) | undefined; updates: [string, boolean][]; heights: number[]; pointers: boolean[]; drags: unknown[]; isTakingClicks: boolean; hitTest?: string } | null,
-  controller: null as { connectors: string[]; recentBubbles: string[]; runningBubble: string | null; chat: object | null; onChatChange: ((isOpen: boolean) => void) | undefined; onPhaseChange: ((phase: { kind: string }) => void) | undefined; onNothingListening: (() => void) | undefined; onShowHistory: (() => void) | undefined; calls: string[]; phase: object } | null,
+  overlay: null as { caret: () => Rect | null; opensUpward: boolean; bubblesFitUnder: boolean; chatPlacement: object | null; onPlace: (() => void) | undefined; updates: [string, boolean][]; heights: number[]; pointers: boolean[]; tips: boolean[]; drags: unknown[]; isTakingClicks: boolean; hitTest?: string } | null,
+  controller: null as { connectors: string[]; recentBubbles: string[]; runningBubble: string | null; chat: object | null; onChatChange: ((isOpen: boolean) => void) | undefined; onPhaseChange: ((phase: { kind: string }) => void) | undefined; onNothingListening: (() => void) | undefined; onShowHistory: (() => void) | undefined; calls: string[]; phase: object; tip: string | null; observers: (() => void)[] } | null,
   stored: new Map<string, unknown>(),
   /** Every file a store was opened on, by path, with its values (the preferences file's are `stored`). */
   files: new Map<string, Map<string, unknown>>(),
@@ -550,6 +550,9 @@ vi.mock("../../src/core/dictation/controller.js", async (importOriginal) => ({
     dismissNotPasted() {
       this.calls.push("dismissNotPasted");
     }
+    dismissTip(tip: string) {
+      this.calls.push(`dismissTip ${tip}`);
+    }
     closeChat() {
       this.calls.push("closeChat");
     }
@@ -567,10 +570,12 @@ vi.mock("../../src/core/dictation/controller.js", async (importOriginal) => ({
     runningBubble: string | null = null;
     level = 0;
     language = null;
-    tip = null;
+    tip: string | null = null;
     settings = { hotkey: "function" };
     emailAppPath = null;
-    observe() {
+    readonly observers: (() => void)[] = [];
+    observe(observer: () => void) {
+      this.observers.push(observer);
       return () => {};
     }
     prewarm() {
@@ -609,6 +614,10 @@ vi.mock("../../src/main/overlayWindow.js", async (importOriginal) => ({
     }
     pointerOver(over: boolean) {
       this.pointers.push(over);
+    }
+    readonly tips: boolean[] = [];
+    tipShown(shown: boolean) {
+      this.tips.push(shown);
     }
     readonly drags: unknown[] = [];
     startChatDrag() {
@@ -998,7 +1007,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(await send({ type: "setMicrophone", id: "AppleUSBAudioEngine:Other:2" })).toEqual({ error: null });
     expect(state().microphone).toBeNull();
     expect(restarts()).toBe(0);
-    // No pick taken, no Bluetooth tip learned; a pick of a listed device ends that tip (ADR-DESK-032).
+    // No pick ends the Bluetooth tip, a refused one nor a taken one (owner, 2026-12-17).
     expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
 
     // The pick is stored before the helper restarts: the fresh helper's prepare (its `onStart`) reads it.
@@ -1009,7 +1018,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       restart();
     };
     expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
-    expect(app.stored.get("tip.bluetoothMic.learned")).toBe(true);
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
     expect(storedAtRestart).toEqual(["00-11-22-33-44-55:input"]);
     expect(state().microphone).toEqual({ id: "00-11-22-33-44-55:input", name: "Headphones" });
     expect(app.stored.get("microphone")).toBe("00-11-22-33-44-55:input");
@@ -1064,7 +1073,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
   /** Each prepare's answer says whether the input the next dictation opens is a Bluetooth one, the
    * Bluetooth tip's cue (ADR-DESK-032); an answer without the flag changes nothing. Picking a mic in Settings, the System setting too, ends the Bluetooth tip for good. */
-  test.each(["darwin", "win32", "linux"] as const)("on %s each prepare says whether the input is Bluetooth, and a pick ends the Bluetooth tip", async (platform) => {
+  test.each(["darwin", "win32", "linux"] as const)("on %s each prepare says whether the input is Bluetooth, and no pick ends the Bluetooth tip", async (platform) => {
     await launch(platform);
     const microphone = app.helpers.get("voice-microphone");
     const inputIsBluetooth = app.inputIsBluetooth;
@@ -1089,7 +1098,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
     expect(await send({ type: "setMicrophone", id: null })).toEqual({ error: null });
-    expect(app.stored.get("tip.bluetoothMic.learned")).toBe(true);
+    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
   });
 
   /** Where `voice-microphone` cannot list its devices (its list fails), Settings shows no picker,
@@ -1962,6 +1971,32 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await send({ type: "dismissNotPasted" });
 
     expect(app.controller?.calls).toEqual(["copyNotPasted", "dismissNotPasted"]);
+  });
+
+  /** A tip's "Don't show again" reaches the controller, for the tip it names; a name that is no tip's
+   * is refused. While a tip shows by the pill (not in the chat window, which keeps its own clicks), the
+   * overlay takes clicks over it (ADR-DESK-021, amendment 2026-12-17). */
+  test("a tip's Don't show again, and its clicks", async () => {
+    await launch("darwin");
+    const controller = app.controller!;
+
+    expect(await send({ type: "dismissTip", tip: "doubleTap" })).toEqual({ error: null });
+    expect(await send({ type: "dismissTip", tip: "agentMemory" } as never)).toEqual({ error: expect.any(String) });
+    expect(controller.calls).toEqual(["dismissTip doubleTap"]);
+
+    const told = () => {
+      for (const observer of controller.observers) observer();
+      return app.overlay!.tips.at(-1);
+    };
+    expect(told()).toBe(false);
+    controller.tip = "bluetoothMic";
+    expect(told()).toBe(true);
+    controller.chat = {};
+    expect(told()).toBe(false);
+    controller.chat = null;
+    expect(told()).toBe(true);
+    controller.tip = null;
+    expect(told()).toBe(false);
   });
 
   /** The note for a text not pasted reaches the overlay's page with the whole text it shows and a
@@ -3201,6 +3236,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       { type: "setMemorySizeLimit", value: config.memorySizeLimitChoices.find((value) => value !== config.memorySizeLimitDefault) ?? 0 },
       { type: "setConsent", value: true },
       { type: "welcomeNext" },
+      { type: "dismissTip", tip: "doubleTap" },
     ]) {
       expect(await send(command), command.type).toEqual({ error: unsavedBecauseOf("settings") });
     }
@@ -3457,17 +3493,14 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await vi.waitFor(() => expect(app.memory?.stops).toBe(1));
   });
 
-  /** ADR-DESK-061 (ADR-DESK-049's tip): what's new about memory is a tip shown once at a dictation, to a user
-   * who set the app up before; one still in the welcome wizard reads it on the consent page, and
-   * never gets the tip. Nothing is shown at launch. */
-  test.each([
-    { finishedWelcome: true, tipShows: true },
-    { finishedWelcome: false, tipShows: false },
-  ])("set up before: $finishedWelcome; the what's-new tip may show: $tipShows", async ({ finishedWelcome, tipShows }) => {
+  /** ADR-DESK-061 (ADR-DESK-049's tip): what's new is a tip shown at a dictation until its "Don't show
+   * again" is clicked, to every user: the welcome wizard ends no tip (owner, 2026-12-17). Nothing is
+   * shown at launch. */
+  test.each([true, false])("set up before: %s; the what's-new tip may show", async (finishedWelcome) => {
     app.stored.set("hasFinishedWelcome", finishedWelcome);
     await launch("darwin");
     expect(app.dialogs).toEqual([]);
-    expect(app.stored.get("tip.agentKnowledgeBase.learned") === true).toBe(!tipShows);
+    expect(app.stored.get("tip.agentKnowledgeBase.learned")).toBeUndefined();
   });
 
   /** Each way a user opens a window opens the one it names: the tray's Settings and Welcome Guide,
@@ -3889,8 +3922,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.trayState?.().hasConsented).toBe(false);
     expect(app.trayState?.().fileProblems).toEqual([]);
     expect(app.trayUpdates).toBeGreaterThan(trayUpdates);
-    // As at a first launch, the wizard's consent page says what's new: the tip that would is learned.
-    expect(app.stored.get("tip.agentKnowledgeBase.learned")).toBe(true);
+    // The welcome wizard ends no tip: only its own "Don't show again" does.
+    expect(app.stored.get("tip.agentKnowledgeBase.learned")).toBeUndefined();
     // Settings shows the defaults, and the hotkey the session had changed is the default key again.
     expect(pushed).toContainEqual([]);
     expect(state().hotkey).toBe(defaultHotkey);
