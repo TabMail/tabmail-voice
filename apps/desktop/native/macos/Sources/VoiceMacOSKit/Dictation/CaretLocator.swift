@@ -10,7 +10,8 @@ import VoiceHelperSupport
 /// overlay can appear there: the text cursor (caret) if the app exposes it, otherwise the focused
 /// text field.
 enum CaretLocator {
-    /// The anchor's screen rect in Cocoa coordinates (bottom-left origin), or nil when the app
+    /// The anchor's screen rect in Accessibility's global coordinates (top-left origin at the
+    /// primary display, the window server's too), or nil when the app
     /// exposes neither a caret nor a field-sized focused element (then the caller uses the mouse
     /// pointer). Blocking cross-process Accessibility calls, each bounded by
     /// `HelperConfig.caretLookupTimeout`: call off the main thread. How long it took is logged, to
@@ -36,7 +37,6 @@ enum CaretLocator {
         AXUIElementSetMessagingTimeout(element, HelperConfig.caretLookupTimeout)
         HelperLog.debug("CaretLocator: app \(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "?")")
         let screens = currentScreens()
-        guard let primaryHeight = screens.first?.height else { return nil }
 
         // Text markers first: Chromium/Electron and WebKit keep them current as the caret moves,
         // while their index-based range answers can go stale or empty after typing.
@@ -45,17 +45,16 @@ enum CaretLocator {
                 HelperLog.debug("CaretLocator: \(source): none")
                 continue
             }
-            let rect = caretEdge(of: cocoaRect(fromAccessibility: caret, primaryScreenHeight: primaryHeight))
+            let rect = caretEdge(of: caret)
             HelperLog.debug("CaretLocator: \(source): \(caret) (screen \(rect))")
             if isPlausible(rect, screens: screens) { return rect }
             HelperLog.debug("CaretLocator: \(source): ignoring an implausible rect")
         }
-        if let frame = frame(of: element) {
-            let rect = cocoaRect(fromAccessibility: frame, primaryScreenHeight: primaryHeight)
+        if let rect = frame(of: element) {
             // At its leading edge, where the caret of an empty field is (Chromium gives an empty
             // search, To or Subject field no caret box), not mid-field.
             if rect.height <= HelperConfig.focusedElementMaxAnchorHeight, isPlausible(rect, screens: screens) {
-                HelperLog.debug("CaretLocator: no caret; anchoring to the focused field's leading edge \(frame)")
+                HelperLog.debug("CaretLocator: no caret; anchoring to the focused field's leading edge \(rect)")
                 return caretEdge(of: rect)
             }
         }
@@ -294,32 +293,17 @@ enum CaretLocator {
         return CGRect(origin: origin, size: extent)
     }
 
-    /// Accessibility rects are top-left-origin relative to the primary screen; AppKit's are
-    /// bottom-left-origin.
-    /// The displays' frames in Cocoa coordinates, the primary display first, read from the window
-    /// server on every call. Never `NSScreen.screens` in a helper: AppKit refreshes that list only
-    /// through an `NSApplication`, which the helpers do not run, so after a display was connected,
-    /// disconnected or rearranged it kept the old layout until the helper restarted, and every caret
-    /// then converted to an off-screen rect and was dropped as implausible.
+    /// The active displays' bounds in the window server's global coordinates, the space
+    /// Accessibility rects are in, read on every call. Never `NSScreen.screens` in a helper: AppKit
+    /// refreshes that list only through an `NSApplication`, which the helpers do not run, so after a
+    /// display was connected, disconnected or rearranged it kept the old layout until the helper
+    /// restarted, and every caret then looked off-screen and was dropped as implausible.
     static func currentScreens() -> [CGRect] {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
         var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return [] }
-        let active = displays.prefix(Int(count))
-        let main = CGMainDisplayID()
-        return cocoaFrames(ofDisplays: (active.filter { $0 == main } + active.filter { $0 != main }).map(CGDisplayBounds))
-    }
-
-    /// Display bounds in the window server's global coordinates (top-left origin, the primary display
-    /// first) as Cocoa frames, the shape `NSScreen.frame` has.
-    static func cocoaFrames(ofDisplays bounds: [CGRect]) -> [CGRect] {
-        guard let primaryHeight = bounds.first?.height else { return [] }
-        return bounds.map { cocoaRect(fromAccessibility: $0, primaryScreenHeight: primaryHeight) }
-    }
-
-    static func cocoaRect(fromAccessibility rect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
-        CGRect(x: rect.minX, y: primaryScreenHeight - rect.maxY, width: rect.width, height: rect.height)
+        return displays.prefix(Int(count)).map(CGDisplayBounds)
     }
 
     static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

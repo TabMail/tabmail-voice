@@ -10,16 +10,6 @@ import Testing
 struct CaretLocatorTests {
     private let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
 
-    /// Accessibility reports top-left-origin rects; the overlay is placed in bottom-left-origin
-    /// screen space. A caret 100 pt below the top of an 800 pt screen sits 700 pt above the bottom.
-    @Test func flipsAccessibilityRectsIntoScreenCoordinates() {
-        let caret = CaretLocator.cocoaRect(
-            fromAccessibility: CGRect(x: 50, y: 80, width: 1, height: 20),
-            primaryScreenHeight: 800
-        )
-        #expect(caret == CGRect(x: 50, y: 700, width: 1, height: 20))
-    }
-
     /// Chromium at the start of a field and terminals at a wrapped line return the line's box;
     /// the overlay must anchor at its leading edge, not its middle. Real carets pass through.
     @Test func aLineBoxAnchorsAtItsLeadingEdge() {
@@ -109,31 +99,21 @@ struct CaretLocatorTests {
 /// The displays a caret is checked against are the current ones, never a list kept from when the
 /// helper started: after a display change that list put every caret off-screen until a restart.
 struct CaretLocatorScreenTests {
-    /// The window server's top-left display bounds become Cocoa frames against the primary display:
-    /// a 1440 pt external display above a 982 pt built-in one sits at y 982.
-    @Test func displayBoundsBecomeCocoaFramesAgainstThePrimaryDisplay() {
-        let frames = CaretLocator.cocoaFrames(ofDisplays: [CGRect(x: 0, y: 0, width: 1512, height: 982),
-                                                          CGRect(x: 0, y: -1440, width: 2560, height: 1440)])
-        #expect(frames == [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 0, y: 982, width: 2560, height: 1440)])
-        #expect(CaretLocator.cocoaFrames(ofDisplays: []).isEmpty)
-    }
-
-    /// A caret low on a 1440 pt primary display is on screen when checked against that display, and
-    /// was dropped when checked against the 982 pt layout the helper started with.
+    /// A caret low on a 1440 pt display is on screen against that layout, and was dropped against
+    /// the 982 pt layout the helper started with.
     @Test func aCaretIsCheckedAgainstTheLayoutItIsIn() {
         let caret = CGRect(x: 1227, y: 1142, width: 2, height: 19)
-        let now = CaretLocator.cocoaFrames(ofDisplays: [CGRect(x: 0, y: 0, width: 2560, height: 1440)])
-        #expect(CaretLocator.isPlausible(CaretLocator.cocoaRect(fromAccessibility: caret, primaryScreenHeight: now[0].height), screens: now))
-        let before = CaretLocator.cocoaFrames(ofDisplays: [CGRect(x: 0, y: 0, width: 1512, height: 982)])
-        #expect(!CaretLocator.isPlausible(CaretLocator.cocoaRect(fromAccessibility: caret, primaryScreenHeight: before[0].height), screens: before))
+        #expect(CaretLocator.isPlausible(caret, screens: [CGRect(x: 0, y: 0, width: 2560, height: 1440)]))
+        #expect(!CaretLocator.isPlausible(caret, screens: [CGRect(x: 0, y: 0, width: 1512, height: 982)]))
     }
 
-    /// In a fresh process AppKit's list is still current, so the two must agree: same frames, primary first.
-    @Test func currentScreensMatchAppKitInAFreshProcess() {
+    /// In a fresh process AppKit's list is still current, so the window server's displays must be
+    /// the same ones: AppKit's bottom-left frames flipped against its primary display.
+    @Test func currentScreensMatchAppKitInAFreshProcess() throws {
         let appKit = NSScreen.screens.map(\.frame)
-        let current = CaretLocator.currentScreens()
-        #expect(current.first == appKit.first)
-        #expect(Set(current.map(NSStringFromRect)) == Set(appKit.map(NSStringFromRect)))
+        let primaryHeight = try #require(appKit.first?.height, "no display to compare against")
+        let flipped = appKit.map { CGRect(x: $0.minX, y: primaryHeight - $0.maxY, width: $0.width, height: $0.height) }
+        #expect(Set(CaretLocator.currentScreens().map(NSStringFromRect)) == Set(flipped.map(NSStringFromRect)))
     }
 
     /// No helper reads `NSScreen`: without an NSApplication its list never follows a display change.
