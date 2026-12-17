@@ -61,6 +61,18 @@ struct InputDevicesTests {
         #expect(devices[1] == .object(["id": .string("00-11-22-33-44-55:input"), "name": .string("Headset"), "bluetooth": .bool(true)]))
     }
 
+    /// The aggregate an audio engine makes for its process (`CADefaultDeviceAggregate-<pid>-<n>`, seen in
+    /// Settings next to real microphones) is never offered, by its UID or its name. The user's own
+    /// aggregates and real microphones stay, including one whose name merely mentions the prefix.
+    @Test func aProcessesOwnAggregateIsNotOffered() {
+        #expect(InputDevices.isProcessAggregate(uid: "CADefaultDeviceAggregate-27265-0", name: "CADefaultDeviceAggregate-27265-0"))
+        #expect(InputDevices.isProcessAggregate(uid: "~:AMS2_Aggregate:0", name: "CADefaultDeviceAggregate-27265-0"))
+        #expect(InputDevices.isProcessAggregate(uid: "CADefaultDeviceAggregate-81-1", name: "Aggregate Device"))
+        #expect(!InputDevices.isProcessAggregate(uid: "~:AMS2_Aggregate:0", name: "Aggregate Device"))
+        #expect(!InputDevices.isProcessAggregate(uid: builtIn.uid, name: builtIn.name))
+        #expect(!InputDevices.isProcessAggregate(uid: usb.uid, name: "Studio CADefaultDeviceAggregate- mic"))
+    }
+
     /// The listing Core Audio gives on this machine: every device has a UID and a name; listing
     /// needs no microphone permission and opens no device.
     @Test func thisMachinesDevicesEachHaveAUIDAndAName() {

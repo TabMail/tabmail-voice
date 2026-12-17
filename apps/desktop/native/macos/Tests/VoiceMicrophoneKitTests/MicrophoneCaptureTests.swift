@@ -199,6 +199,16 @@ struct MicrophoneCaptureSourceTests {
         #expect(service.contains("onEnd: ending(after: chunkQueue, end: end)"))
     }
 
+    /// The device list, which Settings offers and a pick is looked up in, leaves out a process's own
+    /// aggregate (`InputDevices.isProcessAggregate`, tested on its own in `InputDevicesTests`) before
+    /// it lists a device.
+    @Test func theListLeavesOutAProcesssOwnAggregate() throws {
+        let all = try body(of: "static func all() -> [InputDevice] {", in: code("InputDevices.swift"))
+        let guarded = try #require(all.range(of: "guard !isProcessAggregate(uid: uid, name: name) else { return nil }"))
+        let listed = try #require(all.range(of: "return InputDevice("))
+        #expect(guarded.upperBound <= listed.lowerBound)
+    }
+
     /// The device the app names reaches the engine: each request's checked device is passed on,
     /// both a prepare and a start resolve it among the connected devices, and an engine for a
     /// picked device is bound to it before its format is read. The engine cannot run without a

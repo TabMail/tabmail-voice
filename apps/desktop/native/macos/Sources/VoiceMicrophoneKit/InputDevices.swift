@@ -24,7 +24,8 @@ struct InputDevice: Equatable {
 /// device the app names when it is connected, else the system default input (System Settings ›
 /// Sound › Input). The app names none for "System setting".
 enum InputDevices {
-    /// Every device with an input stream that Core Audio does not hide, in its order.
+    /// Every device with an input stream that Core Audio does not hide, in its order, less the
+    /// aggregate an audio engine makes for its process (`isProcessAggregate`).
     static func all() -> [InputDevice] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -37,8 +38,22 @@ enum InputDevices {
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return [] }
         return ids.prefix(Int(size) / MemoryLayout<AudioDeviceID>.size).compactMap { id in
             guard hasInput(id), !isHidden(id), let uid = string(kAudioDevicePropertyDeviceUID, of: id) else { return nil }
-            return InputDevice(id: id, uid: uid, name: string(kAudioObjectPropertyName, of: id) ?? uid, transport: transport(of: id))
+            let name = string(kAudioObjectPropertyName, of: id) ?? uid
+            guard !isProcessAggregate(uid: uid, name: name) else { return nil }
+            return InputDevice(id: id, uid: uid, name: name, transport: transport(of: id))
         }
+    }
+
+    /// The name and UID Core Audio gives the aggregate an audio engine makes for its process,
+    /// `CADefaultDeviceAggregate-<process id>-<n>`.
+    static let processAggregatePrefix = "CADefaultDeviceAggregate-"
+
+    /// The aggregate device an audio engine makes for its process (this helper's own included), by its
+    /// UID or name (`processAggregatePrefix`; Apple does not document the form). It goes away with that
+    /// process, so Settings never offers it. Aggregates the user made in Audio MIDI Setup stay. An
+    /// aggregate another app makes private is not listed to this process at all.
+    static func isProcessAggregate(uid: String, name: String) -> Bool {
+        uid.hasPrefix(processAggregatePrefix) || name.hasPrefix(processAggregatePrefix)
     }
 
     /// The device a prepare or start uses: the one `uid` names among `devices` when it is there,
