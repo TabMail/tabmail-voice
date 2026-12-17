@@ -7,7 +7,6 @@ import * as config from "../config.js";
 import type { HTTPTransport } from "./http.js";
 import { elapsed, errorName, log } from "../log.js";
 import { Observable } from "../util/observable.js";
-import { trimWhitespace } from "../util/text.js";
 
 /** A Supabase session (same model as iOS `TabMailSession`). */
 export interface TabMailSession {
@@ -49,7 +48,7 @@ export function sessionToWire(session: TabMailSession): Record<string, unknown> 
   };
 }
 
-export type AuthErrorKind = "emailNotRegistered" | "invalidCode" | "refreshRejected" | "failed";
+export type AuthErrorKind = "refreshRejected" | "failed";
 
 export class AuthError extends Error {
   constructor(
@@ -58,45 +57,19 @@ export class AuthError extends Error {
     detail?: string,
   ) {
     super(
-      kind === "emailNotRegistered" ? "No TabMail account uses that email. Sign up at tabmail.ai first."
-        : kind === "invalidCode" ? "That code is wrong or has expired."
-          : kind === "refreshRejected" ? "Your session has ended. Please sign in again."
-            : (detail ?? ""),
+      kind === "refreshRejected" ? "Your session has ended. Please sign in again." : (detail ?? ""),
     );
     this.name = "AuthError";
   }
 }
 
-/** Supabase GoTrue email-code sign-in and token refresh (same flow as iOS `TabMailAuthService`). Each call
- * goes to the project `projectFor` names for the email it is about: the one being signed in, or the
- * session's own. */
+/** Supabase GoTrue token refresh (same flow as iOS `TabMailAuthService`); signing in goes through the website
+ * (ADR-DESK-070). Each refresh goes to the project `projectFor` names for the session's own email. */
 export class AuthClient {
   constructor(
     private readonly transport: HTTPTransport,
     private readonly projectFor: (email: string) => config.AuthProject = () => config.productionAuth,
   ) {}
-
-  /** Emails a one-time code. Existing accounts only: sign-up happens on tabmail.ai. */
-  async sendCode(email: string): Promise<void> {
-    const { body, status } = await this.post(this.projectFor(email), "auth/v1/otp", { email, create_user: false });
-    if (status !== 200) {
-      const message = AuthClient.errorMessage(body) ?? `Couldn't send the code (HTTP ${status}).`;
-      if (message.includes("not found") || message.includes("not allowed") || message.includes("Signups")) {
-        throw new AuthError("emailNotRegistered");
-      }
-      throw new AuthError("failed", message);
-    }
-  }
-
-  async verify(email: string, code: string): Promise<TabMailSession> {
-    const { body, status } = await this.post(this.projectFor(email), "auth/v1/verify", { email, token: code, type: "email" });
-    if (status !== 200) {
-      const message = AuthClient.errorMessage(body) ?? `Verification failed (HTTP ${status}).`;
-      if (message.includes("Invalid") || message.includes("expired")) throw new AuthError("invalidCode");
-      throw new AuthError("failed", message);
-    }
-    return sessionFromWire(parse(body));
-  }
 
   async refresh(session: TabMailSession): Promise<TabMailSession> {
     const project = this.projectFor(session.userEmail);
@@ -121,16 +94,6 @@ export class AuthClient {
       body: JSON.stringify(body),
     });
     return { body: response.body, status: response.status };
-  }
-
-  private static errorMessage(body: string): string | undefined {
-    const info = parse(body);
-    if (!info || typeof info !== "object") return undefined;
-    const fields = info as Record<string, unknown>;
-    for (const key of ["msg", "error_description", "error"]) {
-      if (typeof fields[key] === "string") return fields[key];
-    }
-    return undefined;
   }
 }
 
@@ -179,16 +142,8 @@ export class AccountModel extends Observable {
     return this.current?.userEmail ?? null;
   }
 
-  async sendCode(email: string): Promise<void> {
-    await this.client.sendCode(trimWhitespace(email));
-  }
-
-  async verify(email: string, code: string): Promise<void> {
-    this.adopt(await this.client.verify(trimWhitespace(email), trimWhitespace(code)));
-  }
-
-  /** Signs in with `session`, a session the app already checked (a verified code, or one the website
-   * handed back, ADR-DESK-070): saves it, then makes it current. Throws the store's error, and is then
+  /** Signs in with `session`, a session the app already checked (one the website handed back,
+   * ADR-DESK-070): saves it, then makes it current. Throws the store's error, and is then
    * not signed in with it. */
   adopt(session: TabMailSession): void {
     this.store.save(session);

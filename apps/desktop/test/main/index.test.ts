@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { screen as blankScreen } from "../support/screens.js";
+import { handBack } from "../support/browserSignIn.js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectorTool } from "../../src/core/agent/connectors/contract.js";
 import { connectorIDs } from "../../src/core/agent/connectors/index.js";
@@ -92,8 +93,6 @@ const app = vi.hoisted(() => ({
   savesFail: false,
   /** The folders launch made the user's alone (root ADR-035). */
   restrictedFolders: [] as string[],
-  /** The account a sign-in code verifies as, when set; every other request still fails. */
-  verifiesAs: null as { id: string; email: string } | null,
   /** Why a file couldn't be read at launch, by its path: none is saved to (`JSONFileStore.problem`). */
   problems: new Map<string, import("../../src/core/util/keyValueStore.js").StoreProblem>(),
   /** The files not there at launch, by path (`JSONFileStore.isNew`). */
@@ -347,11 +346,6 @@ vi.mock("../../src/core/backend/http.js", async (importOriginal) => ({
     }
     app.requests.push(request.url);
     await app.requestGate?.();
-    const as = app.verifiesAs;
-    if (as !== null && request.url.includes("/verify")) {
-      const body = { access_token: "access-signed-in", refresh_token: "refresh-signed-in", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: as.id, email: as.email } };
-      return { status: 200, headers: {}, body: JSON.stringify(body) };
-    }
     const heard = app.heard;
     if (heard !== null && request.url.endsWith(`/${config.transcribePath}`)) return { status: 200, headers: {}, body: JSON.stringify({ text: heard }) };
     throw new Error("no network in tests");
@@ -704,6 +698,28 @@ async function launch(platform: NodeJS.Platform, linuxExecutable = "/opt/TabMail
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Signing in through the browser (ADR-DESK-070) as the website would: Sign In with TabMail, then the browser's
+ * redirect to the listener the opened page names, with `user`'s session sealed to its key. The listener's answer
+ * (303 to the website's done page, `?failed=1` when the session was not adopted) and the page opened. */
+async function signInThroughBrowser(user: { id: string; email: string }): Promise<{ status: number; location: string | undefined; opened: string }> {
+  const before = app.opened.length;
+  expect(await send({ type: "startSignIn" })).toEqual({ error: null });
+  await vi.waitFor(() => expect(app.opened.length).toBe(before + 1));
+  const opened = app.opened.at(-1) ?? "";
+  const session = { access_token: "access-signed-in", refresh_token: "refresh-signed-in", expires_at: Math.floor(Date.now() / 1000) + 3600, user };
+  return { ...(await handBack(opened, session)), opened };
+}
+
+/** The sign-in state of each Settings state main pushes to the windows, repeats in a row taken once. */
+function recordSignInPushes(): SettingsState["signIn"][] {
+  const pushed: SettingsState["signIn"][] = [];
+  app.listeners.set("voice:state", [(_event, name, pushedState) => {
+    const signIn = (pushedState as SettingsState).signIn;
+    if (name === "settings" && JSON.stringify(signIn) !== JSON.stringify(pushed.at(-1))) pushed.push(signIn);
+  }]);
+  return pushed;
+}
+
 afterEach(() => {
   // A test that stands in another platform or architecture never restores it itself: one that timed out would
   // restore it later, in the middle of the next test.
@@ -740,7 +756,6 @@ afterEach(() => {
   app.stored.clear();
   app.files.clear();
   app.savesFail = false;
-  app.verifiesAs = null;
   app.restrictedFolders = [];
   app.problems.clear();
   app.missingFiles.clear();
@@ -2137,21 +2152,82 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect((await import("../../src/core/log.js")).isDebugLogging()).toBe(false);
   });
 
-  /** Debug mode signs in at the dev project, the development servers' own (ADR-DESK-018, dev
-   * environment): only for an account debug mode is on for, by the email being signed in, so a switch left
-   * on sends no other account there, and with the switch off every account signs in at production. */
+  /** Signing in goes through the website of the project the stored debug switch names at the start (ADR-DESK-070,
+   * snapshot at start), and a session is adopted only from an account that project is the one its own email uses
+   * (ADR-DESK-018, dev environment): with the switch on, an account debug mode is not allowed for is refused, and
+   * says why; with it off, every account signs in at production. */
   test.each([
-    { debugMode: true, email: "tester@tabmail.ai", project: "development" },
-    { debugMode: true, email: "tester@example.com", project: "production" },
-    { debugMode: false, email: "tester@tabmail.ai", project: "production" },
-  ] as const)("with debug mode $debugMode, $email signs in at $project", async ({ debugMode, email, project }) => {
+    { debugMode: true, email: "tester@tabmail.ai", project: "development", adopted: true },
+    { debugMode: true, email: "tester@example.com", project: "development", adopted: false },
+    { debugMode: false, email: "tester@tabmail.ai", project: "production", adopted: true },
+    { debugMode: false, email: "tester@example.com", project: "production", adopted: true },
+  ] as const)("with debug mode $debugMode, $email signs in at $project's website: adopted $adopted", async ({ debugMode, email, project, adopted }) => {
+    const settingsState = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
     app.stored.set("debugModeDevProject", debugMode);
     await launch("darwin");
-    const base = (project === "development" ? config.developmentAuth : config.productionAuth).baseURL;
-    app.verifiesAs = { id: "user", email };
-    await send({ type: "sendCode", email });
-    await send({ type: "verify", email, code: "123456" });
-    expect(app.requests.filter((url) => url.includes("/auth/v1/"))).toEqual([`${base}/auth/v1/otp`, `${base}/auth/v1/verify`]);
+    const site = (project === "development" ? config.developmentAuth : config.productionAuth).siteURL;
+
+    const answer = await signInThroughBrowser({ id: "user", email });
+
+    expect(new URL(answer.opened).origin + new URL(answer.opened).pathname).toBe(`${site}/signin.html`);
+    expect(answer).toMatchObject({ status: 303, location: adopted ? `${site}/auth/voice-done` : `${site}/auth/voice-done?failed=1` });
+    await vi.waitFor(() => expect(settingsState().signIn.waiting).toBe(false));
+    expect(settingsState().email).toBe(adopted ? email : null);
+    expect(settingsState().signIn.problem).toBe(adopted ? null : "That account can't sign in with debug mode set as it is now. Change debug mode, then try again.");
+    expect(app.credential !== null).toBe(adopted);
+    expect(app.requests.filter((url) => url.includes("/auth/v1/"))).toEqual([]);
+  });
+
+  /** While the browser has the sign-in, Settings says so with Cancel; Cancel, a sign-out, and a browser that
+   * would not open each end it, and say why only when something went wrong. */
+  test("a sign-in waiting for the browser can be cancelled, and one whose browser would not open says so", async () => {
+    const settingsState = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
+    await launch("darwin");
+    const pushed = recordSignInPushes();
+    expect(await send({ type: "startSignIn" })).toEqual({ error: null });
+    expect(settingsState().signIn).toEqual({ waiting: true, problem: null });
+    await vi.waitFor(() => expect(app.opened).toHaveLength(1));
+    expect(app.opened[0]?.startsWith(`${config.productionAuth.siteURL}/signin.html?client=voice&port=`)).toBe(true);
+
+    expect(await send({ type: "cancelSignIn" })).toEqual({ error: null });
+    await vi.waitFor(() => expect(settingsState().signIn).toEqual({ waiting: false, problem: null }));
+
+    expect(await send({ type: "startSignIn" })).toEqual({ error: null });
+    await vi.waitFor(() => expect(app.opened).toHaveLength(2));
+    expect(await send({ type: "signOut" })).toEqual({ error: null });
+    await vi.waitFor(() => expect(settingsState().signIn).toEqual({ waiting: false, problem: null }));
+
+    app.openFailure = new Error("no browser");
+    expect(await send({ type: "startSignIn" })).toEqual({ error: null });
+    await vi.waitFor(() => expect(settingsState().signIn).toEqual({ waiting: false, problem: "Couldn't open your browser." }));
+    expect(settingsState().email).toBeNull();
+    // Settings was told of each start and each end, as it happened.
+    const waiting = { waiting: true, problem: null };
+    const idle = { waiting: false, problem: null };
+    expect(pushed).toEqual([waiting, idle, waiting, idle, waiting, { waiting: false, problem: "Couldn't open your browser." }]);
+  });
+
+  /** A sign-in that ended is not overwritten by the one before it: starting again while one waits ends the first,
+   * and only the second's end is shown. */
+  test("starting a sign-in again shows only the newer sign-in's end", async () => {
+    const settingsState = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
+    await launch("darwin");
+    const pushed = recordSignInPushes();
+    expect(await send({ type: "startSignIn" })).toEqual({ error: null });
+    await vi.waitFor(() => expect(app.opened).toHaveLength(1));
+    expect(await send({ type: "startSignIn" })).toEqual({ error: null });
+    await vi.waitFor(() => expect(app.opened).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // The first sign-in ended (the second start cancelled it); the second still waits, and Settings says so.
+    expect(settingsState().signIn).toEqual({ waiting: true, problem: null });
+    expect(pushed).toEqual([{ waiting: true, problem: null }]);
+
+    const session = { access_token: "access-signed-in", refresh_token: "refresh-signed-in", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email: "person@example.com" } };
+    expect((await handBack(app.opened[1] ?? "", session)).status).toBe(303);
+    await vi.waitFor(() => expect(settingsState().email).toBe("person@example.com"));
+    await vi.waitFor(() => expect(settingsState().signIn).toEqual({ waiting: false, problem: null }));
+    expect(pushed).toEqual([{ waiting: true, problem: null }, { waiting: false, problem: null }]);
   });
 
   /** A debug switch change that moves the signed-in account to the other environment signs it out first, so
@@ -2181,9 +2257,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.stored.get("debugModeDevProject")).toBe(false);
 
     // The next sign-in of the staff email goes to production.
-    app.verifiesAs = { id: "user", email: "tester@tabmail.ai" };
-    await send({ type: "sendCode", email: "tester@tabmail.ai" });
-    expect(app.requests.filter((url) => url.includes("/auth/v1/")).at(-1)).toBe(`${config.productionAuth.baseURL}/auth/v1/otp`);
+    const answer = await signInThroughBrowser({ id: "user", email: "tester@tabmail.ai" });
+    expect([answer.opened.startsWith(`${config.productionAuth.siteURL}/signin.html?`), answer.location]).toEqual([true, `${config.productionAuth.siteURL}/auth/voice-done`]);
   });
 
   /** Only a change of environment signs out: the same value again, or an account not allowed debug mode
@@ -3136,8 +3211,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(await send({ type: "keepChatOpen" })).toEqual({ error: null });
     // Every one `commandWrites` gives no file: signing in, above all, must still work.
     for (const command of [
-      { type: "sendCode", email: "user@example.com" },
-      { type: "verify", email: "user@example.com", code: "123456" },
+      { type: "startSignIn" },
+      { type: "cancelSignIn" },
       { type: "signOut" },
       { type: "setOpenAtLogin", value: true },
       { type: "loadMemory" },
@@ -3203,9 +3278,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(await send({ type: "editKnowledgeBase", shown: page().personalization.knowledgeBase, bullets: [...texts(page().personalization.knowledgeBase), "Typed while signed out."] })).toEqual({ error: null });
     expect(await send({ type: "resetWritingStyle" })).toEqual({ error: null });
 
-    app.verifiesAs = { id: "user-2", email: "second@example.com" };
-    expect(await send({ type: "verify", email: "second@example.com", code: "123456" })).toEqual({ error: null });
-    expect(page().email).toBe("second@example.com");
+    expect((await signInThroughBrowser({ id: "user-2", email: "second@example.com" })).status).toBe(303);
+    await vi.waitFor(() => expect(page().email).toBe("second@example.com"));
     expect(texts(page().personalization.knowledgeBase)).toEqual(expect.arrayContaining(["First note.", "Typed while signed out."]));
     const stored = JSON.stringify([...(app.files.get(join(app.userData, "userPrompts.json"))?.entries() ?? [])]);
     expect(stored).toContain("First note.");
@@ -3450,10 +3524,9 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await expect(app.backend?.makeCompletionsClient("https://api.example.com").complete(hello, plainRequest(hello), "token")).rejects.toThrow(aiOffLine);
     expect(app.requests).toEqual([]);
 
-    // Signing in isn't AI: it reaches TabMail as ever.
-    await send({ type: "sendCode", email: "user@example.com" });
-    await send({ type: "verify", email: "user@example.com", code: "123456" });
-    expect(app.requests).toHaveLength(2);
+    // Signing in isn't AI: it works as ever, and sends nothing itself (the browser has the sign-in).
+    expect((await signInThroughBrowser({ id: "user", email: "user@example.com" })).location).toBe(`${config.productionAuth.siteURL}/auth/voice-done`);
+    expect(app.requests).toEqual([]);
   });
 
   /** Only the settings file turns the network off: with the knowledge base file alone unreadable,
@@ -3465,14 +3538,13 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       app.dialogResponse = 2;
     }
     await launch("darwin");
-    await send({ type: "sendCode", email: "user@example.com" });
-    // Every client reaches it: the warm-up, transcription and completions too.
+    // Every client reaches it: the warm-up, transcription and completions.
     const backend = app.backend;
     if (backend === null) throw new Error("no controller");
     await backend.warmUp("https://api.example.com", "token").catch(() => {});
     await backend.makeTranscriptionClient("https://api.example.com").transcribe(new Uint8Array([1]), null, [], "token").catch(() => {});
     await backend.makeCompletionsClient("https://api.example.com").complete(hello, plainRequest(hello), "token").catch(() => {});
-    expect(app.requests).toHaveLength(4);
+    expect(app.requests).toHaveLength(3);
   });
 
   /** Opt Out of AI applies at every AI request, not only at a hold's start (ADR-DESK-010, amended
@@ -3501,15 +3573,15 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await expect(completer.complete(hello, plainRequest(hello), "token")).rejects.toThrow(`${optedOutOfAILine}.`);
     await expect(backend.warmUp(url, "token")).rejects.toThrow(`${optedOutOfAILine}.`);
     expect(app.requests).toHaveLength(1);
-    // Signing in isn't AI: it reaches TabMail as ever.
-    await send({ type: "sendCode", email: "user@example.com" });
-    expect(app.requests).toHaveLength(2);
+    // Signing in isn't AI: it works as ever.
+    expect((await signInThroughBrowser({ id: "user", email: "user@example.com" })).location).toBe(`${config.productionAuth.siteURL}/auth/voice-done`);
+    expect(app.requests).toHaveLength(1);
 
     expect(await send({ type: "setOptsOutOfAI", value: false })).toEqual({ error: null });
     await transcriber.transcribe(new Uint8Array([1]), null, [], "token").catch(() => {});
     await completer.complete(hello, plainRequest(hello), "token").catch(() => {});
     await backend.warmUp(url, "token").catch(() => {});
-    expect(app.requests).toHaveLength(5);
+    expect(app.requests).toHaveLength(4);
   });
 
   /** While AI features are off, Settings › Memory lists the newest, removes one and clears all: they
@@ -3610,10 +3682,9 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       expect(queries()?.slice(-2), command.type).toEqual(["friday", ""]);
     }
     expect([remove?.mock.calls, clear?.mock.calls.length, trim?.mock.calls.length]).toEqual([[[["turn:1"]]], 2, 0]);
-    // Signing in still reaches TabMail; memory sent nothing.
+    // Memory sent nothing, and signing in still works.
     expect(app.requests).toHaveLength(0);
-    await send({ type: "sendCode", email: "user@example.com" });
-    expect(app.requests).toHaveLength(1);
+    expect((await signInThroughBrowser({ id: "user", email: "user@example.com" })).location).toBe(`${config.productionAuth.siteURL}/auth/voice-done`);
   });
 
   /** A removal while AI features are off, in either state, answers and reads the list again only once
@@ -3669,7 +3740,6 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     app.savesFail = true;
     expect(await send({ type: "setOptsOutOfAI", value: true })).toEqual(unsaved);
     expect([settingsState().optsOutOfAI, app.trayState?.().optsOutOfAI, app.stored.has("optsOutOfAI"), app.trayUpdates]).toEqual([false, false, false, pushes]);
-    await send({ type: "sendCode", email: "user@example.com" });
     expect(await send({ type: "loadMemory" })).toEqual({ error: null });
 
     app.savesFail = false;
