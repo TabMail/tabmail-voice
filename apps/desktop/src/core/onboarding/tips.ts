@@ -7,7 +7,7 @@ import { type Hotkey, hotkeyName } from "../hotkey/bindings.js";
 import { type KeyValueStore, storedBool } from "../util/keyValueStore.js";
 
 /** A tip the overlay shows by the listening pill (`hintCenter`). Each shows every time its moment
- * comes, until the user clicks its own "Don't show again" (`markLearned`), which ends that tip alone,
+ * comes, until the user clicks its own "Don't show again" (`dismiss`), which ends that tip alone,
  * for good (owner, 2026-12-17). Nothing else ends a tip: no display count, nor doing what it teaches.
  * One tip at a time, in the order below. Its words and display duration are in the config
  * (`tipDetails`).
@@ -88,15 +88,17 @@ export class TipBook {
 
   /** Whether `tip` may still show: until its "Don't show again" is clicked. */
   isEligible(tip: DictationTip): boolean {
-    return !(storedBool(this.store, learnedKey(tip)) ?? false);
+    return !(storedBool(this.store, dismissedKey(tip)) ?? false);
   }
 
   /** The user clicked `tip`'s "Don't show again": it never shows again. */
-  markLearned(tip: DictationTip): void {
-    this.store.set(learnedKey(tip), true);
+  dismiss(tip: DictationTip): void {
+    this.store.set(dismissedKey(tip), true);
   }
 }
 
-function learnedKey(tip: DictationTip): string {
-  return `tip.${tip}.learned`;
+/** A key of its own: the `tip.<name>.learned` flags and `tip.<name>.displays` counts earlier versions
+ * stored (a microphone pick, a double tap, the history or the welcome ended a tip) end none now. */
+function dismissedKey(tip: DictationTip): string {
+  return `tip.${tip}.dismissed`;
 }

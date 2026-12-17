@@ -17,6 +17,17 @@ describe("TipBook", () => {
     expect(new TipBook(store).isEligible(tip)).toBe(true);
   });
 
+  /** Only its own "Don't show again" ends a tip: the flags earlier versions stored as a tip was
+   * "learned" (any microphone pick ended the Bluetooth tip, the welcome the what's-new tip, the
+   * history and a double tap theirs) end none. */
+  test.each<DictationTip>(Object.keys(tipDetails) as DictationTip[])("%s shows though an earlier version stored it learned", (tip) => {
+    const store = new MemoryStore();
+    store.set(`tip.${tip}.learned`, true);
+    expect(new TipBook(store).isEligible(tip)).toBe(true);
+    new TipBook(store).dismiss(tip);
+    expect(new TipBook(store).isEligible(tip)).toBe(false);
+  });
+
   test("only a tip's names are tips", () => {
     for (const tip of Object.keys(tipDetails)) expect(isDictationTip(tip)).toBe(true);
     for (const other of ["", "agentMemory", "toString", "__proto__", null, 1, {}]) expect(isDictationTip(other)).toBe(false);
@@ -24,7 +35,7 @@ describe("TipBook", () => {
 
   test("a tip whose Don't show again was clicked never shows again, and the others still do", () => {
     const store = new MemoryStore();
-    new TipBook(store).markLearned("agentAndHistory");
+    new TipBook(store).dismiss("agentAndHistory");
 
     const tips = new TipBook(store);
     expect(tips.isEligible("agentAndHistory")).toBe(false);

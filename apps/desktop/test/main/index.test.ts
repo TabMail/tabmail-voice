@@ -1008,7 +1008,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(state().microphone).toBeNull();
     expect(restarts()).toBe(0);
     // No pick ends the Bluetooth tip, a refused one nor a taken one (owner, 2026-12-17).
-    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
+    expect(app.stored.get("tip.bluetoothMic.dismissed")).toBeUndefined();
 
     // The pick is stored before the helper restarts: the fresh helper's prepare (its `onStart`) reads it.
     const storedAtRestart: unknown[] = [];
@@ -1018,7 +1018,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       restart();
     };
     expect(await send({ type: "setMicrophone", id: "00-11-22-33-44-55:input" })).toEqual({ error: null });
-    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
+    expect(app.stored.get("tip.bluetoothMic.dismissed")).toBeUndefined();
     expect(storedAtRestart).toEqual(["00-11-22-33-44-55:input"]);
     expect(state().microphone).toEqual({ id: "00-11-22-33-44-55:input", name: "Headphones" });
     expect(app.stored.get("microphone")).toBe("00-11-22-33-44-55:input");
@@ -1096,9 +1096,9 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await prepared({ bluetooth: false });
     expect(inputIsBluetooth()).toBe(false);
 
-    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
+    expect(app.stored.get("tip.bluetoothMic.dismissed")).toBeUndefined();
     expect(await send({ type: "setMicrophone", id: null })).toEqual({ error: null });
-    expect(app.stored.get("tip.bluetoothMic.learned")).toBeUndefined();
+    expect(app.stored.get("tip.bluetoothMic.dismissed")).toBeUndefined();
   });
 
   /** Where `voice-microphone` cannot list its devices (its list fails), Settings shows no picker,
@@ -3500,7 +3500,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     app.stored.set("hasFinishedWelcome", finishedWelcome);
     await launch("darwin");
     expect(app.dialogs).toEqual([]);
-    expect(app.stored.get("tip.agentKnowledgeBase.learned")).toBeUndefined();
+    expect(app.stored.get("tip.agentKnowledgeBase.dismissed")).toBeUndefined();
   });
 
   /** Each way a user opens a window opens the one it names: the tray's Settings and Welcome Guide,
@@ -3923,7 +3923,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.trayState?.().fileProblems).toEqual([]);
     expect(app.trayUpdates).toBeGreaterThan(trayUpdates);
     // The welcome wizard ends no tip: only its own "Don't show again" does.
-    expect(app.stored.get("tip.agentKnowledgeBase.learned")).toBeUndefined();
+    expect(app.stored.get("tip.agentKnowledgeBase.dismissed")).toBeUndefined();
     // Settings shows the defaults, and the hotkey the session had changed is the default key again.
     expect(pushed).toContainEqual([]);
     expect(state().hotkey).toBe(defaultHotkey);

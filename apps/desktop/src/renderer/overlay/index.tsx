@@ -462,9 +462,9 @@ function ChatBox({ frameOffset, tip, hotkey, gnomeRecordingKeys, chat, below, ma
     if (height !== undefined) void send({ type: "chatHeight", height: height + config.tipFootprint });
   }, [height]);
   useEffect(() => {
-    // Over the chat, the pill's bubbles or a tip (its "Don't show again"), or not. Each move says so:
-    // the window may have been placed afresh meanwhile, letting clicks through until told.
-    const moved = (event: PointerEvent) => void send({ type: "pointerOver", over: event.target instanceof Element && event.target.closest(".chat, .bubble, .chat-tip .tip") !== null });
+    // Over the chat or the pill's bubbles, or not. Each move says so: the window may have been placed
+    // afresh meanwhile, letting clicks through until told.
+    const moved = (event: PointerEvent) => void send({ type: "pointerOver", over: event.target instanceof Element && event.target.closest(".chat, .bubble") !== null });
     const left = () => void send({ type: "pointerOver", over: false });
     document.addEventListener("pointermove", moved);
     document.documentElement.addEventListener("pointerleave", left);
@@ -556,7 +556,7 @@ function ChatBox({ frameOffset, tip, hotkey, gnomeRecordingKeys, chat, below, ma
       </button>
     </div>
     {tip !== null && height !== undefined && (
-      <div className="chat-tip" style={{ position: "absolute", left: margin + (frameOffset?.x ?? 0) + width / 2, transform: "translateX(-50%)", ...(below ? { top: offset + (frameOffset?.top ?? 0) + height + config.tipGap } : { bottom: offset - (frameOffset?.bottom ?? 0) + height + config.tipGap }) }}>
+      <div className="chat-tip" style={{ position: "absolute", left: margin + (frameOffset?.x ?? 0) + width / 2, transform: "translateX(-50%)", ...(below ? { top: offset + (frameOffset?.top ?? 0) + height + config.tipGap } : { bottom: offset - (frameOffset?.bottom ?? 0) + height + config.tipGap }), pointerEvents: "none" }}>
         <TipTooltip tip={tip} hotkey={hotkey} gnomeRecordingKeys={gnomeRecordingKeys} pointsDown={!below} />
       </div>
     )}

@@ -1273,6 +1273,38 @@ describe("OverlayWindowController", () => {
     expect(overlay.ignoresMouse()).toBe(true);
   });
 
+  /** The chat window keeps its own clicks: a tip coming or going while it is open (or closing)
+   * changes none, under the pointer or over the whole frame. */
+  test.each(["pointer", "frame"] as const)("a tip leaves the chat window's clicks as they are (%s)", (hitTest) => {
+    const overlay = recordingWindow();
+    const controller = new OverlayWindowController(overlay.window, () => null, undefined, undefined, hitTest);
+    controller.update({ kind: "listening" }, true);
+    if (hitTest === "pointer") {
+      controller.pointerOver(false);
+      expect(overlay.ignoresMouse()).toBe(true);
+      controller.tipShown(true);
+      expect(overlay.ignoresMouse()).toBe(true);
+      controller.tipShown(false);
+      controller.pointerOver(true);
+      expect(overlay.ignoresMouse()).toBe(false);
+      controller.tipShown(true);
+      controller.tipShown(false);
+      expect(overlay.ignoresMouse()).toBe(false);
+    } else {
+      // Measured by its page, it shrinks as it closes.
+      controller.fitChat(200);
+      expect(overlay.ignoresMouse()).toBe(false);
+      controller.tipShown(true);
+      controller.tipShown(false);
+      expect(overlay.ignoresMouse()).toBe(false);
+      // Closing, it lets clicks through as it shrinks; a tip takes none meanwhile.
+      controller.update({ kind: "idle" }, false);
+      expect(overlay.ignoresMouse()).toBe(true);
+      controller.tipShown(true);
+      expect(overlay.ignoresMouse()).toBe(true);
+    }
+  });
+
   /** The note keeps its own clicks: a tip going while it shows leaves the pointer over the note
    * taking them. */
   test("a tip going leaves the note's clicks as they are", () => {

@@ -1889,7 +1889,7 @@ export class DictationController extends Observable {
   /** The user clicked `tip`'s "Don't show again": it never shows again, and goes now if it shows;
    * the next tip due, if any, takes its place as when a tip's time is up. */
   dismissTip(tip: DictationTip): void {
-    this.deps.tips.markLearned(tip);
+    this.deps.tips.dismiss(tip);
     if (this.currentTip === tip) this.hideTip();
   }
 

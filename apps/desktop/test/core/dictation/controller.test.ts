@@ -186,7 +186,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     prefs = { value: defaultSettings() };
     tipStore = new MemoryStore();
     // Told what's new already, unless a test starts afresh: it would take the first tip's turn.
-    new TipBook(tipStore).markLearned("agentKnowledgeBase");
+    new TipBook(tipStore).dismiss("agentKnowledgeBase");
     used = [];
     memory = new FakeMemory();
     prompts = new UserPrompts(new MemoryStore());
@@ -8055,7 +8055,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     test("the name tip shows in agent mode while no name is set", async () => {
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 60_000;
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
 
       prefs.value = { ...prefs.value, userName: "" };
       for (let hold = 0; hold < 12; hold += 1) {
@@ -8082,7 +8082,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     test("the name tip waits for the pill to listen, and goes with a switch back", async () => {
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 60_000;
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
       prefs.value = { ...prefs.value, userName: "" };
 
       controller.handle("start");
@@ -8104,7 +8104,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     test("the name tip goes by the name set at key-down", async () => {
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 60_000;
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
 
       async function switchDuringHold(nameMidHold: string): Promise<void> {
         controller.handle("start");
@@ -8157,7 +8157,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
      * the hold. No count of its showings is kept. */
     test("the name tip waits for a timed tip showing", async () => {
       const { controller } = makeController({ capture: new CountingCapture(true) });
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
       controller.doubleTapTipHoldDuration = 100;
       const doubleTapTipDuration = 400;
       controller.tipDisplayDuration = (tip) => (tip === "doubleTap" ? doubleTapTipDuration : 60_000);
@@ -8185,7 +8185,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(first.tip).toBe("agentAndHistory");
       first.handle("cancel");
 
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
       for (let hold = 0; hold < 4; hold += 1) {
         first.handle("start");
         expect(await eventually(() => first.tip !== null)).toBe(true);
@@ -8211,8 +8211,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
       }
 
       tipStore = new MemoryStore();
-      new TipBook(tipStore).markLearned("agentKnowledgeBase");
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentKnowledgeBase");
+      new TipBook(tipStore).dismiss("agentAndHistory");
       input.bluetooth = false;
       const other = makeController({ capture: new CountingCapture(true) }).controller;
       other.tipDisplayDuration = () => 60_000;
@@ -8226,7 +8226,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
      * over, the Bluetooth tip does not follow it in that hold, and has not shown. */
     test.each(["agentAndHistory", "agentKnowledgeBase"] as const)("the Bluetooth tip does not follow the %s tip", async (other) => {
       tipStore = new MemoryStore();
-      new TipBook(tipStore).markLearned(other === "agentAndHistory" ? "agentKnowledgeBase" : "agentAndHistory");
+      new TipBook(tipStore).dismiss(other === "agentAndHistory" ? "agentKnowledgeBase" : "agentAndHistory");
       input.bluetooth = true;
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 150;
@@ -8246,7 +8246,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
      * tips, the Bluetooth one among them; released as a tap it is hands-free, with the hands-free tip
      * only. The input is the one at the dictation's key-down: the first press's, after a tap. */
     test.each([true, false])("a held second press shows the Bluetooth tip, a tap the hands-free tip (after a tap: %s)", async (afterATap) => {
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
       const capture = new CountingCapture();
       const { controller } = makeController({ capture });
       controller.tipDisplayDuration = () => 60_000;
@@ -8278,7 +8278,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     /** The input is the one at key-down: a prepare answering during the hold changes the tip from the
      * next hold. */
     test("the Bluetooth tip goes by the input at key-down", async () => {
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
       const { controller } = makeController({ capture: new CountingCapture(true) });
       controller.tipDisplayDuration = () => 60_000;
 
@@ -8297,7 +8297,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     /** Switched to agent mode with no name set, the name tip takes the Bluetooth tip's turn: once the
      * name tip is over, the Bluetooth tip does not follow it. */
     test("the name tip takes the Bluetooth tip's turn", async () => {
-      new TipBook(tipStore).markLearned("agentAndHistory");
+      new TipBook(tipStore).dismiss("agentAndHistory");
       input.bluetooth = true;
       prefs.value = { ...prefs.value, userName: "" };
       const { controller } = makeController({ capture: new CountingCapture(true) });

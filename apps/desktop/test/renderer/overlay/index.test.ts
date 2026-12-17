@@ -164,6 +164,15 @@ describe("overlay page", () => {
     await page.show({ ...listening, tip });
     expect(document.querySelectorAll(".tip-line")).toHaveLength(count);
     expect(document.querySelector<HTMLElement>(".tip-lines")?.style.height).toBe(`${config.tipBoxHeight(count)}px`);
+    // The box holds what it draws: its padding, its lines and the gaps between them, then its "Don't
+    // show again" row, all as the page lays them out.
+    const px = (value: string | undefined) => parseFloat(value ?? "");
+    const box = document.querySelector<HTMLElement>(".tip-lines")!.style;
+    const lines = [...document.querySelectorAll<HTMLElement>(".tip-line")].map((line) => px(line.style.height));
+    const button = document.querySelector<HTMLElement>(".tip-dismiss")!.style;
+    const drawn = 2 * px(box.paddingTop) + lines.reduce((sum, height) => sum + height, 0) + px(box.gap) * count + px(button.marginTop) + px(button.height);
+    expect(drawn).toBe(px(box.height));
+    expect(px(button.height)).toBeGreaterThan(0);
   });
 
   /** A text not pasted (ADR-DESK-042) says so in the pill with a clipboard, not a failure's
@@ -1978,20 +1987,6 @@ describe("the chat window", () => {
       { type: "chatHeight", height: height + config.tipFootprint },
       { type: "chatHeight", height: grown + 2 * config.pillBorderWidth + config.tipFootprint },
     ]);
-  });
-
-  /** A tip beside the chat window has its "Don't show again" too, and takes clicks like the chat. */
-  test("a chat tip's Don't show again", async () => {
-    const page = await overlayPage();
-    await page.show({ ...listening, mode: "agent", tools: ["compose", "answer"], chatPlacement: above, chat: chat(null), tip: "handsFree" });
-    const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
-    const button = document.querySelector<HTMLButtonElement>(".chat-tip .tip-dismiss");
-    expect(button).not.toBeNull();
-    button?.dispatchEvent(new Event("pointermove", { bubbles: true }));
-    document.querySelector(".chat-tip")?.parentElement?.dispatchEvent(new Event("pointermove", { bubbles: true }));
-    expect(pointers().slice(-2)).toEqual([{ type: "pointerOver", over: true }, { type: "pointerOver", over: false }]);
-    await act(async () => button?.click());
-    expect(page.commands).toContainEqual({ type: "dismissTip", tip: "handsFree" });
   });
 
   test.each([false, true])("toggling a chat tip leaves the chat, pill and tools in place (below: %s)", async (below) => {
