@@ -567,3 +567,19 @@ about its own top and keeps its place (a line's middle and end, the compose page
 The step runs for the UI Automation and the system caret, not a classic edit control's caret, the
 selection's anchor or the field's frame. A field with no text pattern, or nothing at that point,
 keeps the caret as drawn.
+
+**Amendment 2026-12-17 (#524): an element with no block child is not walked.** In Chrome on the Mac a
+code editor's line is a block of a dozen inline highlighted pieces (CodeMirror, 13 a line on the
+browser pages), each an element Accessibility lists. The block walk placed every one, so the
+window's 4,000 units each side held far more than `blockWalkElements` (300). The window's walk ran
+out on its 22nd line. The caret's own walk kept only the starts inside the selection, so the read
+lost the breaks between the caret's line and its neighbours. A rich-text compose page of a few
+hundred lines did the same. Now, with each `children` answer, the helper says whether any child is
+a block (the Mac by role, Windows from the cached control type), and the core does not walk an
+element with none. An inline child starts a line only right after a block sibling, and inline
+children are never gone into, so such an element holds no start. The starts are those the full walk
+gives: a differential test runs the walk with and without the skip on 1,500 random fields. Only
+the budget spent changes. Measured on the browser pages with the debug helpers: CodeMirror's
+window, 130 lines, in 35-72 ms with every start (from about 120 ms and the caret's start alone),
+and the long compose page in 259-269 ms with 101-104 starts (from 664-737 ms with none). Windows
+Chrome already read these pages (UI Automation lists fewer elements); it sends the same answer.
