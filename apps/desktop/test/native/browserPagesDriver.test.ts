@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -75,7 +75,7 @@ function stopsOnTheWire(wire: Wire) {
 const captured = { window: 7, pid: 42, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" };
 
 /** A page in a browser, the helpers reading it, and everything each was asked, in order. */
-function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire; capture?: object | null } = {}) {
+function world(options: { platform?: string; selected?: (command: Command, text: string) => string; screen?: (read: object, count: number, key: string) => object | null; anchor?: (count: number, right: object | null) => object | Error | null; shellAnchor?: object | null; field?: (count: number, right: object, sincePlaced: number) => object | Error | null; loads?: boolean | number; wire?: Wire; capture?: object | null; scale?: number } = {}) {
   let opened = 0;
   const events: string[] = [];
   const requests: { helper: string; method: string; params: unknown }[] = [];
@@ -107,7 +107,7 @@ function world(options: { platform?: string; selected?: (command: Command, text:
         selected: options.selected ? options.selected(command, text) : text.slice(command.from, command.to),
         caret: rect(command.line ?? 0, command.to ?? 0),
         start: rect(command.line ?? 0, command.from ?? 0),
-        scale: 1,
+        scale: options.scale ?? 1,
         screen,
       };
       return Promise.resolve(report);
@@ -151,7 +151,7 @@ function world(options: { platform?: string; selected?: (command: Command, text:
     started += 1;
     events.push("start helpers");
     const helpers: Helpers = {
-      main: helper("main", ["caretAnchor", "captureTarget"], (method) => {
+      main: helper("main", options.platform === "darwin" ? ["caretAnchor"] : ["caretAnchor", "captureTarget"], (method) => {
         if (method === "captureTarget") return options.capture === undefined ? captured : options.capture;
         const right = placed ? { x: content.x + (placed.to ?? 0) * 8, y: content.y + (placed.line ?? 0) * 20, height: 16 } : null;
         return options.anchor ? options.anchor(count(`anchor ${key()}`), right) : right;
@@ -164,8 +164,9 @@ function world(options: { platform?: string; selected?: (command: Command, text:
       }, (params) => {
         requests.push({ helper: "reader", method: "readScreenStop", params });
         events.push("reader readScreenStop");
-      }) : helper("reader", ["readScreen", "readScreenStop"], (method) => {
-        if (method === "readScreenStop") return null;
+      }) : helper("reader", options.platform === "darwin" ? ["readScreen", "readScreenStop", "captureTarget", "testBackgroundApp"] : ["readScreen", "readScreenStop"], (method) => {
+        if (method === "readScreenStop" || method === "testBackgroundApp") return null;
+        if (method === "captureTarget") return options.capture === undefined ? { pid: macPid } : options.capture;
         const read = rightScreen();
         return options.screen ? options.screen(read, count(`screen ${key()}`), key()) : read;
       }),
@@ -173,12 +174,14 @@ function world(options: { platform?: string; selected?: (command: Command, text:
         const right = { value: lines(current.page, current.size).join("\n") };
         return options.field ? options.field(count(`field ${key()}`), right, now - placedAt) : right;
       }),
-      shell: options.platform === "win32" ? null : helper("shell", ["caretAnchor"], () => options.shellAnchor ?? null),
+      shell: options.platform === "win32" || options.platform === "darwin" ? null : helper("shell", ["caretAnchor"], () => options.shellAnchor ?? null),
       stop: () => { events.push("stop helpers"); },
     };
     return helpers;
   };
   const windows: { url: string; activated: number; closed: boolean }[] = [];
+  /** The process of the Mac browser the stand-in launches. */
+  const macPid = 4242;
   const launch = (_browser: Browser, url: string) => {
     const [page, size] = /\/(\w+)\.html\?size=(\w+)/.exec(url)?.slice(1) ?? [];
     current = { page: page as Page, size: size as Size };
@@ -189,6 +192,7 @@ function world(options: { platform?: string; selected?: (command: Command, text:
     return {
       activate: () => { window.activated += 1; events.push("activate"); },
       close: () => { window.closed = true; events.push("close"); return Promise.resolve(); },
+      pid: macPid,
     };
   };
   const output: string[] = [];
@@ -339,6 +343,43 @@ describe("the browser-page driver", () => {
       expect(outcome, key).toBe(issue && !sometimesFailing.has(issue) ? "fixed" : "pass");
     }
     expect(status).toBe(0);
+  });
+
+  test("on the Mac, names the browser to the screen reader, asks it for the window the key-down captures and the caret by its process, judging anchors on the screen", async () => {
+    const { run, requests, forbidden, windows, events } = world({ platform: "darwin" });
+    const { results, status } = await run("edge");
+    // Never activated: the Mac reads a browser kept behind the windows in front.
+    expect(windows.every(({ activated }) => activated === 0)).toBe(true);
+    expect(events).not.toContain("activate");
+    const asked = (method: string) => requests.filter((each) => each.method === method);
+    // Each page's browser named before its reads, once a window.
+    expect(asked("testBackgroundApp")).toEqual(Array(windows.length).fill({ helper: "reader", method: "testBackgroundApp", params: { pid: 4242 } }));
+    expect(events.indexOf("reader testBackgroundApp")).toBeLessThan(events.indexOf("reader readScreen"));
+    const anchored = results.filter(({ key }) => key.endsWith(" caretAnchor")).length;
+    expect(anchored).toBeGreaterThan(0);
+    expect(asked("captureTarget")).toEqual(Array(anchored).fill({ helper: "reader", method: "captureTarget", params: {} }));
+    expect(asked("caretAnchor").every(({ helper, params }) => helper === "main" && JSON.stringify(params) === JSON.stringify({ pid: 4242 }))).toBe(true);
+    expect(asked("focusedFieldValue").every(({ params }) => JSON.stringify(params) === JSON.stringify({ ...policy, pid: 4242, maxLength: fieldMaxLength }))).toBe(true);
+    expect(forbidden).toEqual([]);
+    expect(results.every(({ outcome }) => outcome === "pass")).toBe(true);
+    expect(status).toBe(0);
+  });
+
+  test("on the Mac, an anchor is in points whatever the screen's scale, and must sit where the page is on the screen", async () => {
+    // A page on a 2x screen: its caret's CSS pixels are Accessibility's points, not doubled.
+    const scaled = world({ platform: "darwin", scale: 2 });
+    expect((await scaled.run("edge")).results.filter(({ key }) => key.endsWith("caretAnchor")).every(({ outcome }) => outcome === "pass")).toBe(true);
+    const elsewhere = world({ platform: "darwin", anchor: () => ({ x: 400, y: 400, height: 16 }) });
+    expect((await elsewhere.run("edge")).results.filter(({ key }) => key.endsWith("caretAnchor")).every(({ outcome }) => outcome === "fail")).toBe(true);
+  });
+
+  test("on the Mac, a capture that names no process asks no caret, as the app asks none", async () => {
+    const { run, requests, output } = world({ platform: "darwin", capture: null });
+    const { results } = await run("edge");
+    expect(requests.filter(({ method }) => method === "captureTarget").length).toBeGreaterThan(0);
+    expect(requests.filter(({ method }) => method === "caretAnchor")).toEqual([]);
+    expect(results.filter(({ key }) => key.endsWith(" caretAnchor")).every(({ outcome }) => outcome !== "pass")).toBe(true);
+    expect(output).toContain(`FAIL edge codemirror ${cases("codemirror")[0]!.name} caretAnchor: no caret anchor\n`);
   });
 
   test("on Windows, an anchor as far from every caret but not where the page is on the screen is wrong", async () => {
@@ -744,18 +785,23 @@ describe("run.mjs", () => {
     import { lines } from ${JSON.stringify(join(pages, "document.mjs"))};
     const name = basename(process.argv[1], ".mjs");
     const dir = process.env.FAKE_STATE;
-    writeFileSync(join(dir, \`pid-helper-\${name}-\${process.pid}\`), "");
+    writeFileSync(join(dir, \`pid-helper-\${name}-\${process.pid}\`), process.env.VOICE_TEST_BACKGROUND_APP ?? "");
     const state = () => JSON.parse(readFileSync(join(dir, "caret.json"), "utf8"));
     createInterface({ input: process.stdin }).on("line", (line) => {
       const { id, method, params } = JSON.parse(line);
       appendFileSync(join(dir, "requests.log"), \`\${name} \${method} \${JSON.stringify(params)}\\n\`);
+      // A browser that comes to the front partway through a page (\`front: "later"\`): once its first screen read is made.
+      if (method === "readScreen" && process.env.FAKE_FRONT === "later") writeFileSync(join(dir, "front-now"), "");
+      // The Mac screen reader told which app to read as in front, before any caret is placed.
+      if (method === "testBackgroundApp") return void process.stdout.write(\`\${JSON.stringify({ id, result: null })}\\n\`);
       const { browser, page, size, line: at, from, to } = state();
       const text = lines(page, size);
       const result = method === "captureTarget" && name === "voice-linux" ? { window: 7, pid: 7, bus: ":1.7", path: "/org/a11y/atspi/accessible/9" }
         : method === "captureTarget" && name === "voice-windows" ? { window: 7, pid: 7 }
+        : method === "captureTarget" && name === "voice-screen-reader" ? { pid: 7 }
         : method === "readScreen" ? { bundleID: \`\${browser}.desktop\`, appName: browser, textBeforeCaret: \`\${text.slice(0, at).join("\\n")}\\n\${text[at].slice(0, from)}\`, selectedText: text[at].slice(from, to), textAfterCaret: \`\${text[at].slice(to)}\\n\${text.slice(at + 1).join("\\n")}\` }
         : method === "focusedFieldValue" ? { value: text.join("\\n") }
-        : method === "caretAnchor" && (name === "voice-linux" || name === "voice-windows") ? { x: 5 + to * 8, y: 9 + at * 20, height: 16 }
+        : method === "caretAnchor" && (name === "voice-linux" || name === "voice-windows" || name === "voice-macos") ? { x: 5 + to * 8, y: 9 + at * 20, height: 16 }
         : null;
       process.stdout.write(\`\${JSON.stringify({ id, result })}\\n\`);
     });
@@ -771,24 +817,48 @@ describe("run.mjs", () => {
     const profile = args.includes("-profile") ? args[args.indexOf("-profile") + 1] : null;
     writeFileSync(join(dir, \`pid-browser-\${process.pid}\`), JSON.stringify({ browser, args, launcher: process.env.GIO_LAUNCHED_DESKTOP_FILE ?? null,
       accessibility: [process.env.ACCESSIBILITY_ENABLED, process.env.GNOME_ACCESSIBILITY], userJs: profile && existsSync(join(profile, "user.js")) ? readFileSync(join(profile, "user.js"), "utf8") : null }));
-    const url = new URL(process.argv.at(-1));
-    const page = url.pathname.slice(1, -".html".length);
-    const size = url.searchParams.get("size");
-    // The driver serves the pages' files, and nothing else of its folder.
-    for (const [file, status] of [[url.pathname, 200], ["/document.mjs", 200], ["/harness.mjs", 200], ["/run.mjs", 404], ["/driver.mjs", 404]]) {
-      if ((await fetch(new URL(file, url))).status !== status) process.exit(3);
-    }
-    const post = (body) => fetch(new URL("/report", url), { method: "POST", body: JSON.stringify(body) });
-    await post({ ready: true });
-    for (;;) {
-      const command = await (await fetch(new URL("/command", url))).json();
-      if (command.kind === "done") break;
-      writeFileSync(join(dir, "caret.json"), JSON.stringify({ browser, page, size, ...command }));
-      const text = lines(page, size)[command.line];
-      const at = (offset) => ({ x: offset * 8, y: command.line * 20, height: 16 });
-      await post({ selected: page === "codemirror" && size === "short" ? text.slice(command.from, command.to) : "stray", caret: at(command.to), start: at(command.from), scale: 1, screen: { x: 0, y: 0, frameX: 0, frameY: 0 } });
+    async function serve(url) {
+      const page = url.pathname.slice(1, -".html".length);
+      const size = url.searchParams.get("size");
+      // The driver serves the pages' files, and nothing else of its folder.
+      for (const [file, status] of [[url.pathname, 200], ["/document.mjs", 200], ["/harness.mjs", 200], ["/run.mjs", 404], ["/driver.mjs", 404]]) {
+        if ((await fetch(new URL(file, url))).status !== status) process.exit(3);
+      }
+      const post = (body) => fetch(new URL("/report", url), { method: "POST", body: JSON.stringify(body) });
+      await post({ ready: true });
+      for (;;) {
+        const command = await (await fetch(new URL("/command", url))).json();
+        if (command.kind === "done") break;
+        writeFileSync(join(dir, "caret.json"), JSON.stringify({ browser, page, size, ...command }));
+        const text = lines(page, size)[command.line];
+        const at = (offset) => ({ x: offset * 8, y: command.line * 20, height: 16 });
+        await post({ selected: page === "codemirror" && size === "short" ? text.slice(command.from, command.to) : "stray", caret: at(command.to), start: at(command.from), scale: 1, screen: { x: 0, y: 0, frameX: 0, frameY: 0 } });
+      }
     }
     setInterval(() => undefined, 1000);
+    if (args.includes("--remote-debugging-port=0")) {
+      // Chrome on the Mac: its DevTools port, written into its user data folder, where it takes one
+      // WebSocket message (a page's window) and answers it.
+      const { createServer } = await import("node:http");
+      const { createHash } = await import("node:crypto");
+      const data = args.find((arg) => arg.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
+      const server = createServer().on("upgrade", (request, socket) => {
+        const accept = createHash("sha1").update(\`\${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11\`).digest("base64");
+        socket.write(\`HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: \${accept}\\r\\n\\r\\n\`);
+        socket.on("error", () => undefined);
+        socket.once("data", (frame) => {
+          const short = frame[1] & 0x7f;
+          const start = short === 126 ? 4 : 2;
+          const length = short === 126 ? frame.readUInt16BE(2) : short;
+          const mask = frame.subarray(start, start + 4);
+          const message = JSON.parse(Buffer.from(frame.subarray(start + 4, start + 4 + length).map((byte, index) => byte ^ mask[index % 4])).toString());
+          writeFileSync(join(dir, \`devtools-\${process.pid}\`), JSON.stringify(message));
+          const reply = Buffer.from(JSON.stringify({ id: message.id, result: { targetId: "page" } }));
+          socket.write(Buffer.concat([Buffer.from([0x81, reply.length]), reply]));
+          void serve(new URL(message.params.url));
+        });
+      }).listen(0, "127.0.0.1", () => writeFileSync(join(data, "DevToolsActivePort"), \`\${server.address().port}\\n/devtools/browser/stand-in\\n\`));
+    } else await serve(new URL(process.argv.at(-1)));
   `;
   // Windows' PowerShell as run.mjs asks it, for the processes started with a profile (matched in each
   // process's command line, here the arguments the stand-in browsers recorded): the first activated,
@@ -806,12 +876,33 @@ describe("run.mjs", () => {
     if (command.includes("AppActivate") && started.length) writeFileSync(join(dir, \`activated-\${started[0]}\`), "");
     if (command.includes("Stop-Process")) for (const pid of started) process.kill(pid);
   `;
+  // The Mac's \`open -g -n -a <app> --args …\`: starts the app's program with the arguments, apart, and returns.
+  const openScript = `
+    import { spawn } from "node:child_process";
+    import { appendFileSync } from "node:fs";
+    import { join } from "node:path";
+    const args = process.argv.slice(2);
+    appendFileSync(join(process.env.FAKE_STATE, "open.log"), \`\${JSON.stringify(args)}\\n\`);
+    spawn(args[args.indexOf("-a") + 1], args.slice(args.indexOf("--args") + 1), { detached: true, stdio: "ignore" }).unref();
+  `;
+  // The Mac's \`lsappinfo\`: the app in front is another one, or the first browser started, with FAKE_FRONT
+  // "start" from its start, with "later" once a helper has said so.
+  const lsappinfoScript = `
+    import { existsSync, readdirSync } from "node:fs";
+    import { join } from "node:path";
+    const dir = process.env.FAKE_STATE;
+    const now = process.env.FAKE_FRONT === "start" || (process.env.FAKE_FRONT === "later" && existsSync(join(dir, "front-now")));
+    const front = now && readdirSync(dir).find((name) => name.startsWith("pid-browser-"))?.split("-").at(-1);
+    process.stdout.write(process.argv[2] === "front" ? "ASN:0x0-0x1:\\n" : \`"pid"=\${front ?? 1}\\n\`);
+  `;
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
   interface Started { browser: string; args: string[]; launcher: string | null; accessibility: (string | undefined)[]; userJs: string | null }
 
-  /** Runs run.mjs with stand-in helpers and browsers, as on Linux, or as on Windows (`win32`). */
-  async function runDriver(platform: "linux" | "win32" = "linux") {
+  /** Runs run.mjs with stand-in helpers and browsers, as on Linux, Windows (`win32`) or the Mac
+   * (`darwin`: Chrome alone, or the browsers named; `front`: the browser is in front from its start, or comes
+   * to the front at its page's first screen read). */
+  async function runDriver(platform: "linux" | "win32" | "darwin" = "linux", { browsers = ["firefox", "chrome"], front = undefined as "start" | "later" | undefined } = {}) {
     const root = mkdtempSync(join(tmpdir(), "voice-run-"));
     const [home, helpers, state, bin] = ["home", "helpers", "state", "bin"].map((name) => join(root, name)) as [string, string, string, string];
     for (const dir of [home, helpers, state, bin]) mkdirSync(dir);
@@ -822,30 +913,39 @@ describe("run.mjs", () => {
       chmodSync(path, 0o755);
     };
     const windows = platform === "win32";
-    const names = windows ? ["voice-windows", "voice-screen-reader", "voice-field-reader"] : ["voice-linux", "voice-screen-reader", "voice-field-reader", "voice-hotkey"];
+    const mac = platform === "darwin";
+    const names = windows ? ["voice-windows", "voice-screen-reader", "voice-field-reader"] : mac ? ["voice-macos", "voice-screen-reader", "voice-field-reader"] : ["voice-linux", "voice-screen-reader", "voice-field-reader", "voice-hotkey"];
     for (const name of names) program(join(helpers, windows ? `${name}.exe` : name), join(root, `${name}.mjs`), helperScript);
     program(join(root, "browser"), join(root, "browser.mjs"), browserScript);
     program(join(bin, "powershell.exe"), join(root, "powershell.mjs"), powershellScript);
+    program(join(bin, "open"), join(root, "open.mjs"), openScript);
+    program(join(bin, "lsappinfo"), join(root, "lsappinfo.mjs"), lsappinfoScript);
     // Another process with a profile of its own, which the run must leave running.
     const other = spawn(process.execPath, ["-e", "setInterval(() => undefined, 1000)", "--", `--user-data-dir=${join(home, "voice-browser-pages-other")}`], { stdio: "ignore" });
     writeFileSync(join(state, `pid-other-${other.pid}`), JSON.stringify({ args: [`--user-data-dir=${join(home, "voice-browser-pages-other")}`] }));
     const launcher = join(root, "chromium.desktop");
     const child = spawn(process.execPath, [
-      // On Windows, as Node there names it.
-      ...(windows ? ["--import", `data:text/javascript,Object.defineProperty(process, "platform", { value: "win32" });`] : []),
-      join(pages, "run.mjs"), "--helpers", helpers, "--browser", `firefox=${join(root, "browser")}`,
-      "--browser", `chrome=${join(root, "browser")}`, ...(windows ? [] : ["--desktop-file", `chrome=${launcher}`])], {
-      env: { ...process.env, HOME: home, FAKE_STATE: state, PATH: `${bin}:${process.env.PATH ?? ""}` },
+      // The system as Node there names it.
+      "--import", `data:text/javascript,Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });`,
+      join(pages, "run.mjs"), "--helpers", helpers, ...browsers.flatMap((browser) => ["--browser", `${browser}=${join(root, "browser")}`]),
+      ...(windows || mac ? [] : ["--desktop-file", `chrome=${launcher}`])], {
+      env: { ...process.env, HOME: home, FAKE_STATE: state, PATH: `${bin}:${process.env.PATH ?? ""}`, ...(front ? { FAKE_FRONT: front } : {}) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
+    let errors = "";
     child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => { errors += chunk.toString(); });
     const status = await new Promise<number | null>((resolve) => child.on("exit", resolve));
     const pids = (kind: string) => readdirSync(state).filter((name) => name.startsWith(`pid-${kind}-`)).map((name) => Number(name.split("-").at(-1)));
     const started = readdirSync(state).filter((name) => name.startsWith("pid-browser-")).map((name) => JSON.parse(readFileSync(join(state, name), "utf8")) as Started);
     const helperNames = readdirSync(state).filter((name) => name.startsWith("pid-helper-")).map((name) => name.split("-").slice(2, -1).join("-"));
     const activated = readdirSync(state).filter((name) => name.startsWith("activated-")).map((name) => Number(name.split("-").at(-1)));
-    return { root, home, launcher, output, status, started, browsers: pids("browser"), helpers: pids("helper"), helperNames, activated, other };
+    const switches = readdirSync(state).filter((name) => name.startsWith("pid-helper-")).map((name) => readFileSync(join(state, name), "utf8"));
+    const opened = existsSync(join(state, "open.log")) ? readFileSync(join(state, "open.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]) : [];
+    const requested = existsSync(join(state, "requests.log")) ? readFileSync(join(state, "requests.log"), "utf8") : "";
+    const devtools = readdirSync(state).filter((name) => name.startsWith("devtools-")).map((name) => JSON.parse(readFileSync(join(state, name), "utf8")) as { method: string; params: { url: string; newWindow: boolean; background: boolean } });
+    return { root, home, launcher, output, errors, status, started, browsers: pids("browser"), helpers: pids("helper"), helperNames, switches, devtools, opened, requested, activated, other };
   }
 
   // The stand-ins are POSIX shell scripts; on Windows the driver starts the helpers' .exe programs,
@@ -906,6 +1006,90 @@ describe("run.mjs", () => {
       expect([...browsers, ...helpers].filter(alive)).toEqual([]);
       expect(readdirSync(home)).toEqual([]);
       expect(alive(other.pid ?? 0)).toBe(true);
+    } finally {
+      other.kill();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("on the Mac, starts the debug helpers reading the app behind, and opens each page in Chrome in the background over its DevTools port", async () => {
+    const { root, home, output, status, started, browsers, helpers, helperNames, switches, devtools, opened, activated, other } = await runDriver("darwin", { browsers: ["chrome"] });
+    try {
+      expect(output).toContain("PASS chrome codemirror short-document identity");
+      // The short code page read whole and right (a read recorded as failing on the Mac that reads right is "FIXED").
+      expect(output.split("\n").filter((line) => /^(PASS|FIXED) chrome codemirror /.test(line) && !line.includes(" long-"))).toHaveLength(1 + 5 * 3);
+      expect(output).toContain("FIXED chrome codemirror line-start readScreen");
+      expect(status).toBe(1);
+      expect(new Set(helperNames)).toEqual(new Set(["voice-macos", "voice-screen-reader", "voice-field-reader"]));
+      expect(new Set(switches)).toEqual(new Set(["1"]));
+      // Chrome started by \`open\` without bringing it to the front (-g), a new instance each page (-n), with no
+      // window of its own and its DevTools port, then asked for each page's window behind.
+      expect(opened).toHaveLength(4);
+      for (const args of opened) expect(args.slice(0, args.indexOf("-a"))).toEqual(["-g", "-n"]);
+      expect(started).toHaveLength(4);
+      for (const each of started) {
+        expect(each.args).toContain("--no-startup-window");
+        expect(each.args).toContain("--remote-debugging-port=0");
+        expect(each.args).toContain("--force-renderer-accessibility");
+        expect(each.args.filter((arg) => arg.startsWith("--user-data-dir=")).map((arg) => arg.startsWith(`--user-data-dir=${join(home, "voice-browser-pages-")}`))).toEqual([true]);
+      }
+      expect(devtools.map(({ method, params }) => [method, params.newWindow, params.background, new URL(params.url).pathname])).toEqual(expect.arrayContaining([
+        ["Target.createTarget", true, true, "/codemirror.html"], ["Target.createTarget", true, true, "/compose.html"],
+      ]));
+      expect(devtools).toHaveLength(4);
+      expect(activated).toEqual([]);
+      // Every browser and helper ended, and every profile deleted; the other process is still running.
+      expect([...browsers, ...helpers].filter(alive)).toEqual([]);
+      expect(readdirSync(home)).toEqual([]);
+      expect(alive(other.pid ?? 0)).toBe(true);
+    } finally {
+      other.kill();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("on the Mac, stops at once when Chrome comes to the front, ending it and deleting its profile", async () => {
+    const { root, home, errors, status, browsers, helpers, devtools, requested, output, other } = await runDriver("darwin", { browsers: ["chrome"], front: "start" });
+    try {
+      expect(status).toBe(2);
+      expect(errors).toContain("Chrome came to the front: the run stops");
+      expect(browsers).toHaveLength(1);
+      // Stopped before its page's window was asked for: nothing read, no read written.
+      expect(devtools).toEqual([]);
+      expect(requested).not.toContain("readScreen");
+      expect(output).toBe("");
+      await vi.waitFor(() => { expect([...browsers, ...helpers].filter(alive)).toEqual([]); }, { timeout: 10_000 });
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      other.kill();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("on the Mac, stops at once when Chrome comes to the front partway through a page, reading no further", async () => {
+    const { root, home, errors, status, browsers, helpers, devtools, requested, output, other } = await runDriver("darwin", { browsers: ["chrome"], front: "later" });
+    try {
+      expect(status).toBe(2);
+      expect(errors).toContain("Chrome came to the front: the run stops");
+      // Its page was being read when it came to the front; no later page was opened, and the page's reads never finished.
+      expect(requested).toContain("readScreen");
+      expect(devtools).toHaveLength(1);
+      expect(browsers).toHaveLength(1);
+      expect(output).not.toContain("reads as expected");
+      await vi.waitFor(() => { expect([...browsers, ...helpers].filter(alive)).toEqual([]); }, { timeout: 10_000 });
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      other.kill();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("on the Mac, refuses any browser but Chrome before it starts anything", async () => {
+    const { root, status, errors, started, helpers, other } = await runDriver("darwin");
+    try {
+      expect(status).toBe(1);
+      expect(errors).toContain("on the Mac, only Chrome is read");
+      expect([started, helpers]).toEqual([[], []]);
     } finally {
       other.kill();
       rmSync(root, { recursive: true, force: true });

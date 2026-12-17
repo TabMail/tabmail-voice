@@ -31,6 +31,27 @@ export const knownFailures = {
     "firefox codemirror empty-line readScreen": 402,
     "firefox codemirror long-empty-line readScreen": 402,
   },
+  // macOS on a Mac mini (ARM64), Chrome read in the background by the debug helpers (2026-12-17). #524: the
+  // screen read leaves out the breaks between a rich editor's lines. #525: the field read drops an empty line.
+  // #526: the anchor on CodeMirror's empty line, the page's first case, is a few points left of the caret, so
+  // every other case's anchor is off from it.
+  darwin: {
+    "chrome codemirror line-start readScreen": 524,
+    "chrome codemirror mid-line readScreen": 524,
+    "chrome codemirror line-end readScreen": 524,
+    "chrome codemirror selection readScreen": 524,
+    "chrome codemirror long-mid-line readScreen": 524,
+    "chrome compose long-mid-line readScreen": 524,
+    "chrome codemirror empty-line focusedFieldValue": 525,
+    "chrome codemirror long-empty-line focusedFieldValue": 525,
+    "chrome compose empty-line focusedFieldValue": 525,
+    "chrome compose long-empty-line focusedFieldValue": 525,
+    "chrome codemirror line-start caretAnchor": 526,
+    "chrome codemirror mid-line caretAnchor": 526,
+    "chrome codemirror line-end caretAnchor": 526,
+    "chrome codemirror selection caretAnchor": 526,
+    "chrome codemirror long-mid-line caretAnchor": 526,
+  },
 };
 
 /** Issues whose reads fail in some runs and not in others, as the machine's load makes a read take

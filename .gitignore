@@ -55,7 +55,8 @@ scratchpad/
 Scripts/stt-compare/recordings/
 Scripts/stt-compare/results/
 
-# Electron app (apps/desktop): dependencies and build output.
-apps/desktop/node_modules/
+# Electron app (apps/desktop): dependencies and build output. Dependencies at any depth (a test run
+# from another folder leaves its cache in a node_modules/ there).
+node_modules/
 apps/desktop/dist/
 apps/desktop/release/

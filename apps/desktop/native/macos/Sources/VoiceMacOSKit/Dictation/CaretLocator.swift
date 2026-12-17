@@ -303,7 +303,12 @@ enum CaretLocator {
     static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
-        guard result == .success else { logIfUnanswered(result, name); return nil }
+        guard result == .success else {
+            #if DEBUG
+            if let focus = BackgroundTestApp.focus(of: element, name) { return focus }
+            #endif
+            logIfUnanswered(result, name); return nil
+        }
         return value
     }
 

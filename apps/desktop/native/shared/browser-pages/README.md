@@ -1,7 +1,7 @@
 # Real browser-page tests
 
 Voice's caret and screen reads are unit-tested on modelled accessibility trees. These pages put real
-browser editors under the Linux and Windows helpers instead, so a read that only a real browser gets
+browser editors under the Linux, Windows and Mac helpers instead, so a read that only a real browser gets
 wrong (an Overleaf caret on an empty line read as following the line above, #355) fails a test.
 
 - `codemirror.html`: a code editor shaped like Overleaf's: CodeMirror 6 with line numbers and LaTeX
@@ -24,8 +24,8 @@ app does:
 - `focusedFieldValue` (voice-field-reader): the editor's text holds the caret's line between its
   neighbours;
 - `caretAnchor` (the main helper; on Linux, the Shell's caret where it has none or its request fails): each anchor sits
-  where the page drew its caret, as far from it as every other caret on the page; on Windows, where
-  the page knows its place on the screen, at that place too. A selection's anchor may be at either of
+  where the page drew its caret, as far from it as every other caret on the page; on Windows and the
+  Mac, where the page knows its place on the screen, at that place too. A selection's anchor may be at either of
   its ends. Wayland tells a page nothing of its place,
   so there only the carets' places relative to each other are checked.
 
@@ -52,6 +52,31 @@ names the app), the browser is an unknown app. It prints one line a read and exi
 the Ubuntu and Windows test machines, not in CI: the build machines have no desktop session or browser.
 This live run is the only check of real browser pages on Linux and Windows: no recording of a page is
 replayed in the unit tests.
+
+### On the Mac
+
+The Mac run reads Chrome in a window kept behind the windows in front, so it runs while the Mac is in
+use and never takes the screen, the keyboard or the mouse. Build the helpers in debug
+(`swift build --package-path native/macos`, from `apps/desktop`) and give their folder:
+
+```sh
+node run.mjs --helpers <debug build folder> --browser chrome="/Applications/Google Chrome.app"
+```
+
+Chrome comes to the front when it opens a window at its start, so `run.mjs` starts it with no window
+and asks it, over its local DevTools port, for the page's window in the background. Should Chrome
+come to the front anyway, the run stops at once. An app behind the others gives Accessibility no
+focused window or element, so the debug helpers alone, when `VOICE_TEST_BACKGROUND_APP=1` (`run.mjs`
+sets it), look the focus up in the app's first window instead, and the screen reader reads the app it
+is told (`testBackgroundApp`) as the one in front (`BackgroundTestApp`). With none named, or the named app
+ended, there is no app in front: the app really in front is never read in its place. That code is
+compiled into debug builds only (`test/native/macosBackgroundTestApp.test.ts` keeps it inside
+`#if DEBUG`), and `scripts/macos/compare-release-helpers.sh <base>` shows a change leaves the release
+helpers byte-for-byte as they were. Every read after those lookups is the helper's own.
+
+Only Chrome is read on the Mac. Firefox behind other windows names its own window frame as focused and
+gives its editor no selection, so there is no caret to read; Firefox's reads are checked live on
+Linux and Windows.
 
 `codemirror.js` is CodeMirror, bundled by `scripts/browser-pages.mts` (run it after a CodeMirror
 update; a test fails until it is) with each package's version and licence at its top.

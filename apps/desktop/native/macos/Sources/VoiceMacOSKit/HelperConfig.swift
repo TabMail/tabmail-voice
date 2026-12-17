@@ -106,4 +106,10 @@ enum HelperConfig {
     /// before the later as the clock turned back. Two hours is the most any zone turns it back
     /// (Antarctica/Troll), and a series' occurrences are nearly a day or more apart.
     static let eventOccurrenceTolerance: TimeInterval = 2 * 60 * 60
+
+    #if DEBUG
+    /// Debug builds only (`BackgroundTestApp`): the most elements of a background window walked to
+    /// find the one that says it is focused. A test page's window holds a few hundred.
+    static let backgroundTestFocusWalkLimit = 20_000
+    #endif
 }

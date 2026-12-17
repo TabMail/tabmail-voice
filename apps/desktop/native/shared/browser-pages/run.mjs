@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Reads real browser editors with the Linux or Windows helpers: the code editor page (CodeMirror,
+// Reads real browser editors with the Linux, Windows or Mac helpers: the code editor page (CodeMirror,
 // as Overleaf) and the mail page (a contenteditable, as Gmail), each short and long, in each
 // browser named. Every caret of `document.mjs`'s cases is put in the page, then read three ways,
 // as the app reads it: the screen read's caret context (`readScreen`, voice-screen-reader), the
@@ -18,21 +18,25 @@
 // a program it starts (GIO_LAUNCHED_DESKTOP_FILE): without the GNOME extension, the helpers know an
 // app by it, and a browser whose program is not its launcher's (a snap) is otherwise an app they
 // cannot name, and its identity read fails. With the extension, the Shell names it.
+// On the Mac, with the DEBUG helpers (`swift build`, not the release build), Chrome only, named by
+// its app (`--browser chrome="/Applications/Google Chrome.app"`): it reads a Chrome window kept
+// behind the windows in front, so it can run while the Mac is in use (README).
 // Prints one line a read, and one for a page whose reads could not go on; exits 1 if any read fails
 // (or one recorded as failing passes). `driver.mjs` makes the reads; this starts the helpers, the
 // browsers and the pages' server for it.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { browserNames } from "./checks.mjs";
-import { pageChannel, readPages, rpc } from "./driver.mjs";
+import { pageChannel, readPages, rpc, timing } from "./driver.mjs";
 
 const files = new Set(["codemirror.html", "codemirror-page.mjs", "codemirror.js", "compose.html", "compose.mjs", "document.mjs", "harness.mjs"]);
 const here = import.meta.dirname;
 const windows = process.platform === "win32";
+const mac = process.platform === "darwin";
 const exe = windows ? ".exe" : "";
 
 const options = { helpers: "", browsers: [], desktopFiles: {} };
@@ -48,15 +52,20 @@ for (let index = 2; index < process.argv.length; index += 2) {
   } else throw new Error(`unknown option ${flag}`);
 }
 if (!options.helpers || options.browsers.length === 0) throw new Error("usage: node run.mjs --helpers <folder> --browser <name>=<path> …");
+// A browser not in front gives the Mac's Accessibility its page's focused editor only in Chrome:
+// Firefox names its own window frame as focused and gives no selection (README).
+if (mac && options.browsers.some(({ name }) => name !== "chrome")) throw new Error("on the Mac, only Chrome is read (README)");
 
-/** The helper processes, as the app starts them. */
+/** The helper processes, as the app starts them; on the Mac, the debug helpers reading the browser
+ * kept behind the windows in front (`BackgroundTestApp`). */
 function startHelpers() {
-  const start = (name) => rpc(name, spawn(join(options.helpers, `${name}${exe}`), [], { stdio: ["pipe", "pipe", "pipe"] }));
+  const env = mac ? { ...process.env, VOICE_TEST_BACKGROUND_APP: "1" } : process.env;
+  const start = (name) => rpc(name, spawn(join(options.helpers, `${name}${exe}`), [], { stdio: ["pipe", "pipe", "pipe"], env }));
   const helpers = {
-    main: start(windows ? "voice-windows" : "voice-linux"),
+    main: start(windows ? "voice-windows" : mac ? "voice-macos" : "voice-linux"),
     reader: start("voice-screen-reader"),
     fieldReader: start("voice-field-reader"),
-    shell: windows ? null : start("voice-hotkey"),
+    shell: windows || mac ? null : start("voice-hotkey"),
     stop() {
       for (const each of [helpers.main, helpers.reader, helpers.fieldReader, helpers.shell]) each?.child.kill();
     },
@@ -86,7 +95,73 @@ const server = createServer((request, response) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = server.address().port;
 
+/** The process of the app in front (`lsappinfo`), or 0 when it names none. */
+function frontPid() {
+  const asn = spawnSync("lsappinfo", ["front"], { encoding: "utf8" }).stdout.trim();
+  return Number(/"pid"=(\d+)/.exec(spawnSync("lsappinfo", ["info", "-only", "pid", asn], { encoding: "utf8" }).stdout)?.[1] ?? 0);
+}
+
+/** A Mac Chrome window kept behind the windows in front. Chrome brings itself to the front when it
+ * opens a window at its start; started with none, and given the page's window over its local DevTools
+ * port in the background, it stays behind (measured 2026-12-16). Should it ever come to the front,
+ * the run stops at once: it never works over the windows of whoever uses the Mac. */
+function launchMac(browser, url) {
+  const profile = mkdtempSync(join(homedir(), "voice-browser-pages-"));
+  spawnSync("open", ["-g", "-n", "-a", browser.path, "--args", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+    "--disable-sync", "--disable-extensions", "--force-renderer-accessibility", "--disable-features=MacAppCodeSignClone",
+    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--no-startup-window", "--remote-debugging-port=0"], { stdio: "ignore" });
+  let watch = null;
+  let closed = false;
+  /** Ends Chrome: its own process once found, else every process started with its profile. */
+  const stop = () => {
+    if (window.pid) { try { process.kill(window.pid, "SIGTERM"); } catch { /* already gone */ } }
+    else spawnSync("pkill", ["-f", `user-data-dir=${profile}`]);
+  };
+  /** Stops the run at once, Chrome ended and its profile deleted, should Chrome be in front. */
+  const guard = () => {
+    if (frontPid() !== window.pid) return;
+    process.stderr.write("Chrome came to the front: the run stops\n");
+    stop();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    process.exit(2);
+  };
+  const window = {
+    pid: undefined,
+    activate() {},
+    async close() {
+      closed = true;
+      clearInterval(watch);
+      stop();
+      await delay(1000);
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
+      catch (error) { process.stderr.write(`the profile ${profile} was left: ${error.code}\n`); }
+    },
+  };
+  (async () => {
+    // Chrome writes the port it took, and its browser target's path, once it listens.
+    const portFile = join(profile, "DevToolsActivePort");
+    for (let waited = 0; !existsSync(portFile) && waited < timing.page; waited += timing.retry) await delay(timing.retry);
+    if (closed) return;
+    const [port, path] = readFileSync(portFile, "utf8").split("\n");
+    // Chrome's own process: the one started with this profile that is no helper of another type.
+    window.pid = spawnSync("pgrep", ["-f", `user-data-dir=${profile}`], { encoding: "utf8" }).stdout.trim().split("\n").map(Number)
+      .find((pid) => pid > 0 && !spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes("--type="));
+    if (!window.pid) throw new Error("no Chrome process was started with its profile");
+    // Checked before the page's window is asked for, then all along.
+    guard();
+    watch = setInterval(guard, timing.retry);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+    await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("error", reject); });
+    const made = new Promise((resolve) => socket.addEventListener("message", resolve));
+    socket.send(JSON.stringify({ id: 1, method: "Target.createTarget", params: { url, newWindow: true, background: true } }));
+    await made;
+    socket.close();
+  })().catch((error) => process.stderr.write(`Chrome did not open the page: ${error.message}\n`));
+  return window;
+}
+
 function launch(browser, url) {
+  if (mac) return launchMac(browser, url);
   const profile = mkdtempSync(join(homedir(), "voice-browser-pages-"));
   let args;
   if (browser.name === "firefox") {

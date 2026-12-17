@@ -511,42 +511,29 @@ struct MarkerCaretSourceTests {
         #expect(provider.boundsAsked.isEmpty)
     }
 
-    /// A caret on an empty line of Overleaf's code editor in Firefox, read through the elements
-    /// Accessibility gave there (`gecko-code-editor-tree.json`: roles and places, no text): each
-    /// line is a block of many highlighted pieces, 481 elements in all, more than the walk's
-    /// budget. The caret starts the line after the one above, so the text before it ends in that
-    /// line's break and a dictation there is not spaced from the line above (issue #355).
-    @Test func aCaretInARealGeckoCodeEditorGetsTheBreakBeforeIt() throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("shared/context/gecko-code-editor-tree.json")
-        let fixture = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        let length = try #require(fixture["length"] as? Int), caret = try #require(fixture["caret"] as? Int)
-        let breaks = try #require(fixture["breaks"] as? [Int])
-        func node(_ value: [String: Any]) throws -> LineNode {
-            let range = try #require(value["range"] as? [Int])
-            let made = LineNode(range[0], range[1] - range[0], role: try #require(value["role"] as? String))
-            made.children = try ((value["children"] as? [[String: Any]]) ?? []).map(node)
-            return made
+    /// A caret on an empty line of a code editor in Firefox, as Gecko gives it (Overleaf, issue #355):
+    /// each line a block of many highlighted pieces, more elements in all than the walk's budget; the
+    /// empty line's break left out of the text, the caret at the end of the line above, its marker in
+    /// that line's last piece, and drawn at the editor's left edge, left of that line's last
+    /// character. The caret starts the line after the one above, so the text before it ends in that
+    /// line's break and a dictation there is not spaced from the line above.
+    @Test func aCaretOnAnEmptyLineOfADenseGeckoEditorGetsTheBreakBeforeIt() throws {
+        let pieces = 16, width = 5, count = 30, caretLine = 14
+        let lines = (0..<count).map { index in
+            let line = LineNode(index * pieces * width, pieces * width)
+            line.children = (0..<pieces).map { LineNode(line.span.location + $0 * width, width, role: "AXStaticText") }
+            return line
         }
-        let field = try #require(fixture["field"] as? [String: Any])
-        let lines = try ((field["children"] as? [[String: Any]]) ?? []).map(node)
-        let path = try #require(fixture["caretElement"] as? [Int])
-        func rect(_ key: String) throws -> CGRect {
-            let numbers = try #require(fixture[key] as? [Double])
-            return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
-        }
-        let caretDrawn = try rect("caretDrawn"), beforeDrawn = try rect("beforeDrawn")
-        // Synthetic words of the field's length, with its line breaks where the field has them: a
-        // space after every five letters, never next to a break or the caret. One unbroken run of
-        // letters would look like a secret, and the redaction would hide it whole.
-        let space = { (offset: Int) in offset % 6 == 5 && offset != caret - 1 && offset != caret && !breaks.contains(offset + 1) }
-        let text = String((0..<length).map { breaks.contains($0) ? "\n" : space($0) ? " " : "x" })
+        let length = count * pieces * width, caret = NSMaxRange(lines[caretLine].span)
+        // Synthetic words: a space after every five letters, never next to the caret. One unbroken run
+        // of letters would look like a secret, and the redaction would hide it whole.
+        let text = String((0..<length).map { $0 % 6 == 5 && $0 != caret - 1 && $0 != caret ? " " : "x" })
         let provider = Provider(text: text, selection: NSRange(location: caret, length: 0))
         provider.lines = lines
-        provider.caretLine = lines[path[0]].children[path[1]]
+        provider.caretLine = lines[caretLine].children[pieces - 1]
         provider.drawn = { range in
-            range == NSRange(location: caret, length: 0) ? caretDrawn : range == NSRange(location: caret - 1, length: 1) ? beforeDrawn : nil
+            range == NSRange(location: caret, length: 0) ? CGRect(x: 900.5, y: 663.5, width: 1, height: 32)
+                : range == NSRange(location: caret - 1, length: 1) ? CGRect(x: 1236.5, y: 663.5, width: 12, height: 25) : nil
         }
         let parts = try #require(provider.read()?.parts)
         #expect(parts[0].hasSuffix("x\n"))

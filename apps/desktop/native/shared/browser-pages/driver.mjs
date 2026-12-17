@@ -90,16 +90,19 @@ export function pageChannel({ page = timing.page } = {}) {
   return channel;
 }
 
-/** Reads every page, short and long, in every browser named, on `platform` ("linux" or "win32"):
+/** Reads every page, short and long, in every browser named, on `platform` ("linux", "win32" or "darwin"):
  * each case's caret put in the page, then read three ways, as the app reads it, and judged by
  * `checks.mjs`. `startHelpers()` gives the helpers (`main`, `reader`, `fieldReader` and, on Linux,
  * `shell`) and `stop()`; they are started again after a page that failed, which can leave one still
  * busy with a read that timed out. `launch(browser, url)` opens a page's window (`activate()`,
- * `close()`), `url(page, size)` names it. Writes one line a read, and one for a page whose reads
+ * `close()`, and on the Mac its browser's process, `pid`), `url(page, size)` names it. Writes one line a read, and one for a page whose reads
  * could not go on; resolves with the reads and the run's exit status: 1 if any read fails (or one
  * recorded as failing passes). */
 export async function readPages({ platform, browsers, startHelpers, launch, channel, url, write, wait = delay, times = timing }) {
   const windows = platform === "win32";
+  // The Mac reads a browser kept behind the windows in front (the debug helpers' `BackgroundTestApp`):
+  // the screen reader is told which app to read as in front, and names the window the app captures.
+  const mac = platform === "darwin";
   let helpers = startHelpers();
   let reads = 0;
 
@@ -138,8 +141,10 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
 
   /** The caret anchor as the app asks it, for the hold's window: the main helper's, then on Linux the
    * Shell's, also where the main helper's request fails, as the app goes on to the Shell's then. A
-   * capture that named no window asks nothing, as the app asks nothing then. */
+   * capture that named no window asks nothing, as the app asks nothing then. The Mac asks by the
+   * captured window's process. */
   async function caretAnchor(front) {
+    if (mac) return typeof front?.pid === "number" ? helpers.main.request("caretAnchor", { pid: front.pid }).catch(() => null) : null;
     if (typeof front?.window !== "number") return null;
     const target = { window: front?.window };
     const anchor = await helpers.main.request("caretAnchor", target).catch(() => null);
@@ -151,9 +156,11 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
    * no focused element to read. Gives that first read, for the app it names. An app the helpers
    * could not name (on Linux, an empty bundle ID) is taken as the browser, nothing else being in
    * front; another app named is not, nor a reply naming none (a hidden screen). Windows names an
-   * app by its program (`appName`), with no bundle ID. */
+   * app by its program (`appName`), with no bundle ID. The Mac's screen reader is first told the
+ * browser's process, the app it reads as in front. */
   async function bringToFront(browser, window, testCase) {
     let last = "nothing";
+    if (mac) await helpers.reader.request("testBackgroundApp", { pid: window.pid });
     for (let tries = 0; tries < times.front; ++tries) {
       if (windows) window.activate();
       await channel.send({ kind: "select", line: testCase.line, from: testCase.from, to: testCase.to });
@@ -203,19 +210,20 @@ export async function readPages({ platform, browsers, startHelpers, launch, chan
               const want = documentLines[testCase.line].slice(testCase.from, testCase.to);
               if (placed.selected !== want) throw new Error(`${key}: the page selected ${JSON.stringify(placed.selected)}, not ${JSON.stringify(want)}`);
               record(`${key} readScreen`, checkScreen(documentLines, testCase, await readCaret(browser, documentLines, testCase)));
-              // The window as the app captures it at key-down.
-              const front = await helpers.main.request("captureTarget");
+              // The window as the app captures it at key-down (on the Mac, the screen reader's capture).
+              const front = await (mac ? helpers.reader : helpers.main).request("captureTarget");
               const target = windows ? { window: front?.window } : { pid: front?.pid };
               const field = await settled(() => helpers.fieldReader.request("focusedFieldValue", { ...policy, ...target, maxLength: fieldMaxLength }), (reply) => checkField(documentLines, testCase, reply));
               record(`${key} focusedFieldValue`, checkField(documentLines, testCase, field));
               // Judged as the page's reads are, so an anchor the browser has not moved yet is asked again.
-              const entry = (anchor) => ({ name: testCase.name, report: placed, anchor });
-              const anchor = await settled(() => caretAnchor(front), (rect) => checkAnchors([...anchors, entry(rect)], { onScreen: windows }).filter(({ name }) => name === testCase.name));
+              // Mac Accessibility gives points, which a page's CSS pixels are at its 100% zoom, whatever the screen's scale.
+              const entry = (anchor) => ({ name: testCase.name, report: mac ? { ...placed, scale: 1 } : placed, anchor });
+              const anchor = await settled(() => caretAnchor(front), (rect) => checkAnchors([...anchors, entry(rect)], { onScreen: windows || mac }).filter(({ name }) => name === testCase.name));
               anchors.push(entry(anchor));
             }
             // Wayland tells a page nothing of its place on the screen, so there only the carets'
             // places relative to each other are checked.
-            const wrong = checkAnchors(anchors, { onScreen: windows });
+            const wrong = checkAnchors(anchors, { onScreen: windows || mac });
             for (const { name } of anchors) record(`${browser.name} ${page} ${name} caretAnchor`, wrong.filter((each) => each.name === name).map(({ why }) => why));
             channel.deliver({ kind: "done" });
           } catch (error) {
