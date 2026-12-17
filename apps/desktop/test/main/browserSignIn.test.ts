@@ -238,13 +238,10 @@ describe("a sign-in through the website", () => {
   });
 
   test("a request that reaches the listener after the sign-in ended is not adopted (the key is dropped)", async () => {
-    let server: Server | undefined;
-    const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(function (this: Server, ...args: unknown[]) {
-      server = this;
-      listen.mockRestore();
-      return (this.listen as (...a: unknown[]) => Server)(...args);
-    });
+    const listen = vi.spyOn(Server.prototype, "listen");
     const harness = start();
+    const server = listen.mock.contexts[0] as Server;
+    listen.mockRestore();
     const url = await opened(harness);
     const path = `/callback?c=${seal(JSON.stringify(WIRE), url.searchParams.get("key")!)}`;
     await get(Number(url.searchParams.get("port")), path);
@@ -252,7 +249,7 @@ describe("a sign-in through the website", () => {
     // The same request handed to the listener afterwards, as one already accepted on another connection would be.
     const answered: number[] = [];
     const response = { writeHead: (status: number) => (answered.push(status), response), end: () => response };
-    server!.emit("request", { method: "GET", url: `/callback?c=${seal(JSON.stringify(WIRE), url.searchParams.get("key")!)}` }, response);
+    server.emit("request", { method: "GET", url: `/callback?c=${seal(JSON.stringify(WIRE), url.searchParams.get("key")!)}` }, response);
     expect(answered).toEqual([404]);
     expect(harness.adopted).toHaveLength(1);
   });
