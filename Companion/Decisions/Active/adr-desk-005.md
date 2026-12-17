@@ -5,8 +5,8 @@ backend, so the same engine serves desktop, iOS and Thunderbird later.
 
 **Decision:** The app records 16 kHz mono 16-bit PCM (`AudioRecorder`), wraps it in WAV
 (`WAVEncoder`; FLAC since ADR-DESK-039) and posts it as base64 JSON to the TabMail backend's `POST /dictation/transcribe`,
-which relays it to an OpenRouter speech-to-text model. Requires TabMail sign-in (email one-time
-code, same flow as iOS) and an active subscription; dictation counts toward the account's usage.
+which relays it to an OpenRouter speech-to-text model. Requires TabMail sign-in (through the
+website in the browser since ADR-DESK-070; before it, an emailed one-time code) and an active subscription; dictation counts toward the account's usage.
 
 **Rationale:** One engine and one model switch (backend config) for every client; far better
 multilingual accuracy than Apple's on-device model.

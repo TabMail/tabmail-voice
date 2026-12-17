@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 /** The website's half of sign-in through the browser (ADR-DESK-070), for tests: seal a session to the app's
  * one-time key as js/voice-signin.js does, and hand it back to the app's loopback listener. */
 import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";

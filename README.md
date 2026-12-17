@@ -83,7 +83,7 @@ Those two are macOS permissions. On Ubuntu, Voice instead turns on its GNOME int
 holds the dictation key and places the pill at your cursor: log out and back in once when asked,
 then allow keyboard control when Ubuntu asks.
 
-Then sign in with your TabMail email in Settings (we email you a one-time code).
+Then sign in from Settings with Sign In with TabMail: your browser opens the TabMail website, you sign in there, and the app is signed in.
 
 ## Using it
 

@@ -93,7 +93,6 @@ const app = vi.hoisted(() => ({
   savesFail: false,
   /** The folders launch made the user's alone (root ADR-035). */
   restrictedFolders: [] as string[],
-  /** The account a sign-in code verifies as, when set; every other request still fails. */
   /** Why a file couldn't be read at launch, by its path: none is saved to (`JSONFileStore.problem`). */
   problems: new Map<string, import("../../src/core/util/keyValueStore.js").StoreProblem>(),
   /** The files not there at launch, by path (`JSONFileStore.isNew`). */
@@ -709,6 +708,16 @@ async function signInThroughBrowser(user: { id: string; email: string }): Promis
   const opened = app.opened.at(-1) ?? "";
   const session = { access_token: "access-signed-in", refresh_token: "refresh-signed-in", expires_at: Math.floor(Date.now() / 1000) + 3600, user };
   return { ...(await handBack(opened, session)), opened };
+}
+
+/** The sign-in state of each Settings state main pushes to the windows, repeats in a row taken once. */
+function recordSignInPushes(): SettingsState["signIn"][] {
+  const pushed: SettingsState["signIn"][] = [];
+  app.listeners.set("voice:state", [(_event, name, pushedState) => {
+    const signIn = (pushedState as SettingsState).signIn;
+    if (name === "settings" && JSON.stringify(signIn) !== JSON.stringify(pushed.at(-1))) pushed.push(signIn);
+  }]);
+  return pushed;
 }
 
 afterEach(() => {
@@ -2174,6 +2183,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   test("a sign-in waiting for the browser can be cancelled, and one whose browser would not open says so", async () => {
     const settingsState = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
     await launch("darwin");
+    const pushed = recordSignInPushes();
     expect(await send({ type: "startSignIn" })).toEqual({ error: null });
     expect(settingsState().signIn).toEqual({ waiting: true, problem: null });
     await vi.waitFor(() => expect(app.opened).toHaveLength(1));
@@ -2191,6 +2201,10 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(await send({ type: "startSignIn" })).toEqual({ error: null });
     await vi.waitFor(() => expect(settingsState().signIn).toEqual({ waiting: false, problem: "Couldn't open your browser." }));
     expect(settingsState().email).toBeNull();
+    // Settings was told of each start and each end, as it happened.
+    const waiting = { waiting: true, problem: null };
+    const idle = { waiting: false, problem: null };
+    expect(pushed).toEqual([waiting, idle, waiting, idle, waiting, { waiting: false, problem: "Couldn't open your browser." }]);
   });
 
   /** A sign-in that ended is not overwritten by the one before it: starting again while one waits ends the first,
@@ -2198,14 +2212,22 @@ test("the real capture pipeline reads the delayed captured identity in both scop
   test("starting a sign-in again shows only the newer sign-in's end", async () => {
     const settingsState = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
     await launch("darwin");
+    const pushed = recordSignInPushes();
     expect(await send({ type: "startSignIn" })).toEqual({ error: null });
     await vi.waitFor(() => expect(app.opened).toHaveLength(1));
+    expect(await send({ type: "startSignIn" })).toEqual({ error: null });
+    await vi.waitFor(() => expect(app.opened).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const answer = await signInThroughBrowser({ id: "user", email: "person@example.com" });
+    // The first sign-in ended (the second start cancelled it); the second still waits, and Settings says so.
+    expect(settingsState().signIn).toEqual({ waiting: true, problem: null });
+    expect(pushed).toEqual([{ waiting: true, problem: null }]);
 
-    expect(answer.status).toBe(303);
+    const session = { access_token: "access-signed-in", refresh_token: "refresh-signed-in", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: "user", email: "person@example.com" } };
+    expect((await handBack(app.opened[1] ?? "", session)).status).toBe(303);
     await vi.waitFor(() => expect(settingsState().email).toBe("person@example.com"));
-    expect(settingsState().signIn).toEqual({ waiting: false, problem: null });
+    await vi.waitFor(() => expect(settingsState().signIn).toEqual({ waiting: false, problem: null }));
+    expect(pushed).toEqual([{ waiting: true, problem: null }, { waiting: false, problem: null }]);
   });
 
   /** A debug switch change that moves the signed-in account to the other environment signs it out first, so
