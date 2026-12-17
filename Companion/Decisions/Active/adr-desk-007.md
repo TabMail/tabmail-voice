@@ -578,8 +578,10 @@ hundred lines did the same. Now, with each `children` answer, the helper says wh
 a block (the Mac by role, Windows from the cached control type), and the core does not walk an
 element with none. An inline child starts a line only right after a block sibling, and inline
 children are never gone into, so such an element holds no start. The starts are those the full walk
-gives: a differential test runs the walk with and without the skip on 1,500 random fields. Only
-the budget spent changes. Measured on the browser pages with the debug helpers: CodeMirror's
+gives: a differential test runs the walk with and without the skip on 1,500 random fields. The
+budget spent changes, and one more thing: an inline piece with no place inside a skipped element
+no longer ends the walk with no starts, as it is never placed. The starts kept are still each placed
+by their own ranges, and no break goes inside a secret (#365). Measured on the browser pages with the debug helpers: CodeMirror's
 window, 130 lines, in 35-72 ms with every start (from about 120 ms and the caret's start alone),
 and the long compose page in 259-269 ms with 101-104 starts (from 664-737 ms with none). Windows
 Chrome already read these pages (UI Automation lists fewer elements); it sends the same answer.

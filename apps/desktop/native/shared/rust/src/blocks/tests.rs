@@ -796,6 +796,10 @@ fn answers_out_of_turn_are_refused() {
         Err(1)
     );
     assert_eq!(
+        process(&json!({"state": state, "children": 2, "blocks": true, "placed": null})),
+        Err(1)
+    );
+    assert_eq!(
         process(&json!({"state": children["state"], "placed": null, "blocks": true})),
         Err(1)
     );
