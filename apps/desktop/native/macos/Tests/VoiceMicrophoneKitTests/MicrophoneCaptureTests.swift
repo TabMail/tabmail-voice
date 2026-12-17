@@ -203,6 +203,16 @@ struct MicrophoneCaptureSourceTests {
     /// both a prepare and a start resolve it among the connected devices, and an engine for a
     /// picked device is bound to it before its format is read. The engine cannot run without a
     /// microphone, so this reads the source.
+    /// The device list, which Settings offers and a pick is looked up in, leaves out a process's own
+    /// aggregate (`InputDevices.isProcessAggregate`, tested on its own in `InputDevicesTests`) before
+    /// it lists a device.
+    @Test func theListLeavesOutAProcesssOwnAggregate() throws {
+        let all = try body(of: "static func all() -> [InputDevice] {", in: code("InputDevices.swift"))
+        let guarded = try #require(all.range(of: "guard !isProcessAggregate(uid: uid, name: name) else { return nil }"))
+        let listed = try #require(all.range(of: "return InputDevice("))
+        #expect(guarded.upperBound <= listed.lowerBound)
+    }
+
     @Test func theNamedDeviceReachesTheEngine() throws {
         let service = try code("MicrophoneService.swift")
         // The prepare answers for the input the next start opens: the pick while it is there, else the

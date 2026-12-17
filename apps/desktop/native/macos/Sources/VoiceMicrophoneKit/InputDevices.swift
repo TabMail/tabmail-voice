@@ -25,7 +25,7 @@ struct InputDevice: Equatable {
 /// Sound › Input). The app names none for "System setting".
 enum InputDevices {
     /// Every device with an input stream that Core Audio does not hide, in its order, less the
-    /// aggregates that live only as long as some process (`isTransientAggregate`).
+    /// aggregate an audio engine makes for its process (`isProcessAggregate`).
     static func all() -> [InputDevice] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -39,9 +39,8 @@ enum InputDevices {
         return ids.prefix(Int(size) / MemoryLayout<AudioDeviceID>.size).compactMap { id in
             guard hasInput(id), !isHidden(id), let uid = string(kAudioDevicePropertyDeviceUID, of: id) else { return nil }
             let name = string(kAudioObjectPropertyName, of: id) ?? uid
-            let transport = transport(of: id)
-            guard !isTransientAggregate(uid: uid, name: name, isPrivateAggregate: transport == kAudioDeviceTransportTypeAggregate && isPrivate(id)) else { return nil }
-            return InputDevice(id: id, uid: uid, name: name, transport: transport)
+            guard !isProcessAggregate(uid: uid, name: name) else { return nil }
+            return InputDevice(id: id, uid: uid, name: name, transport: transport(of: id))
         }
     }
 
@@ -49,12 +48,12 @@ enum InputDevices {
     /// `CADefaultDeviceAggregate-<process id>-<n>`.
     static let processAggregatePrefix = "CADefaultDeviceAggregate-"
 
-    /// An aggregate device that belongs to one running process, not to the user: the one an audio
-    /// engine (voice processing among them) makes in any app, named by `processAggregatePrefix`, or
-    /// any aggregate its maker flagged private. It goes away with that process, so Settings never
-    /// offers it. Aggregates the user made in Audio MIDI Setup are neither, and stay.
-    static func isTransientAggregate(uid: String, name: String, isPrivateAggregate: Bool) -> Bool {
-        isPrivateAggregate || uid.hasPrefix(processAggregatePrefix) || name.hasPrefix(processAggregatePrefix)
+    /// The aggregate device an audio engine makes for its process (this helper's own included), by its
+    /// UID or name (`processAggregatePrefix`; Apple does not document the form). It goes away with that
+    /// process, so Settings never offers it. Aggregates the user made in Audio MIDI Setup stay. An
+    /// aggregate another app makes private is not listed to this process at all.
+    static func isProcessAggregate(uid: String, name: String) -> Bool {
+        uid.hasPrefix(processAggregatePrefix) || name.hasPrefix(processAggregatePrefix)
     }
 
     /// The device a prepare or start uses: the one `uid` names among `devices` when it is there,
@@ -152,21 +151,6 @@ enum InputDevices {
             mElement: kAudioObjectPropertyElementMain
         )
         return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &hidden) == noErr && hidden != 0
-    }
-
-    /// Whether an aggregate's composition says it is private to the process that made it
-    /// (`kAudioAggregateDeviceIsPrivateKey`).
-    private static func isPrivate(_ aggregate: AudioDeviceID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioAggregateDevicePropertyComposition,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var value: Unmanaged<CFDictionary>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFDictionary>?>.size)
-        guard AudioObjectGetPropertyData(aggregate, &address, 0, nil, &size, &value) == noErr, let value else { return false }
-        let composition = value.takeRetainedValue() as NSDictionary
-        return (composition[kAudioAggregateDeviceIsPrivateKey] as? NSNumber)?.boolValue ?? false
     }
 
     private static func string(_ selector: AudioObjectPropertySelector, of device: AudioDeviceID) -> String? {
