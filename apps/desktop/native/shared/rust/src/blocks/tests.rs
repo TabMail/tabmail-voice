@@ -11,20 +11,32 @@ struct Node {
 }
 
 /// The walk as the Mac's helper did it before the core decided it, offsets and all, kept here as
-/// the reference the core's walk must match.
-fn reference(nodes: &[Node], low: isize, high: usize, elements: usize) -> Option<Vec<usize>> {
+/// the reference the core's walk must match. `skips`: an element with no block among its children
+/// is not walked (#524); without it, every element's children are, as before.
+fn reference_walk(
+    nodes: &[Node],
+    low: isize,
+    high: usize,
+    elements: usize,
+    skips: bool,
+) -> Option<Vec<usize>> {
     let mut starts = std::collections::BTreeSet::new();
     let mut looks = 0;
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         nodes: &[Node],
         node: usize,
         low: isize,
         high: usize,
         elements: usize,
+        skips: bool,
         looks: &mut usize,
         starts: &mut std::collections::BTreeSet<usize>,
     ) -> bool {
         let children = &nodes[node].children;
+        if skips && !children.iter().any(|&child| nodes[child].block) {
+            return true;
+        }
         let place = |looks: &mut usize, child: usize| {
             *looks += 1;
             (*looks <= elements).then_some(&nodes[child])
@@ -53,15 +65,29 @@ fn reference(nodes: &[Node], low: isize, high: usize, elements: usize) -> Option
             if (block || after_block) && span.start as isize >= low {
                 starts.insert(span.start);
             }
-            if block && !walk(nodes, child, low, high, elements, looks, starts) {
+            if block && !walk(nodes, child, low, high, elements, skips, looks, starts) {
                 return false;
             }
             after_block = block;
         }
         true
     }
-    walk(nodes, 0, low, high, elements, &mut looks, &mut starts)
-        .then(|| starts.into_iter().collect())
+    walk(
+        nodes,
+        0,
+        low,
+        high,
+        elements,
+        skips,
+        &mut looks,
+        &mut starts,
+    )
+    .then(|| starts.into_iter().collect())
+}
+
+/// The walk the core makes: elements with no block child are not walked.
+fn reference(nodes: &[Node], low: isize, high: usize, elements: usize) -> Option<Vec<usize>> {
+    reference_walk(nodes, low, high, elements, true)
 }
 
 /// What the walk gives: the window's starts, the reference's, when that walk ends within the
@@ -131,7 +157,10 @@ fn through_core(
                 }
             };
             path.push(node);
-            reply = call(json!({"state": state, "children": nodes[node].children.len()}));
+            let blocks = nodes[node].children.iter().any(|&child| nodes[child].block);
+            reply = call(
+                json!({"state": state, "children": nodes[node].children.len(), "blocks": blocks}),
+            );
         } else {
             let asked = &ask["place"];
             path.truncate(asked["depth"].as_u64().unwrap() as usize + 1);
@@ -229,6 +258,12 @@ fn the_cores_walk_matches_the_reference_walk() {
                 (low.max(0), high),
                 (low.max(0), low.max(0) as usize),
             ] {
+                // Not walking an element with no block child loses no start: on an unlimited
+                // budget, the walk that skips them finds exactly what the one going into each did.
+                assert_eq!(
+                    reference_walk(&nodes, low, high, usize::MAX, true),
+                    reference_walk(&nodes, low, high, usize::MAX, false)
+                );
                 for elements in [0, 1, 3, 8, 20, 500] {
                     let got = through_core(&nodes, selection, (low, high), elements);
                     // A window walked whole within the budget gives what it gave before.
@@ -312,8 +347,9 @@ fn a_rich_editors_blocks_start_lines() {
     assert_eq!(through_core(&nodes, caret, (0, 30), 5), None);
 }
 
-/// Lines of `pieces` inline elements `width` long each, every line a block of the field.
-fn editor(lines: usize, pieces: usize, width: usize) -> Vec<Node> {
+/// Lines of `pieces` elements `width` long each (blocks or inline, as `blocks` says), every line a
+/// block of the field.
+fn editor(lines: usize, pieces: usize, width: usize, blocks: bool) -> Vec<Node> {
     let mut nodes = vec![Node {
         start: 0,
         length: lines * pieces * width,
@@ -335,7 +371,7 @@ fn editor(lines: usize, pieces: usize, width: usize) -> Vec<Node> {
             nodes.push(Node {
                 start: line * pieces * width + piece * width,
                 length: width,
-                block: false,
+                block: blocks,
                 children: vec![],
             });
         }
@@ -343,12 +379,37 @@ fn editor(lines: usize, pieces: usize, width: usize) -> Vec<Node> {
     nodes
 }
 
-/// A code editor whose window holds more elements than the budget (each highlighted piece of a
-/// line its own, as Overleaf's in Firefox): the caret starting a line still gets its start.
+/// A code editor's lines, each a dozen inline highlighted pieces (CodeMirror in Chrome on the Mac,
+/// 13 a line, #524): the lines are placed and their pieces are not, so a window of 130 lines fits
+/// the budget and keeps every line's start. Walking each line's pieces, it did not.
+#[test]
+fn a_code_editors_lines_are_placed_not_their_pieces() {
+    let (lines, pieces, width) = (130, 13, 5);
+    let nodes = editor(lines, pieces, width, false);
+    let caret = 65 * pieces * width;
+    let window = (caret as isize - 4000, caret + 4000);
+    let all: Vec<usize> = (0..lines)
+        .map(|line| line * pieces * width)
+        .filter(|&start| start as isize >= window.0 && start <= window.1)
+        .collect();
+    assert!(all.len() > 120);
+    assert_eq!(
+        through_core(&nodes, (caret as isize + 7, caret + 7), window, 300),
+        Some(all.clone())
+    );
+    assert_eq!(reference_walk(&nodes, window.0, window.1, 300, false), None);
+    assert_eq!(
+        reference_walk(&nodes, window.0, window.1, usize::MAX, false),
+        Some(all)
+    );
+}
+
+/// A field whose window holds more blocks than the budget (each piece of a line a block of its
+/// own): the caret starting a line still gets its start.
 #[test]
 fn a_dense_editor_keeps_the_start_at_the_caret_past_the_budget() {
     let (lines, pieces, width) = (40, 16, 5);
-    let nodes = editor(lines, pieces, width);
+    let nodes = editor(lines, pieces, width, true);
     let caret = 25 * pieces * width;
     let window = (caret as isize - 4000, caret + 4000);
     // The window needs every element: past the budget, as in the editor.
@@ -367,10 +428,10 @@ fn a_dense_editor_keeps_the_start_at_the_caret_past_the_budget() {
         through_core(&nodes, (0, lines * pieces * width), window, 300),
         None
     );
-    // With budget enough for the window, every line's start.
+    // With budget enough for the window, every piece's start.
     assert_eq!(
         through_core(&nodes, (caret as isize, caret), window, 1000),
-        Some((0..lines).map(|line| line * pieces * width).collect())
+        Some((0..lines * pieces).map(|piece| piece * width).collect())
     );
 }
 
@@ -379,7 +440,7 @@ fn a_dense_editor_keeps_the_start_at_the_caret_past_the_budget() {
 #[test]
 fn a_window_the_budget_holds_keeps_all_its_starts() {
     let lines = 290;
-    let mut nodes = editor(lines, 1, 5);
+    let mut nodes = editor(lines, 1, 5, false);
     // Lines with no elements of their own: one look each.
     for node in nodes.iter_mut().filter(|node| node.block) {
         node.children.clear();
@@ -405,7 +466,7 @@ fn a_window_the_budget_holds_keeps_all_its_starts() {
 fn the_walk_places_by_the_window_then_by_the_selection() {
     let start = process(&json!({"start": {"elements": 1000}})).unwrap();
     assert_eq!(start["state"]["window"], "shown");
-    let one = process(&json!({"state": start["state"], "children": 1})).unwrap();
+    let one = process(&json!({"state": start["state"], "children": 1, "blocks": true})).unwrap();
     assert_eq!(one["ask"]["place"]["window"], "shown");
     // An element with no place ends the window's walk with no starts: the OS misplaced something.
     assert_eq!(
@@ -421,7 +482,7 @@ fn the_walk_places_by_the_window_then_by_the_selection() {
     assert_eq!(again["state"]["window"], "caret");
     assert_eq!(again["state"]["looks"], 0);
     assert_eq!(again["state"]["elements"], SELECTION_ELEMENTS);
-    let two = process(&json!({"state": again["state"], "children": 1})).unwrap();
+    let two = process(&json!({"state": again["state"], "children": 1, "blocks": true})).unwrap();
     assert_eq!(two["ask"]["place"]["window"], "caret");
     // And an element with no place in the selection's: no starts either.
     assert_eq!(
@@ -451,7 +512,7 @@ fn the_walk_places_by_the_window_then_by_the_selection() {
     // The window's walk running out with a start just placed: the reply that begins the
     // selection's carries that start, which the window's ask placed.
     let tight = process(&json!({"start": {"elements": 4}})).unwrap();
-    let three = process(&json!({"state": tight["state"], "children": 3})).unwrap();
+    let three = process(&json!({"state": tight["state"], "children": 3, "blocks": true})).unwrap();
     let halved =
         process(&json!({"state": three["state"], "placed": {"block": false, "endsBefore": false}}))
             .unwrap();
@@ -462,7 +523,7 @@ fn the_walk_places_by_the_window_then_by_the_selection() {
         {"block": true, "startsPast": false, "startsWithin": true}}))
     .unwrap();
     assert_eq!(block["start"], true);
-    let after = process(&json!({"state": block["state"], "children": 0})).unwrap();
+    let after = process(&json!({"state": block["state"], "children": 0, "blocks": false})).unwrap();
     assert_eq!(
         after["ask"]["place"],
         json!({"depth": 0, "child": 1, "phase": "scan", "window": "shown"})
@@ -477,9 +538,15 @@ fn the_walk_places_by_the_window_then_by_the_selection() {
     assert_eq!(out["state"]["elements"], 4);
     let mut nameless = out["state"].clone();
     nameless["window"] = json!("page");
-    assert_eq!(process(&json!({"state": nameless, "children": 1})), Err(1));
+    assert_eq!(
+        process(&json!({"state": nameless, "children": 1, "blocks": true})),
+        Err(1)
+    );
     nameless.as_object_mut().unwrap().remove("window");
-    assert_eq!(process(&json!({"state": nameless, "children": 1})), Err(1));
+    assert_eq!(
+        process(&json!({"state": nameless, "children": 1, "blocks": true})),
+        Err(1)
+    );
 }
 
 #[test]
@@ -642,10 +709,10 @@ fn answers_out_of_turn_are_refused() {
         ),
         Err(1)
     );
-    let children = process(&json!({"state": state, "children": 2})).unwrap();
+    let children = process(&json!({"state": state, "children": 2, "blocks": true})).unwrap();
     assert_eq!(children["ask"]["place"]["child"], 1);
     assert_eq!(
-        process(&json!({"state": children["state"], "children": 2})),
+        process(&json!({"state": children["state"], "children": 2, "blocks": true})),
         Err(1)
     );
     let mut forged = children["state"].clone();
@@ -681,7 +748,7 @@ fn answers_out_of_turn_are_refused() {
         Err(1)
     );
     // A place for another child than the one asked for, once the halving is done.
-    let one = process(&json!({"state": start["state"], "children": 1})).unwrap();
+    let one = process(&json!({"state": start["state"], "children": 1, "blocks": true})).unwrap();
     let scan =
         process(&json!({"state": one["state"], "placed": {"block": false, "endsBefore": false}}))
             .unwrap();
@@ -718,6 +785,49 @@ fn answers_out_of_turn_are_refused() {
         Err(1)
     );
     assert_eq!(process(&json!({"state": children["state"]})), Err(1));
+    // Children with no word of whether any is a block, or with something else beside them.
+    assert_eq!(process(&json!({"state": state, "children": 2})), Err(1));
+    assert_eq!(
+        process(&json!({"state": state, "children": 2, "blocks": "yes"})),
+        Err(1)
+    );
+    assert_eq!(
+        process(&json!({"state": state, "children": 2, "placed": null})),
+        Err(1)
+    );
+    assert_eq!(
+        process(&json!({"state": children["state"], "placed": null, "blocks": true})),
+        Err(1)
+    );
+}
+
+/// An element none of whose children is a block is not walked, the field included: no look is
+/// spent on its children, and the walk goes on after it (here, ending whole with no starts).
+#[test]
+fn an_element_with_no_block_child_is_not_walked() {
+    let start = process(&json!({"start": {"elements": 5}})).unwrap();
+    assert_eq!(
+        process(&json!({"state": start["state"], "children": 3, "blocks": false})).unwrap(),
+        json!({"done": true, "starts": "shown", "start": false})
+    );
+    let three = process(&json!({"state": start["state"], "children": 3, "blocks": true})).unwrap();
+    let halved =
+        process(&json!({"state": three["state"], "placed": {"block": false, "endsBefore": true}}))
+            .unwrap();
+    let block =
+        process(&json!({"state": halved["state"], "placed": {"block": true, "endsBefore": false}}))
+            .unwrap();
+    let opened = process(&json!({"state": block["state"], "placed":
+        {"block": true, "startsPast": false, "startsWithin": true}}))
+    .unwrap();
+    assert_eq!(opened["ask"]["children"], json!({"depth": 0, "child": 2}));
+    let skipped =
+        process(&json!({"state": opened["state"], "children": 40, "blocks": false})).unwrap();
+    // Its 40 children would take six looks to halve, past the budget of five: none was spent.
+    assert_eq!(
+        skipped,
+        json!({"done": true, "starts": "shown", "start": false})
+    );
 }
 
 /// A Gecko caret over its own line and the one above takes the line drawn at its bottom; one on a
@@ -815,7 +925,10 @@ fn a_caret_over_two_lines_is_on_the_one_at_its_bottom() {
     );
     // Every place is four numbers.
     assert_eq!(
-        line(json!({"x": 100.0, "y": "200", "width": 1.0, "height": 20.0}), None),
+        line(
+            json!({"x": 100.0, "y": "200", "width": 1.0, "height": 20.0}),
+            None
+        ),
         Err(1)
     );
     assert_eq!(

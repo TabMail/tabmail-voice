@@ -708,23 +708,35 @@ static int run() {
             result.parts[2] == "ccc" + blockBreak + std::string(static_cast<size_t>(units) + 100, 'd') + std::string(400, 'e'),
             "only the block starts near the caret are looked at");
         // A code editor gives each highlighted piece of a line its own element (Overleaf in Firefox,
-        // #355): more than the walk's budget in the window. When the window's walk runs out, the
+        // #355). Inline pieces are not walked (#524): the window's walk places the 40 lines alone,
+        // within the budget, and every line keeps its break. Pieces that are blocks are each
+        // placed, more than the walk's budget in the window: when the window's walk runs out, the
         // caret's own blocks are walked, so the line it starts keeps its break before the caret,
         // and no other line gets one.
-        std::vector<Node> denseTree{{0, 0, false, {}}};
-        std::wstring denseText;
-        for (int line = 0; line < 40; ++line) {
-            const int id = static_cast<int>(denseTree.size());
-            denseTree[0].children.push_back(id);
-            denseTree.push_back({static_cast<int>(denseText.size()), static_cast<int>(denseText.size()) + 16 * 5, true, {}});
-            for (int piece = 0; piece < 16; ++piece) {
-                denseTree[static_cast<size_t>(id)].children.push_back(static_cast<int>(denseTree.size()));
-                denseTree.push_back({static_cast<int>(denseText.size()), static_cast<int>(denseText.size()) + 5, false, {}});
-                denseText += L"piece";
+        const auto denseEditor = [](bool blockPieces) {
+            std::vector<Node> tree{{0, 0, false, {}}};
+            std::wstring text;
+            for (int line = 0; line < 40; ++line) {
+                const int id = static_cast<int>(tree.size());
+                tree[0].children.push_back(id);
+                tree.push_back({static_cast<int>(text.size()), static_cast<int>(text.size()) + 16 * 5, true, {}});
+                for (int piece = 0; piece < 16; ++piece) {
+                    tree[static_cast<size_t>(id)].children.push_back(static_cast<int>(tree.size()));
+                    tree.push_back({static_cast<int>(text.size()), static_cast<int>(text.size()) + 5, blockPieces, {}});
+                    text += L"piece";
+                }
             }
-        }
-        denseTree[0].end = static_cast<int>(denseText.size());
+            tree[0].end = static_cast<int>(text.size());
+            return std::pair{tree, text};
+        };
         const int lineStart = 25 * 16 * 5;
+        const auto [inlineTree, inlineText] = denseEditor(false);
+        Provider inlinePieces(inlineText, lineStart, lineStart);
+        result = inlinePieces.read(layout(inlinePieces, inlineTree, 1 + 25 * 17));
+        expect(!result.selectionUnavailable && std::count(result.parts[0].begin(), result.parts[0].end(), '\n') == 25 &&
+            std::count(result.parts[2].begin(), result.parts[2].end(), '\n') == 14 && result.parts[2].rfind("piece", 0) == 0,
+            "a dense editor's inline pieces are not walked, and every line near the caret keeps its break");
+        const auto [denseTree, denseText] = denseEditor(true);
         Provider dense(denseText, lineStart, lineStart);
         result = dense.read(layout(dense, denseTree, 1 + 25 * 17));
         expect(!result.selectionUnavailable && result.parts[0].size() > blockBreak.size() &&
