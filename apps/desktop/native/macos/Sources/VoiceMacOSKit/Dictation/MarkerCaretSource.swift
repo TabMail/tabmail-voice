@@ -267,7 +267,9 @@ enum MarkerCaretSource {
                 let nodes = children(parent)
                 opened += 1
                 path.append(nodes)
-                reply = blocks(["state": state, "children": nodes.count])
+                // Whether any is a block: the core skips an element with none (a code editor's line
+                // of highlighted pieces), which no start is in.
+                reply = blocks(["state": state, "children": nodes.count, "blocks": nodes.contains(where: isBlock)])
             } else if let wanted = asked["place"] as? [String: Any], let element = node(wanted) {
                 looked += 1
                 guard let place = span(element) else {

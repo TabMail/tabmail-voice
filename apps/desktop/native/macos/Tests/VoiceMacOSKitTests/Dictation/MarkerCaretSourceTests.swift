@@ -512,7 +512,8 @@ struct MarkerCaretSourceTests {
     }
 
     /// A caret on an empty line of a code editor in Firefox, as Gecko gives it (Overleaf, issue #355):
-    /// each line a block of many highlighted pieces, more elements in all than the walk's budget; the
+    /// each line a block of many highlighted pieces, more elements in all than the walk's budget,
+    /// though the pieces, inline, are not walked (#524), so the window's walk holds every line; the
     /// empty line's break left out of the text, the caret at the end of the line above, its marker in
     /// that line's last piece, and drawn at the editor's left edge, left of that line's last
     /// character. The caret starts the line after the one above, so the text before it ends in that
@@ -539,13 +540,14 @@ struct MarkerCaretSourceTests {
         #expect(parts[0].hasSuffix("x\n"))
         #expect(parts[1].isEmpty)
         #expect(parts[2].hasPrefix("x"))
-        // Only the caret's own start is put back: the window's walk ran out of budget, and the
-        // starts it found before that cover only part of the text shown.
-        #expect(parts[0].filter { $0 == "\n" }.count == 1)
-        // The field's children are asked for once by each walk, and by nothing else: the debug
-        // lines saying why the window's walk stopped make no Accessibility request of their own.
+        // Every line's start before the caret is put back, the caret's own too: the window's walk
+        // placed the lines, not their pieces, and ended within its budget.
+        #expect(parts[0].filter { $0 == "\n" }.count == caretLine + 1)
+        #expect(parts[2].filter { $0 == "\n" }.count == count - caretLine - 2)
+        // The field's children are asked for once, by the window's walk alone, and no line's pieces
+        // are placed.
         let fieldChildren = "\(kAXChildrenAttribute) \(NSRange(location: 0, length: length))"
-        #expect(provider.attributesAsked.filter { $0 == fieldChildren }.count == 2)
+        #expect(provider.attributesAsked.filter { $0 == fieldChildren }.count == 1)
     }
 
     /// A field of more elements than the walk's budget, lines and inline pieces in turn, each a

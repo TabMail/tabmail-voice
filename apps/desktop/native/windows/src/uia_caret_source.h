@@ -178,7 +178,10 @@ public:
                 if (wanted.at("depth").is_null()) path.clear();
                 else parent = node(wanted);
                 path.push_back(children(parent));
-                reply = ask({{"state", reply.at("state")}, {"children", path.back().size()}});
+                // Whether any is a block: the core skips a node with none (a code editor's line of
+                // highlighted pieces), which no start is in.
+                const bool blocks = std::any_of(path.back().begin(), path.back().end(), [&](const Node& child) { return isBlock(child); });
+                reply = ask({{"state", reply.at("state")}, {"children", path.back().size()}, {"blocks", blocks}});
                 continue;
             }
             const auto& wanted = asked.at("place");

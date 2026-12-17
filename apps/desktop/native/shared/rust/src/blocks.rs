@@ -19,7 +19,11 @@
 //! fall inside a line, and inside a secret on it (ADR-DESK-046).
 //!
 //! - `{"start": {"elements": n}}`: a walk placing at most `n` elements.
-//! - `{"state": S, "children": count}`: the children of the element last asked for.
+//! - `{"state": S, "children": count, "blocks": bool}`: the children of the element last asked for,
+//!   and whether any of them is a block. One with none is not walked: no child of it starts a line
+//!   (an inline element starts one only right after a block) and none is gone into, so placing each
+//!   would only spend the budget. A code editor's line is such an element, a dozen highlighted
+//!   pieces in Chrome on the Mac (#524), and its window then fits the budget.
 //! - `{"state": S, "placed": facts | null}`: the element last asked to be placed, null when it has
 //!   no place. Its `block`, and only what the ask's `phase` needs (each a comparison the OS makes
 //!   across processes): while `halve`, `endsBefore` (it ends before the window's start); while
@@ -286,9 +290,12 @@ impl Walk {
         }
     }
 
-    fn children(&mut self, count: usize) -> Result<Value, u32> {
+    fn children(&mut self, count: usize, blocks: bool) -> Result<Value, u32> {
         if !self.asked.1 {
             return Err(1);
+        }
+        if !blocks {
+            return Ok(self.advance(false));
         }
         self.stack.push(Frame {
             count,
@@ -359,13 +366,16 @@ pub(crate) fn process(input: &Value) -> Result<Value, u32> {
             json!({"endsLine": flag(&line["startsBefore"])? && flag(&line["reachesSelection"])? && follows}),
         );
     }
-    if fields.len() != 2 {
-        return Err(1);
-    }
     let mut walk = Walk::read(&input["state"])?;
     if let Some(count) = input.get("children") {
-        walk.children(number(count)?)
+        if fields.len() != 3 {
+            return Err(1);
+        }
+        walk.children(number(count)?, flag(&input["blocks"])?)
     } else if let Some(facts) = input.get("placed") {
+        if fields.len() != 2 {
+            return Err(1);
+        }
         walk.placed(facts)
     } else {
         Err(1)
