@@ -11,7 +11,7 @@ import { redirectServers } from "../../support/redirectServers.js";
 import { deferred, Fixtures, InMemorySessionStore, StubTransport } from "../../support/stubs.js";
 
 function client(stub: StubTransport, key = "pk"): AuthClient {
-  return new AuthClient(stub.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: key }));
+  return new AuthClient(stub.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: key, siteURL: "https://site.example.com" }));
 }
 
 async function authError(promise: Promise<unknown>): Promise<AuthError | undefined> {
@@ -48,8 +48,8 @@ describe("AuthClient", () => {
     const projects = new AuthClient(stub.transport, (email) => {
       asked.push(email);
       return email === Fixtures.email
-        ? { baseURL: "https://dev-project.example.com", publishableKey: "dev-key" }
-        : { baseURL: "https://auth.example.com", publishableKey: "pk" };
+        ? { baseURL: "https://dev-project.example.com", publishableKey: "dev-key", siteURL: "https://dev-site.example.com" }
+        : { baseURL: "https://auth.example.com", publishableKey: "pk", siteURL: "https://site.example.com" };
     });
 
     await projects.sendCode(Fixtures.email);
@@ -123,6 +123,33 @@ describe("AccountModel", () => {
     expect(account.isSignedIn).toBe(true);
     expect(store.load()?.accessToken).toBe("a");
     expect(stub.body(0).token).toBe("123456");
+  });
+
+  test("adopt saves the session, then signs in with it, and tells the account's observers", () => {
+    const store = new InMemorySessionStore(Fixtures.session({ access: "old" }));
+    const account = new AccountModel(client(new StubTransport()), store);
+    let changes = 0;
+    let accountChanges = 0;
+    account.observe(() => (changes += 1));
+    account.onAccountChange = () => (accountChanges += 1);
+    const adopted = { ...Fixtures.session({ access: "adopted" }), userID: "another-user" };
+    account.adopt(adopted);
+    expect(account.session).toEqual(adopted);
+    expect(store.load()).toEqual(adopted);
+    expect(changes).toBe(1);
+    expect(accountChanges).toBe(1);
+  });
+
+  test("adopt with a store that refuses throws and keeps the account as it was", () => {
+    class RefusingStore extends InMemorySessionStore {
+      override save(): void {
+        throw new Error("denied");
+      }
+    }
+    const previous = Fixtures.session({ access: "old" });
+    const account = new AccountModel(client(new StubTransport()), new RefusingStore(previous));
+    expect(() => account.adopt(Fixtures.session({ access: "adopted" }))).toThrow("denied");
+    expect(account.session).toEqual(previous);
   });
 
   test("a fresh token is used without refreshing", async () => {
@@ -417,7 +444,7 @@ describe("a token refresh answered with a redirect", () => {
       const before = structuredClone(session);
       const store = new InMemorySessionStore(session);
       const clear = vi.spyOn(store, "clear");
-      const account = new AccountModel(new AuthClient(liveTransport, () => ({ baseURL: servers.firstOrigin, publishableKey: "publishable-key" })), store);
+      const account = new AccountModel(new AuthClient(liveTransport, () => ({ baseURL: servers.firstOrigin, publishableKey: "publishable-key", siteURL: "https://site.example.com" })), store);
       const refreshRequest = ["POST", "/auth/v1/token?grant_type=refresh_token", { refresh_token: session.refreshToken }];
 
       const failure = await account.validToken().then(() => null, (error: unknown) => (error instanceof TransportError ? error.reason : error));
@@ -448,7 +475,7 @@ describe("the dev environment's addresses", () => {
     expect(config.developmentAuth.baseURL).not.toBe(config.productionAuth.baseURL);
     expect(config.developmentAuth.publishableKey).toMatch(/^sb_publishable_/);
     expect(config.developmentAuth.publishableKey).not.toBe(config.productionAuth.publishableKey);
-    expect(config.productionAuth).toEqual({ baseURL: "https://auth.tabmail.ai", publishableKey: expect.stringMatching(/^sb_publishable_/) });
+    expect(config.productionAuth).toEqual({ baseURL: "https://auth.tabmail.ai", publishableKey: expect.stringMatching(/^sb_publishable_/), siteURL: "https://tabmail.ai" });
   });
 
   test("debug mode's backend and Device Sync relay are on the dev domain", () => {

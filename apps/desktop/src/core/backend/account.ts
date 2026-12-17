@@ -184,7 +184,13 @@ export class AccountModel extends Observable {
   }
 
   async verify(email: string, code: string): Promise<void> {
-    const session = await this.client.verify(trimWhitespace(email), trimWhitespace(code));
+    this.adopt(await this.client.verify(trimWhitespace(email), trimWhitespace(code)));
+  }
+
+  /** Signs in with `session`, a session the app already checked (a verified code, or one the website
+   * handed back, ADR-DESK-070): saves it, then makes it current. Throws the store's error, and is then
+   * not signed in with it. */
+  adopt(session: TabMailSession): void {
     this.store.save(session);
     this.set(session);
   }
