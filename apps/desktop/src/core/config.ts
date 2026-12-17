@@ -671,19 +671,32 @@ export const thunderbirdPollInterval = 100;
 export interface AuthProject {
   readonly baseURL: string;
   readonly publishableKey: string;
+  /** The website whose sign-in page signs in to this project (ADR-DESK-070). */
+  readonly siteURL: string;
 }
 
 export const productionAuth: AuthProject = {
   baseURL: "https://auth.tabmail.ai",
   publishableKey: "sb_publishable_1mtT87g-94P0yxFgM19Itw_P3ih9PUD",
+  siteURL: "https://tabmail.ai",
 };
 /** Debug mode's sign-in project, at the dev project's own host (a sign-in name on the dev domain would
  * need a paid add-on). The development servers accept only its sessions. */
 export const developmentAuth: AuthProject = {
   baseURL: "https://oyvjfhhkhsbgqwsgtrzd.supabase.co",
   publishableKey: "sb_publishable_orr_g_XrZXc2BC6GCmA3Ww_XDzqzUXi",
+  siteURL: "https://tabmail.dev",
 };
 export const authRequestTimeout = 15_000;
+/** Sign-in through the website (ADR-DESK-070): the longest the app waits for the browser to hand the
+ * session back, in milliseconds (15 minutes), after which the loopback listener closes and the one-time key is
+ * dropped. */
+export const browserSignInTimeout = 900_000;
+/** The address the loopback listener binds to, and the one the website navigates to: the literal IPv4
+ * loopback address, never `localhost`, which may resolve elsewhere first. */
+export const browserSignInHost = "127.0.0.1";
+/** The one path the loopback listener answers. */
+export const browserSignInPath = "/callback";
 /** Refresh the access token when it expires within this many seconds. */
 export const tokenRefreshLeewaySeconds = 60;
 export const keychainService = "ai.tabmail.voice.session";

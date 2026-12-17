@@ -32,7 +32,7 @@ apps/desktop/
 ├── native/macos/        SwiftPM helpers voice-hotkey, voice-macos, voice-microphone, voice-screen-reader, voice-field-reader
 ├── native/windows/      CMake/MSVC helpers (Win32 hotkey, UI Automation and paste, WASAPI, the screen read)
 ├── src/core/            Platform-free logic: config, palette, log, settings
-├── src/main/            Main process: index.ts, audioCapture, deviceSyncSocket
+├── src/main/            Main process: index.ts, audioCapture, browserSignIn, deviceSyncSocket
 ├── src/preload/, src/shared/ipc.ts, src/renderer/ (one folder per window)
 └── test/                Vitest, mirroring src/; support/ (stubs, fakes)
 ```

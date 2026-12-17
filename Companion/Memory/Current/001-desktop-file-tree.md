@@ -73,6 +73,7 @@ apps/desktop/
 │   ├── main/                The main process (Node + Electron)
 │   │   ├── index.ts                 Wires everything: helpers, controller, windows, IPC, tray
 │   │   ├── audioCapture.ts          The microphone, one session per try of a dictation's start (a failed start is tried again for about two seconds): through `voice-microphone` on macOS, Windows and Linux, the hidden audio window elsewhere
+│   │   ├── browserSignIn.ts         Sign-in through the website: the one-time loopback listener, the envelope, the project check (ADR-DESK-070)
 │   │   ├── deviceSyncSocket.ts      Device Sync's transport: the relay's WebSocket, Node's own (ADR-DESK-066)
 │   │   ├── windows.ts, overlayWindow.ts, tray.ts   The windows, the overlay at the caret, the menu-bar menu
 │   │   ├── documents/               A local file the user approved, for agent mode (ADR-DESK-051): `localDocument.ts` (home folder only, no symlinks, the same file read); the PDF parsed in a disposable utility process (`pdfProcess.ts`, `pdfWorker.ts`) inside a fixed-memory interpreter (`pdfRealm.ts`, `pdfRealmPrelude.ts`, `pdfExtraction.ts`); `pdfReader.ts` (its text redacted in the helper)
@@ -95,5 +96,5 @@ apps/desktop/
 │       ├── settings/, welcome/, history/ (the paste history), contextDebug/
 │       ├── audio/                   The microphone off macOS: getUserMedia → captureWorklet
 │       └── shared/                  The bridge to `window.voice`, the brand, the palette's theme as CSS variables (`theme.ts`), the glass every floating surface is made of (`glass.ts`), icons, the name field, form.css
-└── test/                    Vitest, mirroring src/ (a module's test in the same folder); support/ (stubs, fixtures' builders, fake Thunderbird, a fake helper, a fake memory and memory helper, a fake Device Sync relay and the vector runner's test devices, two loopback servers the first of which redirects to the second); packaging.test.ts, eslintConfig.test.ts; fixtures/ (the shared privacy filter vectors, iOS's bytes); release/ (the release writer's update feeds as the app's electron-updater reads them)
+└── test/                    Vitest, mirroring src/ (a module's test in the same folder); support/ (stubs, fixtures' builders, fake Thunderbird, a fake helper, a fake memory and memory helper, a fake Device Sync relay and the vector runner's test devices, two loopback servers the first of which redirects to the second); packaging.test.ts, eslintConfig.test.ts; fixtures/ (the shared privacy filter vectors, iOS's bytes, the website sign-in envelope vector); release/ (the release writer's update feeds as the app's electron-updater reads them)
 ```

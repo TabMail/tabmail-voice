@@ -153,7 +153,7 @@ export const Fixtures = {
 
 
 export function signedIn(auth = new StubTransport(), session: TabMailSession | null = Fixtures.session()): AccountModel {
-  return new AccountModel(new AuthClient(auth.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: "publishable-key" })), new InMemorySessionStore(session));
+  return new AccountModel(new AuthClient(auth.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: "publishable-key", siteURL: "https://site.example.com" })), new InMemorySessionStore(session));
 }
 
 /** The `log.content` entries logged while `body` runs (ADR-DESK-015). */

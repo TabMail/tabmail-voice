@@ -1,0 +1,38 @@
+{
+  "note": "Synthetic test vector for the TabMail Voice sign-in envelope (website js/voice-signin.js and Voice decrypt it alike). No real key or session.",
+  "info": "tabmail-voice-signin-v1",
+  "appPublicKey": "BHit0C-42hduUU5U5eUuq_Bzi7XsYse7S2DfPjmxHFE285RizLzTLZ8hhzZqzGtQqM157EigrVLKSc9axmCniAs",
+  "appPrivateKeyJwk": {
+    "key_ops": [
+      "deriveBits"
+    ],
+    "ext": true,
+    "kty": "EC",
+    "x": "eK3QL7jaF25RTlTl5S6r8HOLtexix7tLYN8-ObEcUTY",
+    "y": "85RizLzTLZ8hhzZqzGtQqM157EigrVLKSc9axmCniAs",
+    "crv": "P-256",
+    "d": "agEQzxBDzcoeeB2YEX2VjznT-bcCHRVXSSMnVnQvN0Q"
+  },
+  "pagePrivateKeyJwk": {
+    "key_ops": [
+      "deriveBits"
+    ],
+    "ext": true,
+    "kty": "EC",
+    "x": "D-F-fbK9sL93ie1Lr0zeXx2LiJU2xfNlyzzQLbonb4Y",
+    "y": "C5mBqhNRGY1RixlaUHMn03M3ECEG-6OIrDrc9CCyUg4",
+    "crv": "P-256",
+    "d": "rPHz1RTyJd6cvS-SR4PWtyxDi9pQFzrBohhuju9LHPw"
+  },
+  "iv": "AQIDBAUGBwgJCgsM",
+  "session": {
+    "access_token": "synthetic-access-token",
+    "refresh_token": "synthetic-refresh-token",
+    "expires_at": 2000000000,
+    "user": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "email": "person@example.com"
+    }
+  },
+  "envelope": "BA_hfn2yvbC_d4ntS69M3l8di4iVNsXzZcs80C26J2-GC5mBqhNRGY1RixlaUHMn03M3ECEG-6OIrDrc9CCyUg4BAgMEBQYHCAkKCwwUYwM_kDoLZNgXQU-TNJ1qYB-oaUAkIsWLuM7_NYXohfR4ZxUVsxpiME_heHmPtUXt0u85IQcGjXOh14hBCrA5t4qadoNhcy89r5WrOVCmWP06le1IZflYNvvAABuDma6pqREdy165gDklSOFKXtBY538AmfddclW5_ChPI-Zdl8gEEqKbLyQqGCIGzCfcDgYVPluWABlOZRHZDm5nUMrrPcoZnRG3G1vwBm0HF-i8yEgwzwSgZKezfs8Jb2g6mVhM8Mp6bDYOKMeoPbb1"
+}
