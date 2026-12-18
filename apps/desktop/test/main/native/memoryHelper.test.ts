@@ -86,15 +86,15 @@ describe("MemoryHelper", () => {
 
     const found = await memory.search({ query: "budget 日本語", from: "", to: "", limit: 2 });
     expect(found).toEqual([
-      { memId: "turn:2", content: rows[2]?.content, snippet: null, dateMs: rows[2]?.dateMs },
-      { memId: "turn:1", content: rows[1]?.content, snippet: null, dateMs: rows[1]?.dateMs },
+      { memId: "masked:2", content: rows[2]?.content, snippet: null, dateMs: rows[2]?.dateMs },
+      { memId: "masked:1", content: rows[1]?.content, snippet: null, dateMs: rows[1]?.dateMs },
     ]);
-    expect(await memory.read(rows[1]?.dateMs ?? 0, day / 2)).toEqual([{ memId: "turn:1", content: rows[1]?.content, snippet: "", dateMs: rows[1]?.dateMs }]);
+    expect(await memory.read(rows[1]?.dateMs ?? 0, day / 2)).toEqual([{ memId: "masked:1", content: rows[1]?.content, snippet: "", dateMs: rows[1]?.dateMs }]);
 
     expect(await memory.trim(size * 2)).toEqual({ removed: 1, withinLimit: true });
     expect(await memory.trim(1)).toEqual({ removed: 2, withinLimit: false });
     await memory.index(rows, 1 << 30);
-    expect(await memory.remove(["turn:0", "turn:9"])).toBe(1);
+    expect(await memory.remove(["masked:0", "masked:9"])).toBe(1);
     expect(starts()).toBe(1);
     await memory.clear();
     expect(await memory.stats()).toEqual({ docs: 0, usedBytes: 0 });
@@ -103,10 +103,10 @@ describe("MemoryHelper", () => {
   /** "What have we discussed" in the dates asked: the tool's empty query reaches the helper with the
    *  dates, which bound the listing (it ignores them only when none is given). */
   test.each<[string, (now: number) => Record<string, string>, string[]]>([
-    ["a start", (now) => ({ from_date: new Date(now - 2.5 * day).toISOString() }), ["turn:3", "turn:2"]],
-    ["an end", (now) => ({ to_date: new Date(now - 2.5 * day).toISOString() }), ["turn:1", "turn:0"]],
-    ["a start and an end", (now) => ({ from_date: new Date(now - 3.5 * day).toISOString(), to_date: new Date(now - 1.5 * day).toISOString() }), ["turn:2", "turn:1"]],
-    ["no dates", () => ({}), ["turn:3", "turn:2", "turn:1", "turn:0"]],
+    ["a start", (now) => ({ from_date: new Date(now - 2.5 * day).toISOString() }), ["masked:3", "masked:2"]],
+    ["an end", (now) => ({ to_date: new Date(now - 2.5 * day).toISOString() }), ["masked:1", "masked:0"]],
+    ["a start and an end", (now) => ({ from_date: new Date(now - 3.5 * day).toISOString(), to_date: new Date(now - 1.5 * day).toISOString() }), ["masked:2", "masked:1"]],
+    ["no dates", () => ({}), ["masked:3", "masked:2", "masked:1", "masked:0"]],
   ])("the memory search tool with no query lists only the exchanges in the dates asked: %s", async (_name, dates, expected) => {
     const memory = make();
     const now = Date.now();
@@ -120,7 +120,7 @@ describe("MemoryHelper", () => {
     const shown = [...loop.restoredReply(result.results).matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]));
     expect(shown).toEqual(expected.map((memId) => rows.find((row) => row.memId === memId)?.dateMs));
     // The stored exchanges are all still there.
-    expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["turn:3", "turn:2", "turn:1", "turn:0"]);
+    expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["masked:3", "masked:2", "masked:1", "masked:0"]);
   });
 
   test("a reply longer than one pipe read arrives whole", async () => {
@@ -137,12 +137,12 @@ describe("MemoryHelper", () => {
     const rows = [0, 1, 2].map((i) => memoryRow(`r${i}`, "a", now - (3 - i) * day, String(i)));
     const size = Buffer.byteLength(rows[0]?.content ?? "", "utf8");
     await memory.index(rows, size * 2);
-    expect((await memory.search({ query: "", from: "", to: "", limit: 10 })).map((hit) => hit.memId)).toEqual(["turn:2", "turn:1"]);
+    expect((await memory.search({ query: "", from: "", to: "", limit: 10 })).map((hit) => hit.memId)).toEqual(["masked:2", "masked:1"]);
   });
 
   test("a helper's error rejects that request only, with its reason kept out of what is logged", async () => {
     const memory = make(["--error-on", "memoryRemoveBatch"]);
-    const error = await memory.remove(["turn:1"]).catch((caught: unknown) => caught);
+    const error = await memory.remove(["masked:1"]).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(MemoryError);
     expect(error).toMatchObject({ method: "memoryRemoveBatch", reason: "memoryRemoveBatch failed" });
     expect(errorName(error)).toBe("MemoryError(memoryRemoveBatch)");
@@ -245,7 +245,7 @@ describe("MemoryHelper", () => {
       const cleared = memory.clear();
       const kept = memory.index([memoryRow("after", "kept", now, "after")], 1 << 30);
       await Promise.all([cleared, kept]);
-      expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["turn:after"]);
+      expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["masked:after"]);
     });
 
     /** A Clear All cut short after the database file went, leaving its write-ahead log (which holds
@@ -459,7 +459,7 @@ describe("MemoryHelper", () => {
       expect(await memory.trim(limit)).toEqual({ removed: 1, withinLimit: false });
       await settle();
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
-      expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["turn:5", "turn:4"]);
+      expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["masked:5", "masked:4"]);
       expect(ends()).toBe(0);
       expect(starts()).toBe(1);
     });
@@ -514,7 +514,7 @@ describe("MemoryHelper", () => {
       await memory.index([memoryRow("question 6", "answer 6", Date.now(), "6")], limit);
       await settle();
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
-      expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["turn:6", "turn:5"]);
+      expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["masked:6", "masked:5"]);
       expect(starts()).toBe(1);
     });
 
@@ -658,10 +658,10 @@ describe("MemoryHelper", () => {
     const now = Date.now();
     await memory.index([memoryRow("older budget", "a", now - 3 * day, "old"), memoryRow("newer budget", "b", now - day, "new")], 1 << 30);
     const since = new Date(now - 2 * day).toISOString();
-    expect((await memory.search({ query: "budget", from: since, to: "", limit: 10 })).map((hit) => hit.memId)).toEqual(["turn:new"]);
+    expect((await memory.search({ query: "budget", from: since, to: "", limit: 10 })).map((hit) => hit.memId)).toEqual(["masked:new"]);
     const until = new Date(now - 2 * day).toISOString();
-    expect((await memory.search({ query: "budget", from: "", to: until, limit: 10 })).map((hit) => hit.memId)).toEqual(["turn:old"]);
-    expect((await memory.search({ query: "budget", from: "", to: "", limit: 10 })).map((hit) => hit.memId)).toEqual(["turn:new", "turn:old"]);
+    expect((await memory.search({ query: "budget", from: "", to: until, limit: 10 })).map((hit) => hit.memId)).toEqual(["masked:old"]);
+    expect((await memory.search({ query: "budget", from: "", to: "", limit: 10 })).map((hit) => hit.memId)).toEqual(["masked:new", "masked:old"]);
   });
 
   test("the agent key pressed while Clear All runs starts no helper on the files being deleted", async () => {

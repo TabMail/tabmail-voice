@@ -149,6 +149,7 @@ export class PrivacyToolLoop {
   private carried: PrivacyCarried;
   /** The chain's text answer as a later context is sent it, and the context it was answered on (`restoredReply`). */
   private answer: { masked: string; generation: number } | null = null;
+  private writtenArguments: string | null = null;
   /** The generation of `context`, the context this chain filters on. */
   private generation: number;
 
@@ -315,6 +316,18 @@ export class PrivacyToolLoop {
   maskedVariable(key: string): string | null {
     const sent = this.held?.sent.vars[key];
     return sent === undefined ? null : this.scope.engine.restore.maskText(sent, this.carried);
+  }
+
+  /** Keeps the arguments of the writing call the request ends with, as a request on another context is sent them
+   * (`maskedWritten`): as the model wrote them, each value they carried written as its bare kind (`[CODE]`). A
+   * placeholder is brackets, letters, digits and an underscore, so the arguments stay the JSON they were. */
+  keepWritten(call: ToolCall): void {
+    this.writtenArguments = this.scope.engine.restore.maskText(call.function.arguments, this.carried);
+  }
+
+  /** The arguments `keepWritten` kept, or null when the request ended in no writing call. */
+  get maskedWritten(): string | null {
+    return this.writtenArguments;
   }
 
   /** A text shown from the stream (a server tool's label) restored, or null when it holds an unresolved match: it is

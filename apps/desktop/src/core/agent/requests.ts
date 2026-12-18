@@ -115,10 +115,11 @@ export const DesktopAgent = {
     privacy.prepare(message, scanOnly, ["screen_text"], kept, { conversation: renewedConversation });
     let state: unknown;
     let round = 0;
-    let held: { call: ToolCall; round: number } | undefined;
+    let held: { call: ToolCall; written: ToolCall; round: number } | undefined;
     // A terminal call and the reply go to the user, not to the model: their recorder is never split, and no tool that
-    // records runs there.
-    const finish = async (call: ToolCall, called: number): Promise<AgentOutcome> => {
+    // records runs there. `written` is the call as the model wrote it: its masked form is kept for memory.
+    const finish = async (call: ToolCall, written: ToolCall, called: number): Promise<AgentOutcome> => {
+      privacy.keepWritten(written);
       const execution = await tools.execute(call, called, privacy.recorder());
       signal?.throwIfAborted();
       return { tool: execution.tool, text: execution.text };
@@ -130,7 +131,7 @@ export const DesktopAgent = {
       const result = await withFreshToken(account, userID, (token) => client.round(message, privacy, tools.names, state, token, signal, onServerTool));
       log.debug(() => `DesktopAgent: round ${round} answered in ${elapsed(started)}`);
       if (result.kind === "reply") {
-        if (held !== undefined) return finish(held.call, held.round);
+        if (held !== undefined) return finish(held.call, held.written, held.round);
         const text = trimWhitespace(privacy.restoredReply(result.text));
         if (text === "") throw new AgentError("noText");
         const reply = await tools.respond(text, round, privacy.recorder());
@@ -152,9 +153,9 @@ export const DesktopAgent = {
       });
       const terminal = prepared.find(({ call }) => isTerminal(call));
       if (terminal !== undefined && "call" in terminal.ready) {
-        if (prepared.every(({ call }) => isTerminal(call))) return finish(terminal.ready.call, called);
+        if (prepared.every(({ call }) => isTerminal(call))) return finish(terminal.ready.call, terminal.call, called);
         tools.get(terminal.call.function.name)?.check?.(terminal.ready.call);
-        held = { call: terminal.ready.call, round: called };
+        held = { call: terminal.ready.call, written: terminal.call, round: called };
       }
       // The state is JSON the round checked is there; its history must be a list to add to.
       const fields = result.state as Record<string, unknown>;
