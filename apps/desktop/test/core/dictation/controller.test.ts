@@ -3760,6 +3760,19 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(memory.limits).toEqual([]);
       });
 
+      /** A request an app's own tool ended has no masked form (no writing tool wrote its text, no reply was given), so it
+       * is not kept: memory would give later requests its words as spoken, on contexts that cannot see what this one hid. */
+      test("a request an app's tool ended is not kept", async () => {
+        let runs = 0;
+        const saved: ConnectorTool = { name: "notes_save", connector: "notes", terminal: true, progressLabel: "", confirmation: () => null, run: async () => { runs += 1; return "Saved."; } };
+        transcription.enqueue(200, { text: "save my code 482193 in notes" });
+        completions.enqueue(200, Fixtures.toolCalls([{ id: "save", name: "notes_save", arguments: JSON.stringify({ text: "Code" }) }]));
+        await carryOut(selectionScreen(""), undefined, () => {}, { connectorTools: [saved] });
+        expect(runs).toBe(1);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(memory.rows).toEqual([]);
+      });
+
       /** Compose and Edit look up memory too: what they write can reuse an earlier exchange. */
       test.each([["compose", ""], ["edit", "old selection"]] as const)("%s recalls earlier exchanges", async (tool, selected) => {
         prefs.value = { ...prefs.value, enabledTools: [tool] };
