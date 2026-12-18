@@ -182,3 +182,13 @@ checked against the Mac's former walk on random fields (`blocks/tests.rs`), and 
 their shared cases (`context-cases.json`, `surface-cases.json`, `walk-cases.json`), which every
 helper runs.
 
+
+**Amendment (2026-12-18): the screen reply reports the core's own cuts.** The app filters the whole
+screen read and then cuts it around the caret, so the only edges its filter cannot see past are the
+ones the helper made (ADR-DESK-008). The core reports each in the reply: `cuts`, one entry per place
+its limits left text out beside the rendered text (a UTF-16 offset into `renderedText`, the side the
+text was left out on, and the limit: `window` for the screen's budget or a walk that stopped before
+the window's end, `field` for a field read by the part it shows, `caretSide` for the graphemes each
+side of a caret keeps), and `caretCuts`, which of the caret's two sides was cut. Both are absent
+when nothing was cut. They are computed in the render, where the text is laid out, so every helper
+reports them alike; the shared screen cases pin one of each.
