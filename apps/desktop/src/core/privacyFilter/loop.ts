@@ -8,6 +8,7 @@
 // prompt whose variables are all text, resent unchanged every round, and the tool outputs each round appends. Each
 // function names the add-on function it follows. The context lives in memory only: never stored, logged or sent.
 
+import { log } from "../log.js";
 import configFile from "./module/privacyFilter/privacy-filter-config.json";
 import { PrivacyFilterChain } from "./module/privacyFilter/chain.js";
 import { decodeConfig, PrivacyFilterError } from "./module/privacyFilter/config.js";
@@ -166,7 +167,15 @@ export class PrivacyToolLoop {
       if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
       this.context = this.scope.session.renew();
       this.carried = new PrivacyCarried([], this.context);
-      chain = this.newChain(parts, scanOnly);
+      try {
+        chain = this.newChain(parts, scanOnly);
+      } catch (again) {
+        // A scan-only read past the bound (a whole window) is left out rather than refusing the request: it is never
+        // sent, and the message itself is still filtered (ADR-DESK-008, 2026-12-18).
+        if (!(again instanceof PrivacyFilterError) || again.code !== "contextBound" || scanOnly.length === 0) throw again;
+        log.debug(() => `PrivacyToolLoop: ${scanOnly.length} scan-only read(s) pass the filter's bound; filtering without them`);
+        chain = this.newChain(parts, []);
+      }
     }
     const vars: Record<string, string> = {};
     keys.forEach((key, i) => {

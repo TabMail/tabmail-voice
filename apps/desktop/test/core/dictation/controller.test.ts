@@ -754,7 +754,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
   });
 
   /** A terminal is scanned around its cursor (usually at the bottom of a long viewport): a cued password beside the
-   * cursor is never a term, in every mode; a term far above it, read but not scanned, still goes (control). */
+   * cursor is never a term, in every mode; a term far above it, which is no value, still goes (control). */
   describe.each<[string, DictationMode, boolean]>([
     ["dictation with the cleanup", "dictation", true],
     ["dictation without the cleanup", "dictation", false],
@@ -812,7 +812,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(placeholderOf(1)).not.toBe(placeholderOf(0));
   });
 
-  /** A huge whole window is read only around its end (it has no marker), so a dictation that worked before the
+  /** A huge whole window past the filter's bound is left out of the scan, so a dictation that worked before the
    * filter still works; the screen's other terms still go. */
   test("a dictation over a huge window with Smart Dictation off still dictates", async () => {
     prefs.value = { ...defaultSettings(), smartDictation: false };
@@ -855,6 +855,57 @@ describe("DictationController", { timeout: 20_000 }, () => {
     const vocabulary = transcription.body(0).vocabulary as string[];
     expect(vocabulary).toContain("Xyvora");
     expect(vocabulary.filter((term) => /Kxm|QpLz/.test(term))).toEqual([]);
+  });
+
+  /** A screen holding more values than the filter's bound: the dictation goes as one whose read was not done in time,
+   * with no screen context and no screen terms, and still dictates. */
+  test("a dictation whose screen passes the filter's bound goes with no screen context and no screen terms", async () => {
+    prefs.value = { ...defaultSettings(), dictionary: { typed: ["Brevalle"], learned: [] } };
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: `Password: KxmQpLzwRtYv\nask Xyvora\n${huge}` });
+
+    await holdAndRelease(controller);
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    expect(transcription.body(0).cleanup).toMatchObject({ app_name: "", window_title: "", screen_text: "" });
+    const vocabulary = transcription.body(0).vocabulary as string[];
+    expect(vocabulary).toContain("Brevalle");
+    expect(vocabulary.filter((term) => /Xyvora|Kxm|QpLz/.test(term))).toEqual([]);
+    expect(transcription.requests[0]?.body).not.toContain("QpLzwRtYv");
+  });
+
+  /** A whole window past the filter's bound is left out of the scan; the screen that fits is still sent, filtered. */
+  test("a whole window past the filter's bound still sends the screen that fits", async () => {
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "Password: KxmQpLzwRtYv\n» ask Xyvora ‸" });
+    controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n") });
+
+    await holdAndRelease(controller);
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    const sent = String((transcription.body(0).cleanup as { screen_text?: string } | undefined)?.screen_text);
+    expect(sent).toContain("ask Xyvora");
+    expect(sent).toMatch(/\[PASSWORD_[^\]\s]+\]/);
+    expect(transcription.requests[0]?.body).not.toContain("QpLzwRtYv");
+  });
+
+  /** Agent mode leaves a whole window past the filter's bound out of its scan, rather than refusing the request. */
+  test("an agent request over a whole window past the filter's bound is still sent", async () => {
+    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
+    transcription.enqueue(200, { text: request });
+    completions.enqueue(200, writes("compose", "Synthetic composed result."));
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "Password: KxmQpLzwRtYv\nask Xyvora" });
+    controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n") });
+
+    await holdAndRelease(controller, "agent");
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    expect(completions.requests).toHaveLength(1);
+    expect(completions.requests[0]?.body).not.toContain("QpLzwRtYv");
   });
 
   /** With the screen not read, the word list is not asked about it: the dictation sends the user's
@@ -9720,6 +9771,26 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(completions.requests[0]?.body).not.toContain("QpLzwRtYv");
       expect(String(completions.message(0)?.screen_text)).toMatch(/\[PASSWORD_[^\]\s]+\]/);
       expect(backend.sent.some((sent) => JSON.stringify(sent.body).includes("QpLzwRtYv"))).toBe(false);
+    });
+
+    /** A long dictation whose screen passes the filter's bound is polished as its uploads were filtered: with no
+     * screen context. */
+    test("a long dictation whose screen passes the filter's bound is still polished, with no screen context", async () => {
+      completions.enqueue(200, reply("Polished."));
+      const backend = new ChunkBackend(part);
+      const { controller, capture, pastes } = makeLong(backend);
+      const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
+      controller.captureContext = async () => blankScreen({ appName: "Example Notes", renderedText: `${huge}\n» note ‸` });
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+      expect(await eventually(() => settled(controller))).toBe(true);
+
+      expect(completions.requests).toHaveLength(1);
+      expect(completions.message(0)?.screen_text).toBe("");
+      expect(backend.sent.every((sent) => (sent.body.cleanup as { screen_text?: string } | undefined)?.screen_text === "")).toBe(true);
+      expect(pastes).toEqual(["Polished."]);
     });
 
     /** A polish that cannot be filtered is not sent: the chunks' cleanups are pasted. */

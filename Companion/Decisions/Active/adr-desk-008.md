@@ -217,9 +217,14 @@ client protocol moves to 2.0.0 with it. Code: `cleanupPrivacy.ts`.
 > **Amended (2026-12-18, owner): filtered whole, then cut.** The screen and every scan-only read are filtered whole,
 > as the helper read them, not a window around the caret, so a value is found with its cue wherever the cue lies on
 > the screen; the cleanup's 4,000 units on each side of the caret are then cut from the filtered text, never through a
-> placeholder. A screen holding more values than the filter's bound sends that dictation with no screen context, as
-> one whose read was not done in time (owner-approved; before, a full screen could never pass the bound, as only a
-> window was read). The filter's cost now grows with the screen: about 1 ms per 1,000 units on an Apple-silicon Mac.
+> placeholder. A screen holding more values than the filter's bound sends that dictation with no screen context and no
+> screen terms, as one whose read was not done in time (owner-approved; before, a full screen could never pass the
+> bound, as only a window was read). Under the same ruling, an agent request whose whole-window scan read passes the
+> bound is filtered without that scan read rather than refused. The filter runs at send, in the dictation's one call,
+> so a value found in any of its texts is hidden in all; its cost grows with the screen, about 1 ms per 1,000 units on
+> an Apple-silicon Mac (4-15 ms for a typical read of 4,000-13,000 characters, about 1 s for a full 1 MiB read). Moving
+> it off the main thread was weighed and left out: a worker for the rare full read, and filtering earlier in a call of
+> its own would split that one call.
 > Where the helper itself cut a read (its window budget, a field's cap, a rich editor's caret-side cap), the edge
 > stays; the band kept from those edges is recorded with that change. The look-ahead amendment below applied to the
 > window this replaces.

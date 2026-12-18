@@ -815,7 +815,9 @@ export class DictationController extends Observable {
     };
     // Filtered once, in this dictation's own context, and sent as is by every upload of it: a failure fails the
     // upload with the plain failed line, and nothing goes out unfiltered.
-    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), choices));
+    // A screen past the filter's bound: the dictation goes as one whose read was not done in time, with no screen terms.
+    const withoutScreen = cleans ? { cleanup: { context: null, dictionary: cleanupDictionary(settings.dictionary) }, vocabulary: dictationVocabulary(settings.dictionary, [], [], cleans) } : null;
+    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), choices, withoutScreen));
     // What was filtered: without the screen when it passed the filter's bound.
     const used = sent.inputs;
     const real = { vocabulary: used.vocabulary, ...(used.cleanup ? { cleanup: DictationCleanup.variables(used.cleanup.context, used.cleanup.dictionary) } : {}) };
