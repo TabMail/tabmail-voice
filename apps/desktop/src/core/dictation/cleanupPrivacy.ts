@@ -116,7 +116,7 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
   const tail = dictation === undefined ? [] : [dictation];
   // The text near an edge where the helper's own limits cut the read is left out of what is sent with the selection: a
   // value there may have lost its cue or its end to the cut (`config.cleanupCutEdgeLookAheads`).
-  const placed = inputs.cleanup === null ? null : placedScreen(context, config.cleanupCutEdgeLookAheads * unheldEndLookAhead(exchange.engine.config));
+  const placed = inputs.cleanup === null ? null : placedScreen(context, cutEdgeReach(exchange.engine));
   const screen = placed === null ? null : withoutSelection(placed, [...fields, ...entries, ...tail], exchange);
   const result = exchange.filtered([...fields, screen?.text ?? "", ...entries, ...tail]);
   const written = result.written;
@@ -162,6 +162,11 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
     ...(filteredText === undefined ? {} : { dictation: filteredText }),
     privacy,
   };
+}
+
+/** How far from each edge where the screen helper's own limits cut a read its text is not sent (`config.cleanupCutEdgeLookAheads`). */
+export function cutEdgeReach(engine: PrivacyEngine): number {
+  return config.cleanupCutEdgeLookAheads * unheldEndLookAhead(engine.config);
 }
 
 /** The placed screen with its selection left out, each span's ends first moved outward out of every range the filter

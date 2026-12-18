@@ -20,8 +20,8 @@ import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedReq
 import { PrivacyExchange, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
-import { DictationCleanup, spacedFromCaret } from "./cleanup.js";
-import { type DictationInputs, filteredDictation, filteredFitting, scanText } from "./cleanupPrivacy.js";
+import { DictationCleanup, spacedFromCaret, withoutCutEdges } from "./cleanup.js";
+import { cutEdgeReach, type DictationInputs, filteredDictation, filteredFitting, scanText } from "./cleanupPrivacy.js";
 import * as config from "../config.js";
 import { contextTerms, termCandidates, type WordFrequencies } from "../dictionary/contextTerms.js";
 import type { DictionaryWords } from "../dictionary/entries.js";
@@ -712,8 +712,10 @@ export class DictationController extends Observable {
    * `wordFrequenciesTimeout`; a dictation whose answer doesn't come sends no screen terms. */
   private async vocabulary(dictionary: DictionaryWords, cleans: boolean): Promise<string[]> {
     // The read without the helper's caret and selection markers: a marker inside a value would split it into a term
-    // the privacy filter does not know as that value.
-    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${unmarked(screen.renderedText).text}` : null);
+    // the privacy filter does not know as that value. Nor the text near where the helper cut the read short: a value
+    // there may have lost its cue to the cut, so the filter could not know it (ADR-DESK-008).
+    const reach = cutEdgeReach(bundledEngine());
+    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${unmarked(withoutCutEdges(screen, reach)).text}` : null);
     const shown = textOf(this.screenRead);
     const window = textOf(this.screenRead && this.windowScreen);
     const candidates = [...new Set([shown, window].flatMap((text) => (text === null ? [] : termCandidates(text))))];

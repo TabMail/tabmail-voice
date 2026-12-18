@@ -498,6 +498,70 @@ describe("the helper's cut edges", () => {
     expect(text).toContain(VALUE);
     expect(text).not.toContain("u");
   });
+
+  /** The reach covers the farthest a value that lost its cue can lie: a password of the filter's longest, starting a
+   * whole cue window after a start edge, is sent in no part, and the text from the reach's end on is sent. */
+  test("the reach covers a longest password a cue window past a start edge", () => {
+    const { code, password } = bundledEngine().config.detection;
+    const lead = "x".repeat(code.cueWindow);
+    const value = "Zj".repeat(password.maximumLength).slice(0, password.maximumLength);
+    const renderedText = `${lead}${value}${"w".repeat(REACH - lead.length - value.length)}MARKER ${pad}\n» note ‸ end`;
+    const text = sent(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }));
+    expect(text).not.toMatch(/[Zj]/);
+    // The text sent starts exactly at the reach's end.
+    expect(text).toMatch(/^MARKER /);
+  });
+
+  /** The reach is measured where the cut lies once the selection's markers are out: a value starting exactly the reach
+   * before an end cut, after both markers, is sent in no part. */
+  test("the reach of an end cut after a selection's markers starts exactly the reach before it", () => {
+    const renderedText = `» note ‸hi‸ ${pad} ${VALUE}${"u".repeat(REACH - VALUE.length)}`;
+    const text = sent(screen({ renderedText, selectedText: "hi", cuts: [{ at: renderedText.length, side: "end", kind: "field" }] }));
+    expect(text).not.toMatch(/[K7#XQu]/);
+    expect(text).toContain("note ‸");
+  });
+
+  /** A caret found on the screen's field lines (`> `), with no marker, leaves out the reach of a cut as the others do. */
+  test("a caret found on the screen's field lines leaves out the reach of a cut", () => {
+    const base = { renderedText: `${VALUE} ${pad}\n> note text`, textBeforeCaret: "note ", textAfterCaret: "text" };
+    expect(sent(screen(base))).toContain("Q");
+    const text = sent(screen({ ...base, cuts: [{ at: 0, side: "start", kind: "window" }] }));
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toContain("note ‸text");
+  });
+
+  /** A field added after the screen still leaves out the reach of the screen's own cuts. */
+  test("a field added after the screen leaves out the reach of the screen's cuts", () => {
+    const base = { renderedText: `${VALUE} ${pad}\nanother window's text`, textBeforeCaret: "note ", textAfterCaret: " end" };
+    expect(sent(screen(base))).toContain("Q");
+    const text = sent(screen({ ...base, cuts: [{ at: 0, side: "start", kind: "window" }] }));
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toContain("note ‸");
+  });
+
+  /** The reach never splits a value the filter keeps whole: a cued code across its end goes in no part, and the text
+   * after it is still sent. */
+  test("a cued code across the reach's end is sent in no part", () => {
+    const lead = "Your verification code is ";
+    const renderedText = `${"w".repeat(REACH - lead.length - 3)}${lead}${CODE} after\n» note ‸ end`;
+    const text = sent(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }));
+    expect(text).not.toMatch(/482|193/);
+    expect(text).toContain("after");
+  });
+
+  /** No half of a character of two code units is sent where a reach's end splits it (the filter deletes an unpaired
+   * half from every text it reads). */
+  test.each<[string, () => { renderedText: string; cuts: ScreenCut[] }]>([
+    ["after a start cut", () => ({ renderedText: `${"w".repeat(REACH - 1)}😀 after\n» note ‸ end`, cuts: [{ at: 0, side: "start", kind: "window" }] })],
+    ["before an end cut", () => {
+      const renderedText = `» note ‸ ${pad} before 😀${"w".repeat(REACH - 1)}`;
+      return { renderedText, cuts: [{ at: renderedText.length, side: "end", kind: "field" }] };
+    }],
+  ])("an emoji across the reach's end %s leaves no half of it", (_, shape) => {
+    const text = sent(screen(shape()));
+    expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    expect(text).toContain("note ‸");
+  });
 });
 
 describe("filteredFitting", () => {
