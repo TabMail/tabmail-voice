@@ -10373,18 +10373,33 @@ describe("DictationController", { timeout: 20_000 }, () => {
     /** Owner, 2026-10-08: "nobody waits for dictation more than 10" seconds. A chunk not in by the
      * deadline gives up then: the chunks before it are pasted, with nothing said of the end (owner,
      * 2026-10-09), and its request is called off. */
+    // On fake timers: the deadline is read on the controller's own clock, so a busy machine cannot make it look late.
     test("a chunk not in by the deadline gives up then, and the chunks before it are pasted", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const deadline = 400;
+      /** Moves the clock a millisecond at a time until `condition` holds or `limit` milliseconds have passed. */
+      const advanceUntil = async (condition: () => boolean, limit: number) => {
+        for (let waited = 0; !condition() && waited < limit; waited += 1) await vi.advanceTimersByTimeAsync(1);
+        return condition();
+      };
       const backend = new ChunkBackend((chunk) => (chunk === 1 ? never() : part(chunk)));
       const { controller, capture, pastes } = makeLong(backend);
-      controller.transcriptionDeadline = 400;
+      controller.transcriptionDeadline = deadline;
 
-      await startHearing(controller, capture, pausedSpeech(16, 12, 4));
-      expect(await eventually(() => backend.chunks === 1)).toBe(true);
+      controller.handle("start");
+      expect(await advanceUntil(() => controller.phase.kind === "listening", 5_000)).toBe(true);
+      capture.feed(pausedSpeech(16, 12, 4));
+      expect(await advanceUntil(() => backend.chunks === 1, 5_000)).toBe(true);
       controller.handle("finish");
       const released = performance.now();
 
-      expect(await eventually(() => settled(controller))).toBe(true);
-      expect(performance.now() - released).toBeLessThan(400 + 300);
+      // Still waiting for the missing chunk a millisecond before the deadline, given up by the deadline itself.
+      expect(await advanceUntil(() => performance.now() - released >= deadline - 1, deadline)).toBe(true);
+      expect(settled(controller)).toBe(false);
+      expect(await advanceUntil(() => settled(controller), 1)).toBe(true);
       expect(pastes).toEqual(["Part 0."]);
       expect(controller.phase).toEqual(idle);
       expect(backend.inFlight).toBe(0);
