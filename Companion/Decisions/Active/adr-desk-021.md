@@ -128,7 +128,8 @@ Bluetooth tip, learned by any microphone pick, never showed to a user dictating 
   the note's trade-off, but for longer: the note goes within its 10 s, while a timed tip comes back
   at every hold until dismissed, and the hands-free tip stays up the whole time hands-free dictation
   listens. No tip shows while the chat window is open (`showDueTip`), so its tip place takes no
-  clicks.
+  clicks. Owner ruling (2026-12-17): Linux keeps the button, and the frame taking clicks while a tip
+  shows is an accepted trade-off.
 - A tip dismissed while it shows goes at once, and the hold's next due tip takes its place, as when a
   tip's time is up; dismissing a tip that isn't showing leaves the one that is.
 - `tipBoxHeight` now counts the button's row, so `tipHeight` and `tipFootprint` grow with it.
