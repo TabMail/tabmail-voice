@@ -44,6 +44,7 @@ import { decodeFLAC } from "../../support/flacDecoder.js";
 import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, tone } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
 import { bundledEngine, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
+import { leaks, placeholderOf, ROUND_TRIP_KINDS } from "../../support/privacyRoundTripKinds.js";
 
 /** The knowledge base a new install holds: the catalog's defaults (DS-DEFAULT). */
 const defaultKnowledgeBase = defaultCatalog.defaults
@@ -9934,6 +9935,29 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(pastes).toEqual([pasted]);
     });
 
+    // TEXT is left out: an upload cleanup holding placeholder-shaped text is not used (the transcript is), by design.
+    test.each(ROUND_TRIP_KINDS.filter(({ kind }) => kind !== "TEXT"))("a polish pastes a $kind value its reply writes back as the exact original", async ({ kind, text, original }) => {
+      const backend = new ChunkBackend((chunk) => (chunk === 0 ? { status: 200, body: { text: "raw 0", cleaned_text: text } } : part(chunk)));
+      let placeholder = "";
+      completions.gate = () => {
+        placeholder = placeholderOf(kind, String(completions.message(0)?.dictation));
+        completions.enqueue(200, reply(`Note: ${placeholder}`));
+        return Promise.resolve();
+      };
+      const { controller, capture, pastes } = makeLong(backend);
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+
+      expect(await eventually(() => settled(controller))).toBe(true);
+      expect(completions.requests).toHaveLength(1);
+      expect(leaks(original, completions.requests.map((request) => request.body))).toBe(false);
+      expect(placeholder).not.toBe("");
+      expect(completions.body(0).redacted_placeholders).toBe(true);
+      expect(pastes).toEqual([`Note: ${original}`]);
+    });
+
     /** A polish that carried no placeholder reads its reply as given: placeholder-shaped text in it is the reply's own
      * and is pasted, never refused. */
     test("an unflagged polish pastes its reply as returned", async () => {
@@ -10349,18 +10373,33 @@ describe("DictationController", { timeout: 20_000 }, () => {
     /** Owner, 2026-10-08: "nobody waits for dictation more than 10" seconds. A chunk not in by the
      * deadline gives up then: the chunks before it are pasted, with nothing said of the end (owner,
      * 2026-10-09), and its request is called off. */
+    // On fake timers: the deadline is read on the controller's own clock, so a busy machine cannot make it look late.
     test("a chunk not in by the deadline gives up then, and the chunks before it are pasted", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const deadline = 400;
+      /** Moves the clock a millisecond at a time until `condition` holds or `limit` milliseconds have passed. */
+      const advanceUntil = async (condition: () => boolean, limit: number) => {
+        for (let waited = 0; !condition() && waited < limit; waited += 1) await vi.advanceTimersByTimeAsync(1);
+        return condition();
+      };
       const backend = new ChunkBackend((chunk) => (chunk === 1 ? never() : part(chunk)));
       const { controller, capture, pastes } = makeLong(backend);
-      controller.transcriptionDeadline = 400;
+      controller.transcriptionDeadline = deadline;
 
-      await startHearing(controller, capture, pausedSpeech(16, 12, 4));
-      expect(await eventually(() => backend.chunks === 1)).toBe(true);
+      controller.handle("start");
+      expect(await advanceUntil(() => controller.phase.kind === "listening", 5_000)).toBe(true);
+      capture.feed(pausedSpeech(16, 12, 4));
+      expect(await advanceUntil(() => backend.chunks === 1, 5_000)).toBe(true);
       controller.handle("finish");
       const released = performance.now();
 
-      expect(await eventually(() => settled(controller))).toBe(true);
-      expect(performance.now() - released).toBeLessThan(400 + 300);
+      // Still waiting for the missing chunk a millisecond before the deadline, given up by the deadline itself.
+      expect(await advanceUntil(() => performance.now() - released >= deadline - 1, deadline)).toBe(true);
+      expect(settled(controller)).toBe(false);
+      expect(await advanceUntil(() => settled(controller), 1)).toBe(true);
       expect(pastes).toEqual(["Part 0."]);
       expect(controller.phase).toEqual(idle);
       expect(backend.inFlight).toBe(0);
