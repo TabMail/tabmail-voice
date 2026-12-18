@@ -568,7 +568,7 @@ describe("screenTextWithoutCutEdges", () => {
   const VALUE = "K7#X".repeat(10).slice(0, 39) + "Q";
   const REACH = config.cleanupCutEdgeLookAheads * LOOK_AHEAD;
   const pad = "v".repeat(REACH);
-  const banded = (context: ScreenContext) => screenTextWithoutCutEdges(context, bundledEngine(), []);
+  const banded = (context: ScreenContext) => screenTextWithoutCutEdges(context, bundledEngine());
 
   /** A read with no cut goes as the helper rendered it, markers and all. */
   test("a read with no cut is unchanged", () => {
@@ -593,6 +593,24 @@ describe("screenTextWithoutCutEdges", () => {
     const text = banded(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }));
     expect(text).not.toMatch(/482|193/);
     expect(text).toContain(" after\n» note ‸ end");
+  });
+
+  /** A band is placed in the text without the markers: a start cut after a marker leaves out exactly the reach from
+   * the cut, its first unit too, and keeps the unit just past it. */
+  test("a start cut after a marker leaves out exactly its reach", () => {
+    const head = "» note‸\n";
+    const renderedText = `${head}Z${"w".repeat(REACH - 1)}Y end`;
+    const text = banded(screen({ renderedText, cuts: [{ at: head.length, side: "start", kind: "field" }] }));
+    expect(text).not.toContain("Z");
+    expect(text).toContain("Y end");
+  });
+
+  /** A caret inside a band goes to the band's start: a short caret block cut at both ends sends the marker exactly
+   * where the text left out began. */
+  test("a caret inside a band is sent at the band's start", () => {
+    const renderedText = `» a‸b\n${"w".repeat(REACH)}TAIL`;
+    const text = banded(screen({ renderedText, cuts: [{ at: 2, side: "start", kind: "caretSide" }, { at: 5, side: "end", kind: "caretSide" }] }));
+    expect(text).toMatch(/^‸w*TAIL$/);
   });
 });
 

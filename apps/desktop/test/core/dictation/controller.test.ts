@@ -996,13 +996,33 @@ describe("DictationController", { timeout: 20_000 }, () => {
     for (const sent of [...transcription.requests, ...completions.requests]) expect(sent.body).not.toContain("QpLzwRtYv");
   });
 
-  /** Agent mode leaves a whole window past the filter's bound out of its scan, rather than refusing the request. */
-  test("an agent request over a whole window past the filter's bound is still sent", async () => {
+  /** The read the agent's screen was cut from is still scanned whole: a code cued only inside a band, repeated bare
+   * past it, is hidden in the repeat too (ADR-DESK-008). */
+  test("an agent request's screen hides a value cued only near a cut edge where it repeats", async () => {
+    const renderedText = `Your verification code is 482193. ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes 482193\n» ask ‸`;
     prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
-    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: "Password: KxmQpLzwRtYv\nask Xyvora" });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] });
+
+    await holdAndRelease(controller, "agent");
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    const sent = completionsVars(0)?.screen_text ?? "";
+    expect(sent).toContain("» ask ‸");
+    expect(sent).not.toContain("482193");
+  });
+
+  /** Agent mode leaves a whole window past the filter's bound out of its scan, rather than refusing the request, with
+   * a cut shown read too: the read the screen was cut from is still scanned, so a code cued only near the cut stays
+   * hidden where it repeats. */
+  test.each<[string, boolean]>([["no cut", false], ["a cut", true]])("an agent request over a whole window past the filter's bound is still sent (shown read with %s)", async (_, cut) => {
+    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
+    transcription.enqueue(200, { text: request });
+    completions.enqueue(200, writes("compose", "Synthetic composed result."));
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: `Password: KxmQpLzwRtYv\nYour verification code is 482193. ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes 482193\nask Xyvora`, cuts: cut ? [{ at: 0, side: "start", kind: "window" }] : [] });
     controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n") });
 
     await holdAndRelease(controller, "agent");
@@ -1010,6 +1030,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
     expect(completions.requests).toHaveLength(1);
     expect(completions.requests[0]?.body).not.toContain("QpLzwRtYv");
+    expect(completions.requests[0]?.body).not.toContain("482193");
   });
 
   /** With the screen not read, the word list is not asked about it: the dictation sends the user's
@@ -5429,6 +5450,19 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(result).toContain("Earlier in the thread\n» ‸");
             if (cut) expect(result).not.toMatch(/[K7#XQ]/);
             else expect(result).toContain(value);
+          });
+
+          /** The whole read is still scanned: a code cued only inside a band, repeated bare past it, is hidden in the
+           * repeat too (ADR-DESK-008). */
+          test("its reply hides a value cued only near a cut edge where it repeats", async () => {
+            const renderedText = `Your verification code is 482193. ${"w".repeat(cutEdgeReach(bundledEngine()))}\nEarlier 482193\n» ‸`;
+            const { done } = await ask([], [calling(["screen_read", "{}"]), reply("A summary.")], (controller) => {
+              controller.captureWindow = async () => blankScreen({ appName: "Example Mail", renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] });
+            });
+            await done;
+            const result = told(1)[0] ?? "";
+            expect(result).toContain("Earlier");
+            expect(result).not.toContain("482193");
           });
 
           test.each<[string, Promise<ScreenRead | null>, string]>([

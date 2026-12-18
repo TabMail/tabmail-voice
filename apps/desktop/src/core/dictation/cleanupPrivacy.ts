@@ -196,16 +196,17 @@ function withoutSpans(text: string, marks: readonly number[], spans: readonly Sp
 }
 
 /** A screen read's render with the text near the helper's own cut edges left out, as the cleanup leaves it out (each
- * span moved outward out of every value the filter keeps whole, read with `scanOnly`), its caret and selection markers
- * kept: what agent mode sends as the screen (its message's screen text and `screen_read`'s reply), since a value there
- * may have lost its cue to the cut (ADR-DESK-008). A read with no cut is returned as it is. */
-export function screenTextWithoutCutEdges(context: ScreenContext, engine: PrivacyEngine, scanOnly: readonly string[]): string {
+ * span moved outward out of every value the filter keeps whole in the render), its caret and selection markers kept:
+ * what agent mode sends as the screen (its message's screen text and `screen_read`'s reply), since a value there may
+ * have lost its cue to the cut (ADR-DESK-008). The caller has the request's filter read the whole render (`scanText`),
+ * so a value the band left out is still hidden where the screen repeats it. A read with no cut is returned as it is. */
+export function screenTextWithoutCutEdges(context: ScreenContext, engine: PrivacyEngine): string {
   const spans = cutEdgeSpans(context, cutEdgeReach(engine));
   if (spans.length === 0) return context.renderedText;
   const markers = screenMarkerOffsets(context.renderedText);
   // A rendered offset in the text without the markers.
   const plain = (offset: number): number => offset - markers.filter((marker) => marker < offset).length * caretMarker.length;
-  const kept = withoutSpans(unmarked(context.renderedText).text, markers.map(plain), spans.map((span) => ({ start: plain(span.start), end: plain(span.end) })), [], new PrivacyExchange(TEXT_READER, engine, [...scanOnly]));
+  const kept = withoutSpans(unmarked(context.renderedText).text, markers.map(plain), spans.map((span) => ({ start: plain(span.start), end: plain(span.end) })), [], new PrivacyExchange(TEXT_READER, engine));
   let text = "";
   let from = 0;
   for (const mark of kept.marks) {

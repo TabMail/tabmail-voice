@@ -72,9 +72,10 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
+    kept: readonly string[] = [],
   ): Promise<AgentOutcome> {
     try {
-      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly);
+      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly, kept);
     } catch (error) {
       if (error instanceof PrivacyFilterError) {
         log.debug(`DesktopAgent: the privacy filter stopped the request (${error.code})`);
@@ -99,13 +100,15 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
+    kept: readonly string[] = [],
   ): Promise<AgentOutcome> {
     const message = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization, tools.names);
     // Filtered once, here, so the screen render's caret and selection markers are taken out first; every send
     // (`CompletionsClient.send`) then resends this filtered form after the chain's check. `scanOnly` (the whole-window
     // read, when it has finished) is read for values to hide and never sent: a value beside a cut the helper made in
-    // the screen, its cue past the cut, is hidden when the whole window holds the cue.
-    privacy.prepare(message, scanOnly, ["screen_text"]);
+    // the screen, its cue past the cut, is hidden when the whole window holds the cue. `kept` (the read the screen text
+    // was cut from) is read the same way, and is never left out past the bound.
+    privacy.prepare(message, scanOnly, ["screen_text"], kept);
     let state: unknown;
     let round = 0;
     let held: { call: ToolCall; round: number } | undefined;
