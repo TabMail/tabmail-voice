@@ -840,6 +840,26 @@ describe("DictationController", { timeout: 20_000 }, () => {
     else expect(vocabulary).toContain(value);
   });
 
+  /** Agent mode is sent the screen without the text near where the helper cut the read short, its caret marker kept: a
+   * value there may have lost its cue to the cut (ADR-DESK-008). The same read without the cut sends it (the control). */
+  test.each<[string, boolean]>([["cut", true], ["not cut", false]])("an agent request's screen leaves out the text near a cut edge (%s)", async (_, cut) => {
+    const value = "K7#X".repeat(10).slice(0, 39) + "Q";
+    const renderedText = `${value} ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes\n» ask ‸`;
+    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
+    transcription.enqueue(200, { text: request });
+    completions.enqueue(200, writes("compose", "Synthetic composed result."));
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText, cuts: cut ? [{ at: 0, side: "start", kind: "window" }] : [] });
+
+    await holdAndRelease(controller, "agent");
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    const sent = completionsVars(0)?.screen_text ?? "";
+    expect(sent).toContain("notes\n» ask ‸");
+    if (cut) expect(sent).not.toMatch(/[K7#XQ]/);
+    else expect(sent).toContain(value);
+  });
+
   /** A huge whole window past the filter's bound still dictates, as one whose read was not done in time: no screen
    * term goes, not even one from the screen that fits, since the window's terms could not be scanned. */
   test("a dictation over a huge window with Smart Dictation off still dictates, with no screen terms", async () => {
@@ -5372,6 +5392,21 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(completionsVars(0)?.screen_text).toBe(selectionScreen("").renderedText);
             expect(told(1)[0]).toBe("Earlier in the thread\n» ‸");
             expect(seen).toContain(config.screenReadProgressLabel);
+          });
+
+          /** Its reply leaves out the text near where the helper cut the whole window short (ADR-DESK-008); the same
+           * read without the cut gives it (the control). */
+          test.each<[string, boolean]>([["cut", true], ["not cut", false]])("its reply leaves out the text near a cut edge (%s)", async (_, cut) => {
+            const value = "K7#X".repeat(10).slice(0, 39) + "Q";
+            const renderedText = `${value} ${"w".repeat(cutEdgeReach(bundledEngine()))}\nEarlier in the thread\n» ‸`;
+            const { done } = await ask([], [calling(["screen_read", "{}"]), reply("A summary.")], (controller) => {
+              controller.captureWindow = async () => blankScreen({ appName: "Example Mail", renderedText, cuts: cut ? [{ at: 0, side: "start", kind: "window" }] : [] });
+            });
+            await done;
+            const result = told(1)[0] ?? "";
+            expect(result).toContain("Earlier in the thread\n» ‸");
+            if (cut) expect(result).not.toMatch(/[K7#XQ]/);
+            else expect(result).toContain(value);
           });
 
           test.each<[string, Promise<ScreenRead | null>, string]>([

@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "vitest";
 import { DictationCleanup } from "../../../src/core/dictation/cleanup.js";
-import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText } from "../../../src/core/dictation/cleanupPrivacy.js";
+import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText, screenTextWithoutCutEdges } from "../../../src/core/dictation/cleanupPrivacy.js";
 import * as config from "../../../src/core/config.js";
 import { bundledEngine } from "../../../src/core/privacyFilter/loop.js";
 import { PrivacyFilterError, unheldEndLookAhead } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
@@ -561,6 +561,38 @@ describe("the helper's cut edges", () => {
     const text = sent(screen(shape()));
     expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
     expect(text).toContain("note ‸");
+  });
+});
+
+describe("screenTextWithoutCutEdges", () => {
+  const VALUE = "K7#X".repeat(10).slice(0, 39) + "Q";
+  const REACH = config.cleanupCutEdgeLookAheads * LOOK_AHEAD;
+  const pad = "v".repeat(REACH);
+  const banded = (context: ScreenContext) => screenTextWithoutCutEdges(context, bundledEngine(), []);
+
+  /** A read with no cut goes as the helper rendered it, markers and all. */
+  test("a read with no cut is unchanged", () => {
+    const renderedText = `${VALUE}\n» note ‸hi‸ end`;
+    expect(banded(screen({ renderedText, selectedText: "hi" }))).toBe(renderedText);
+  });
+
+  /** The text within the reach of each cut is left out; the caret and selection markers outside it stay where they
+   * were, and a marker inside a band goes to its start. */
+  test("leaves out the reach of each cut and keeps the markers", () => {
+    const renderedText = `${VALUE} ${pad}\n» note ‸hi‸ end ${pad} ${VALUE}`;
+    const text = banded(screen({ renderedText, selectedText: "hi", cuts: [{ at: 0, side: "start", kind: "window" }, { at: renderedText.length, side: "end", kind: "field" }] }));
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toContain("\n» note ‸hi‸ end ");
+  });
+
+  /** A band never splits a value the filter keeps whole: a cued code across the reach's end goes in no part, and the
+   * text after it stays. */
+  test("a cued code across the reach's end is left out whole", () => {
+    const lead = "Your verification code is ";
+    const renderedText = `${"w".repeat(REACH - lead.length - 3)}${lead}${CODE} after\n» note ‸ end`;
+    const text = banded(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }));
+    expect(text).not.toMatch(/482|193/);
+    expect(text).toContain(" after\n» note ‸ end");
   });
 });
 

@@ -21,7 +21,7 @@ import { PrivacyExchange, TEXT_READER } from "../privacyFilter/module/privacyFil
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
 import { DictationCleanup, spacedFromCaret, withoutCutEdges } from "./cleanup.js";
-import { cutEdgeReach, type DictationInputs, filteredDictation, filteredFitting, scanText } from "./cleanupPrivacy.js";
+import { cutEdgeReach, type DictationInputs, filteredDictation, filteredFitting, scanText, screenTextWithoutCutEdges } from "./cleanupPrivacy.js";
 import * as config from "../config.js";
 import { contextTerms, termCandidates, type WordFrequencies } from "../dictionary/contextTerms.js";
 import type { DictionaryWords } from "../dictionary/entries.js";
@@ -962,8 +962,10 @@ export class DictationController extends Observable {
         const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
         // The whole-window read, when it has finished, is scanned beside the shown screen (never sent).
         const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)] : [];
+        // The screen the agent is sent leaves out the text near where the helper cut the read short (ADR-DESK-008).
+        const shown = context === null ? null : { ...context, renderedText: screenTextWithoutCutEdges(context, bundledEngine(), whole) };
         const { tool, text } = await DesktopAgent.run(
-          transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
+          transcript, shown, screenHidden, conversation, settings.userName, personalization, registry,
           client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
         );
         if (!isCurrent()) return;
@@ -1392,7 +1394,8 @@ export class DictationController extends Observable {
     const screen = screenShown(waited.screen);
     if (screen === null) return config.screenReadUnavailable;
     log.debug(() => `DictationController: ${config.screenReadTool} gave ${charCount(screen.renderedText)} chars`);
-    return screen.renderedText;
+    // Without the text near where the helper cut the read short (ADR-DESK-008).
+    return screenTextWithoutCutEdges(screen, bundledEngine(), []);
   }
 
   /** Runs a knowledge-base tool: it edits only the user's own knowledge base, so it asks nothing.

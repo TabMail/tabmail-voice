@@ -16,8 +16,8 @@ import { placeholderSafeCut, protectedRangesOf } from "../privacyFilter/module/p
 import { type makeSent, PrivacyExchange, TEXT_READER, type PrivacyEngine } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderKey } from "../privacyFilter/module/privacyFilter/placeholder.js";
 import { deleteFrom } from "../privacyFilter/module/privacyFilter/textDeletion.js";
-import { placedScreen, removedSpans, type Span } from "./cleanup.js";
-import { caretMarker, type ScreenContext } from "./screenContext.js";
+import { cutEdgeSpans, placedScreen, removedSpans, type Span } from "./cleanup.js";
+import { caretMarker, type ScreenContext, screenMarkerOffsets } from "./screenContext.js";
 
 /** What a dictation's sends carry beside the audio, as real values. */
 export interface DictationInputs {
@@ -174,17 +174,45 @@ export function cutEdgeReach(engine: PrivacyEngine): number {
  * `others` (the send's other texts) and the exchange's scan-only texts read for values. The deletion set is applied
  * first, as the filter applies it, so the ranges and the caret are offsets of the same text. */
 function withoutSelection(placed: { text: string; caret: number; selection: Span[]; leftOut: Span[] }, others: readonly string[], exchange: PrivacyExchange): { text: string; caret: number } {
+  const kept = withoutSpans(placed.text, [placed.caret], [...placed.selection, ...placed.leftOut], others, exchange);
+  return { text: kept.text, caret: kept.marks[0] ?? 0 };
+}
+
+/** `text` with `spans` left out, each span's ends first moved outward out of every range the filter keeps whole, read
+ * with `others` and the exchange's scan-only texts; `marks` (offsets of `text`) moved with it, one inside a span to its
+ * start. The deletion set is applied first, as the filter applies it, so the ranges and the marks are offsets of the
+ * same text. */
+function withoutSpans(text: string, marks: readonly number[], spans: readonly Span[], others: readonly string[], exchange: PrivacyExchange): { text: string; marks: number[] } {
   const deletion = exchange.engine.config.deletion;
-  const at = (offset: number): number => deleteFrom(placed.text.slice(0, offset), deletion).length;
-  const text = deleteFrom(placed.text, deletion);
-  const caret = at(placed.caret);
-  const leaving = [...placed.selection, ...placed.leftOut];
-  if (leaving.length === 0) return { text, caret };
+  const at = (offset: number): number => deleteFrom(text.slice(0, offset), deletion).length;
+  const deleted = deleteFrom(text, deletion);
+  const placed = marks.map(at);
+  if (spans.length === 0) return { text: deleted, marks: placed };
   const filter = exchange.engine.filter;
-  const prepared = filter.prepare([text], filter.scanned([...exchange.scanOnly, ...others]));
+  const prepared = filter.prepare([deleted], filter.scanned([...exchange.scanOnly, ...others]));
   const ranges: Span[] = protectedRangesOf(filter, prepared, exchange.context.snapshot)[0] ?? [];
-  const spans = leaving.map((span) => widened({ start: at(span.start), end: at(span.end) }, ranges));
-  return removedSpans(text, caret, merged(spans));
+  const removed = merged(spans.map((span) => widened({ start: at(span.start), end: at(span.end) }, ranges)));
+  return { text: removedSpans(deleted, 0, removed).text, marks: placed.map((mark) => removedSpans(deleted, mark, removed).caret) };
+}
+
+/** A screen read's render with the text near the helper's own cut edges left out, as the cleanup leaves it out (each
+ * span moved outward out of every value the filter keeps whole, read with `scanOnly`), its caret and selection markers
+ * kept: what agent mode sends as the screen (its message's screen text and `screen_read`'s reply), since a value there
+ * may have lost its cue to the cut (ADR-DESK-008). A read with no cut is returned as it is. */
+export function screenTextWithoutCutEdges(context: ScreenContext, engine: PrivacyEngine, scanOnly: readonly string[]): string {
+  const spans = cutEdgeSpans(context, cutEdgeReach(engine));
+  if (spans.length === 0) return context.renderedText;
+  const markers = screenMarkerOffsets(context.renderedText);
+  // A rendered offset in the text without the markers.
+  const plain = (offset: number): number => offset - markers.filter((marker) => marker < offset).length * caretMarker.length;
+  const kept = withoutSpans(unmarked(context.renderedText).text, markers.map(plain), spans.map((span) => ({ start: plain(span.start), end: plain(span.end) })), [], new PrivacyExchange(TEXT_READER, engine, [...scanOnly]));
+  let text = "";
+  let from = 0;
+  for (const mark of kept.marks) {
+    text += kept.text.slice(from, mark) + caretMarker;
+    from = mark;
+  }
+  return text + kept.text.slice(from);
 }
 
 /** `span` with each end moved outward out of every range it falls inside, until none. */
