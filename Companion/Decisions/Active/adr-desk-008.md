@@ -232,6 +232,17 @@ client protocol moves to 2.0.0 with it. Code: `cleanupPrivacy.ts`.
 > stays; the band kept from those edges is recorded with that change. The look-ahead amendment below applied to the
 > window this replaces.
 
+> **Amended (2026-12-18): text near the helper's own cuts is not sent.** The helper reports where its own limits cut a
+> read (`ScreenContext.cuts`: its window budget, a field read by the part it shows, a caret window's sides; `caretCuts`
+> for a field the cleanup adds after the screen). A value beside such an edge may have lost its cue or its end to the
+> cut, so the filter cannot know it. The cleanup leaves out the text within twice the filter's look-ahead of each edge
+> (`config.cleanupCutEdgeLookAheads`), as it leaves out the selection: each span's ends first move outward out of any
+> value the filter keeps whole, then the screen is filtered and cut. The screen's terms (the speech model's vocabulary)
+> are taken from each read with the same bands left out, as a term there could be such a value. The whole text is
+> still scanned; only what is sent loses the band. A terminal's read is never cut, so it has none. A read with a cut
+> pays the filter's protected-ranges pass a selection already paid (about 1 s on a full 1 MiB read, which always
+> carries a window cut). Agent mode's screen text gets the same band in its own change.
+
 > **Amended (2026-12-18): the look-ahead is read, never sent.** On a side where the read was cut, the screen text
 > sent stays at least the look-ahead away from that edge, measured on the text the filter reads (the selection,
 > widened out of every value, already left out) and moved through the filter's offsets. A value or cue the edge

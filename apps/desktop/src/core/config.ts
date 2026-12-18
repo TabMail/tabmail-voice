@@ -280,6 +280,10 @@ export const agentScreenWait = 5_000;
  * and half after. Agent mode still gets all of it. */
 export const cleanupContextBefore = 4_000;
 export const cleanupContextAfter = 4_000;
+/** How far from each edge where the screen helper's own limits cut its read (`ScreenContext.cuts`, `caretCuts`) the
+ * cleanup's screen text leaves text out, in multiples of the privacy filter's look-ahead (`unheldEndLookAhead`): a
+ * value there may have lost its cue or its end to the cut, so the filter cannot find it (ADR-DESK-008). */
+export const cleanupCutEdgeLookAheads = 2;
 /** The backend's limit on each cleanup field (its `transcription.json` `cleanup.maxFieldChars`,
  * ADR-027), in UTF-16 code units. Over it the backend refuses the whole request, the transcription
  * included, so every field is cut to it (`DictationCleanup.variables`): a window title is whatever

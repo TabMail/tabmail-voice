@@ -130,11 +130,67 @@ export interface Span {
 
 /** The screen the cleanup reads, before its selection is left out: the text with no caret or selection marker, the
  * caret's offset in it, and the selected spans (the dictation replaces them, owner 2026-09-28), which the text still
- * holds so a value running across a selection's edge is seen whole (`filteredDictation`). Null without a
- * screen read or an exact terminal caret. */
-export function placedScreen(context: ScreenContext | null): { text: string; caret: number; selection: Span[] } | null {
+ * holds so a value running across a selection's edge is seen whole (`filteredDictation`). `leftOut`: the text within
+ * `reach` units of each edge where the helper's own limits cut the read (`cuts`, and `caretCuts` for a field added
+ * after the screen), as spans of the placed text; none at reach 0, and none for a
+ * terminal, whose read is never cut. Null without a screen read or an exact terminal caret. */
+export function placedScreen(context: ScreenContext | null, reach = 0): { text: string; caret: number; selection: Span[]; leftOut: Span[] } | null {
   if (context === null) return null;
-  return context.terminalViewport === undefined ? placeCaret(context) : placeTerminalCaret(context.terminalViewport);
+  if (context.terminalViewport !== undefined) {
+    const placed = placeTerminalCaret(context.terminalViewport);
+    return placed === null ? null : { ...placed, leftOut: [] };
+  }
+  return placeCaret(context, reach);
+}
+
+/** The text within `reach` units of each edge where the helper's own limits cut the read (`cuts`), as spans of
+ * `renderedText`, in order, joined where they meet. A span may split a surrogate pair: the privacy filter deletes an
+ * unpaired half from every text it reads, so none is sent. */
+export function cutEdgeSpans(context: ScreenContext, reach: number): Span[] {
+  const rendered = context.renderedText;
+  const spans = reach <= 0 ? [] : (context.cuts ?? []).map((cut) => cutReach(cut.at, cut.side === "start", reach, rendered.length));
+  const joined: Span[] = [];
+  for (const span of spans.filter((item) => item.end > item.start).sort((a, b) => a.start - b.start)) {
+    const last = joined.at(-1);
+    if (last !== undefined && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else joined.push({ ...span });
+  }
+  return joined;
+}
+
+/** `renderedText` without the helper's caret and selection markers, and with each of `cutEdgeSpans` replaced by a line
+ * break, each span first widened to the blank space around it so it splits no word: what the screen's terms are taken
+ * from, as a value near a cut may have lost its cue to it, and a word split there would be a term that is part of a
+ * value (ADR-DESK-008). */
+export function withoutCutEdges(context: ScreenContext, reach: number): string {
+  const markers = screenMarkerOffsets(context.renderedText);
+  let plain = "";
+  let at = 0;
+  for (const marker of markers) {
+    plain += context.renderedText.slice(at, marker);
+    at = marker + caretMarker.length;
+  }
+  plain += context.renderedText.slice(at);
+  // A rendered offset in the text without the markers.
+  const moved = (offset: number): number => offset - markers.filter((marker) => marker < offset).length * caretMarker.length;
+  const blank = (character: string | undefined): boolean => character === undefined || /[\s\u0085]/u.test(character);
+  let text = "";
+  let from = 0;
+  for (const span of cutEdgeSpans(context, reach)) {
+    let start = Math.max(from, moved(span.start));
+    let end = Math.max(start, moved(span.end));
+    while (start > from && !blank(plain[start - 1])) start -= 1;
+    while (end < plain.length && !blank(plain[end])) end += 1;
+    text += `${plain.slice(from, start)}\n`;
+    from = end;
+  }
+  return text + plain.slice(from);
+}
+
+/** `[at - reach, at)` for a cut that ends the text at `at`, `[at, at + reach)` for one that starts it, within
+ * `[0, length)`. */
+function cutReach(at: number, start: boolean, reach: number, length: number): Span {
+  return start ? { start: Math.max(0, Math.min(at, length)), end: Math.min(length, at + reach) } : { start: Math.max(0, at - reach), end: Math.max(0, Math.min(at, length)) };
 }
 
 /** `text` without `spans` (in order, not overlapping), and the caret moved with it: to a span's start when inside it. */
@@ -190,10 +246,12 @@ function placeTerminalCaret(viewport: TerminalViewport): { text: string; caret: 
  *   screen still shows it, found on screen as whole field lines (`> `), the last such;
  * - else, after the screen, the field as the helper read it around the caret, as a focused field.
  */
-function placeCaret(context: ScreenContext): { text: string; caret: number; selection: Span[] } {
+function placeCaret(context: ScreenContext, reach: number): { text: string; caret: number; selection: Span[]; leftOut: Span[] } {
   const rendered = context.renderedText;
   const markers = screenMarkerOffsets(rendered);
   const marked = markers[0];
+  // The text within `reach` of each cut edge of the rendered screen, as offsets of it.
+  const renderedReach = cutEdgeSpans(context, reach);
   if (marked !== undefined) {
     // The helper brackets a selection with a marker on each side: both are taken out (a marker after
     // them is the field's own text), and the selection is what lay between them.
@@ -202,8 +260,12 @@ function placeCaret(context: ScreenContext): { text: string; caret: number; sele
     const text = selection === 0
       ? rendered.slice(0, marked) + rendered.slice(after)
       : rendered.slice(0, marked) + rendered.slice(after, after + selection) + rendered.slice(after + selection + caretMarker.length);
+    // A rendered offset in `text`: the markers taken out before it no longer count.
+    const removed = selection === 0 ? [{ start: marked, end: after }] : [{ start: marked, end: after }, { start: after + selection, end: after + selection + caretMarker.length }];
+    const moved = (offset: number): number => offset - removed.reduce((sum, span) => sum + Math.max(0, Math.min(offset, span.end) - span.start), 0);
+    const leftOut = renderedReach.map((span) => ({ start: moved(span.start), end: moved(span.end) })).filter((span) => span.end > span.start);
     log.debug("DictationCleanup: caret marked on screen");
-    return { text, caret: marked, selection: selection === 0 ? [] : [{ start: marked, end: marked + selection }] };
+    return { text, caret: marked, selection: selection === 0 ? [] : [{ start: marked, end: marked + selection }], leftOut };
   }
   // The caret's lines as the screen shows them, the selection still there, whatever ends them.
   const before = context.textBeforeCaret.split(/\r?\n/).at(-1) ?? "";
@@ -212,13 +274,23 @@ function placeCaret(context: ScreenContext): { text: string; caret: number; sele
   const found = shown.trim() === "" ? null : fieldLinesSpan(rendered, shown.split(/\r?\n/), before.length, context.selectedText);
   if (found !== null) {
     log.debug("DictationCleanup: caret's line found on screen");
-    return { text: rendered, caret: found.caret, selection: found.end === found.caret ? [] : [{ start: found.caret, end: found.end }] };
+    const leftOut = renderedReach;
+    return { text: rendered, caret: found.caret, selection: found.end === found.caret ? [] : [{ start: found.caret, end: found.end }], leftOut };
   }
   const head = rendered === "" ? "" : `${rendered}\n`;
   log.debug("DictationCleanup: caret's field added after the screen");
   const caret = head.length + focusedLines(context.textBeforeCaret).length;
   const end = head.length + focusedLines(`${context.textBeforeCaret}${context.selectedText}`).length;
-  return { text: head + focusedLines(`${context.textBeforeCaret}${context.selectedText}${context.textAfterCaret}`), caret, selection: end === caret ? [] : [{ start: caret, end }] };
+  const field = `${context.textBeforeCaret}${context.selectedText}${context.textAfterCaret}`;
+  const text = head + focusedLines(field);
+  // The field's far ends where the helper cut them at the caret's side limit, measured in the field's own text.
+  const at = (offset: number): number => head.length + focusedLines(field.slice(0, offset)).length;
+  const fieldReach = reach <= 0 ? [] : [
+    ...(context.caretCuts?.before === true ? [cutReach(0, true, reach, field.length)] : []),
+    ...(context.caretCuts?.after === true ? [cutReach(field.length, false, reach, field.length)] : []),
+  ].map((span) => ({ start: at(span.start), end: at(span.end) }));
+  const leftOut = [...renderedReach, ...fieldReach].filter((span) => span.end > span.start);
+  return { text, caret, selection: end === caret ? [] : [{ start: caret, end }], leftOut };
 }
 
 /** Where the caret goes, and where the selection after it ends, on the last run of field lines (`> `)

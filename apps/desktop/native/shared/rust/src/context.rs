@@ -33,9 +33,9 @@ struct Block {
 /// a block's text, with the text left out before it (`start`) or after it, and the limit that cut
 /// it: `window` (the screen's budget, or a walk that stopped before the window's end), `field` (a
 /// field read by the part it shows) or `caretSide` (the graphemes each side of a caret keeps). The
-/// reply gives them as UTF-16 offsets into the rendered text (`cuts`), so the app keeps its
-/// filter's look-ahead from each one: a value whose label the cut left out is not sent bare
-/// (ADR-DESK-008).
+/// reply gives them as UTF-16 offsets into the rendered text (`cuts`), so the app sends nothing
+/// within twice its filter's look-ahead of each one: a value whose label the cut left out is not
+/// sent bare (ADR-DESK-008).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Cut {
     at: usize,

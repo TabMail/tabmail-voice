@@ -30,7 +30,8 @@ import { UserPrompts } from "../../../src/core/personalization/prompts.js";
 import { defaultCatalog } from "../../../src/core/sync/bullets.js";
 import { configureLog, type LogLevel } from "../../../src/core/log.js";
 import { type MicrophoneStatus, PermissionsModel } from "../../../src/core/onboarding/permissions.js";
-import type { ScreenContext, ScreenRead } from "../../../src/core/dictation/screenContext.js";
+import type { ScreenContext, ScreenCut, ScreenRead } from "../../../src/core/dictation/screenContext.js";
+import { cutEdgeReach } from "../../../src/core/dictation/cleanupPrivacy.js";
 import { AppSettings, type DictationSettings, optedOutOfAILine } from "../../../src/core/settings.js";
 import { TipBook, tipDetails } from "../../../src/core/onboarding/tips.js";
 import { CancellationError, sleep } from "../../../src/core/util/timeout.js";
@@ -42,7 +43,7 @@ import { screen as blankScreen } from "../../support/screens.js";
 import { decodeFLAC } from "../../support/flacDecoder.js";
 import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, tone } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
-import type { PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
+import { bundledEngine, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 
 /** The knowledge base a new install holds: the catalog's defaults (DS-DEFAULT). */
 const defaultKnowledgeBase = defaultCatalog.defaults
@@ -810,6 +811,64 @@ describe("DictationController", { timeout: 20_000 }, () => {
       return found[0];
     };
     expect(placeholderOf(1)).not.toBe(placeholderOf(0));
+  });
+
+  /** A value right beside an edge where the helper's own limits cut a read may have lost its cue to the cut, so the
+   * filter cannot know it: the screen's terms are never taken from the text near such an edge, in what the window shows
+   * or in the whole window (ADR-DESK-008). The same read without the cut gives the term (the control). */
+  test.each<[string, boolean, boolean]>([
+    ["what the window shows, cut", false, true],
+    ["what the window shows, not cut", false, false],
+    ["the whole window, cut", true, true],
+    ["the whole window, not cut", true, false],
+  ])("a screen term near a cut edge of %s is not sent", async (_, inWhole, cut) => {
+    const value = "KxmQpLzwRtYvBn";
+    const read = `${value} ${"w".repeat(cutEdgeReach(bundledEngine()))}\nask Xyvora`;
+    const cuts: ScreenCut[] = cut ? [{ at: 0, side: "start", kind: "window" }] : [];
+    prefs.value = { ...defaultSettings(), smartDictation: true };
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: inWhole ? "notes" : read, cuts: inWhole ? [] : cuts });
+    controller.captureWindow = inWhole ? async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: read, cuts }) : undefined;
+
+    await holdAndRelease(controller, "dictation");
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    const vocabulary = transcription.body(0).vocabulary as string[];
+    expect(vocabulary).toContain("Xyvora");
+    if (cut) expect(vocabulary).not.toContain(value);
+    else expect(vocabulary).toContain(value);
+  });
+
+  /** The screen's terms near a cut never split a word: a password the filter knows that runs across the reach's end
+   * gives no term that is part of it; a caret marker on a cut caret line is never inside a term; and cuts given in any
+   * order leave out the whole of every reach. A rare word past every reach is still a term. */
+  test.each<[string, (reach: number) => { renderedText: string; cuts: ScreenCut[]; secret: string; kept: string }]>([
+    ["a known password across the reach's end", (reach) => ({ renderedText: `${"w".repeat(reach - 20)} Password: CorrectHorseBatteryStaple ask Xyvora`, cuts: [{ at: 0, side: "start", kind: "field" }], secret: "CorrectHorseBatteryStaple", kept: "Xyvora" })],
+    ["a caret marker past the reach on a cut caret line", (reach) => ({ renderedText: `» ${"a".repeat(reach)} Kubern‸etes Xyvora`, cuts: [{ at: 2, side: "start", kind: "caretSide" }], secret: "‸", kept: "Kubernetes" })],
+    ["cuts given out of order", (reach) => ({ renderedText: `ab QwzxkvbnmplkjR ${"w".repeat(reach + 200)} Xyvora`, cuts: [{ at: 100, side: "start", kind: "field" }, { at: 500, side: "end", kind: "field" }], secret: "QwzxkvbnmplkjR", kept: "Xyvora" })],
+    ["a known password across the reach's start, before an end cut", (reach) => {
+      const head = "ask Xyvora Password: ";
+      const renderedText = `${head}CorrectHorseBatteryStaple ${"w".repeat(reach)}`;
+      return { renderedText, cuts: [{ at: head.length + 5 + reach, side: "end", kind: "field" }], secret: "CorrectHorseBatteryStaple", kept: "Xyvora" };
+    }],
+    ["a word just past the reach before an end cut", (reach) => {
+      const renderedText = `ask Xyvora ${"w".repeat(reach)}`;
+      return { renderedText, cuts: [{ at: renderedText.length, side: "end", kind: "field" }], secret: "‸", kept: "Xyvora" };
+    }],
+  ])("screen terms near a cut: %s", async (_, shape) => {
+    const { renderedText, cuts, secret, kept } = shape(cutEdgeReach(bundledEngine()));
+    prefs.value = { ...defaultSettings(), smartDictation: true };
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText, cuts });
+
+    await holdAndRelease(controller, "dictation");
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    const vocabulary = transcription.body(0).vocabulary as string[];
+    expect(vocabulary).toContain(kept);
+    expect(vocabulary.filter((term) => term.includes(secret) || (term.length >= 3 && secret.includes(term)))).toEqual([]);
   });
 
   /** A huge whole window past the filter's bound still dictates, as one whose read was not done in time: no screen
