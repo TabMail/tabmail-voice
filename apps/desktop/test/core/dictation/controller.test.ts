@@ -44,6 +44,7 @@ import { decodeFLAC } from "../../support/flacDecoder.js";
 import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, tone } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
 import { bundledEngine, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
+import { leaks, placeholderOf, ROUND_TRIP_KINDS } from "../../support/privacyRoundTripKinds.js";
 
 /** The knowledge base a new install holds: the catalog's defaults (DS-DEFAULT). */
 const defaultKnowledgeBase = defaultCatalog.defaults
@@ -9932,6 +9933,29 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(placeholder).not.toBe("");
       expect(completions.body(0).redacted_placeholders).toBe(true);
       expect(pastes).toEqual([pasted]);
+    });
+
+    // TEXT is left out: an upload cleanup holding placeholder-shaped text is not used (the transcript is), by design.
+    test.each(ROUND_TRIP_KINDS.filter(({ kind }) => kind !== "TEXT"))("a polish pastes a $kind value its reply writes back as the exact original", async ({ kind, text, original }) => {
+      const backend = new ChunkBackend((chunk) => (chunk === 0 ? { status: 200, body: { text: "raw 0", cleaned_text: text } } : part(chunk)));
+      let placeholder = "";
+      completions.gate = () => {
+        placeholder = placeholderOf(kind, String(completions.message(0)?.dictation));
+        completions.enqueue(200, reply(`Note: ${placeholder}`));
+        return Promise.resolve();
+      };
+      const { controller, capture, pastes } = makeLong(backend);
+
+      await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+      expect(await eventually(() => backend.chunks === 2)).toBe(true);
+      controller.handle("finish");
+
+      expect(await eventually(() => settled(controller))).toBe(true);
+      expect(completions.requests).toHaveLength(1);
+      expect(leaks(original, completions.requests.map((request) => request.body))).toBe(false);
+      expect(placeholder).not.toBe("");
+      expect(completions.body(0).redacted_placeholders).toBe(true);
+      expect(pastes).toEqual([`Note: ${original}`]);
     });
 
     /** A polish that carried no placeholder reads its reply as given: placeholder-shaped text in it is the reply's own

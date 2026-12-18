@@ -44,8 +44,9 @@ describe("MemoryTools", () => {
     return JSON.parse(roundOutput(await tools.run(name, args, recorder), recorder, modelLoop)) as unknown;
   }
 
-  /** The timestamps a listing gives, as the model passes them back: a timestamp the filter hid (one that passes as a
-   * card number) is a placeholder there, which the model's next call gets back restored. */
+  /** The timestamps a listing gives, read with any the filter hid put back: a timestamp that passes as a card number is
+   * a placeholder in the output. This only reads the listing; the restore of a copied timestamp is pinned in
+   * test/core/agent/privacyRoundTrip.test.ts and "reads an exchange whose listed timestamp the filter hid". */
   const timestamps = (results: string) => [...modelLoop.restoredReply(results).matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]));
 
   beforeEach(() => {
@@ -391,7 +392,8 @@ describe("MemoryTools", () => {
       keep(1, "travel");
       const result = await run(config.memorySearchTool, { query: "budget" });
       const [newest, older] = memory.rows.filter((row) => row.content.includes("budget"));
-      // A timestamp that passes as a card number reaches the model hidden; the model's call gets it back restored.
+      // A timestamp that passes as a card number reaches the model hidden; it is put back here only to compare the
+      // listing (the restore itself is pinned in test/core/agent/privacyRoundTrip.test.ts).
       expect({ ...(result as object), results: modelLoop.restoredReply((result as { results: string }).results) }).toEqual({
         results: [
           `1. [timestamp: ${newest?.dateMs}] ${memoryDate(newest?.dateMs ?? 0)}\n${newest?.content}`,
