@@ -22,6 +22,17 @@ export interface TerminalViewport {
   }[];
 }
 
+/** One place the helper cut a read short (`ScreenContext.cuts`): `at`, a UTF-16 offset into `renderedText`, with
+ * the text left out before it (`start`: the text kept starts there) or after it (`end`), and the limit that cut
+ * it: `window` (the screen's budget, or a walk that stopped before the window's end), `field` (a field read by the
+ * part it shows) or `caretSide` (the graphemes each side of a caret keeps). The app keeps its filter's look-ahead
+ * from each, so a value whose label the cut left out is not sent bare (ADR-DESK-008). */
+export interface ScreenCut {
+  at: number;
+  side: "start" | "end";
+  kind: "window" | "field" | "caretSide";
+}
+
 /** What was on screen in the app in front when a dictation started, as the platform helper read it
  * (macOS: `readScreen`). The helper renders the text for the prompts and the logs itself. */
 export interface ScreenContext {
@@ -42,6 +53,12 @@ export interface ScreenContext {
   textAfterCaret: string;
   /** The screen as the prompts get it: headings, blocks, the focused field with the caret marked. */
   renderedText: string;
+  /** Where the helper's own limits left text out beside `renderedText` (its window budget, a field read by the
+   * part it shows, the caret's sides), in order; absent when nothing was cut. */
+  cuts?: ScreenCut[];
+  /** Whether the helper cut the far end of `textBeforeCaret` (`before`) or of `textAfterCaret` (`after`) at the
+   * caret's side limit; absent when it cut neither. */
+  caretCuts?: { before: boolean; after: boolean };
   /** Sizes and timings, for the debug log. No user content. */
   summary: string;
   /** Everything read, for the debug log file only (ADR-DESK-015). */

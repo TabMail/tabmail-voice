@@ -26,6 +26,21 @@ struct Block {
     /// What the screen shows between the block before and this one (`separator`), set once when
     /// the read is laid out.
     before: &'static str,
+    /// Where the read left out text next to what this block shows (`Cut`).
+    cuts: Vec<Cut>,
+}
+/// Where the core's own limits left text out of the read beside text it keeps: a byte offset into
+/// a block's text, with the text left out before it (`start`) or after it, and the limit that cut
+/// it: `window` (the screen's budget, or a walk that stopped before the window's end), `field` (a
+/// field read by the part it shows) or `caretSide` (the graphemes each side of a caret keeps). The
+/// reply gives them as UTF-16 offsets into the rendered text (`cuts`), so the app keeps its
+/// filter's look-ahead from each one: a value whose label the cut left out is not sent bare
+/// (ADR-DESK-008).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cut {
+    at: usize,
+    start: bool,
+    kind: &'static str,
 }
 impl Block {
     fn read(value: &Value) -> Result<Self, u32> {
@@ -103,6 +118,7 @@ impl Block {
             runs,
             spaced,
             before: "",
+            cuts: Vec::new(),
         })
     }
     fn source_bytes(&self) -> usize {
@@ -239,6 +255,9 @@ struct Layout {
     /// Where a piece the screen shows on its own starts (a block, a run of it), for the word edge
     /// of a key's prefix. A field's text around what it shows and the caret's split are one text.
     edges: Vec<usize>,
+    /// Where a field's text beyond what it shows was left out (`Cut`, kind `field`): the offset,
+    /// the block and whether the text left out is before it.
+    cuts: Vec<(usize, usize, bool)>,
 }
 impl Layout {
     fn piece(&mut self) {
@@ -252,11 +271,31 @@ impl Layout {
         self.shown.extend(std::iter::repeat_n(shown, text.len()));
     }
 }
-fn render(blocks: &[Block]) -> String {
+/// The blocks rendered, and their cuts (`Cut`) as UTF-16 offsets into that text, in order.
+fn render(blocks: &[Block]) -> Result<(String, Vec<Value>), u32> {
     let mut result = String::new();
+    let mut cuts = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
         if index > 0 {
             result.push_str(block.before);
+        }
+        let start = result.len();
+        // What the render puts before the text, and before each of its lines after the first.
+        let (head, line_head) = match block.kind.as_str() {
+            "heading" => ("## ", ""),
+            "link" => ("[", ""),
+            "row" => ("| ", ""),
+            "field" => ("> ", "> "),
+            "caret" => ("» ", "» "),
+            _ => ("", ""),
+        };
+        for cut in &block.cuts {
+            let lines = block.text.get(..cut.at).ok_or(3u32)?.matches('\n').count();
+            cuts.push((
+                start + head.len() + lines * line_head.len() + cut.at,
+                cut.start,
+                cut.kind,
+            ));
         }
         match block.kind.as_str() {
             "heading" => {
@@ -285,7 +324,16 @@ fn render(blocks: &[Block]) -> String {
             _ => result.push_str(&block.text),
         }
     }
-    result
+    cuts.sort_by_key(|&(at, start, _)| (at, start));
+    cuts.dedup_by_key(|&mut (at, start, _)| (at, start));
+    let cuts = cuts
+        .into_iter()
+        .map(|(at, start, kind)| {
+            let at = result.get(..at).ok_or(3u32)?.encode_utf16().count();
+            Ok(json!({"at": at, "side": if start { "start" } else { "end" }, "kind": kind}))
+        })
+        .collect::<Result<_, u32>>()?;
+    Ok((result, cuts))
 }
 
 // Foundation's whitespace-and-newline set additionally includes zero-width space.
@@ -528,7 +576,8 @@ fn outside_markers(text: &str, cut: usize, prefix: bool) -> usize {
     }
     cut
 }
-fn present_caret(parts: &mut [String]) -> Result<bool, u32> {
+/// Whether the text before the caret and the text after it were cut.
+fn present_caret(parts: &mut [String]) -> Result<[bool; 2], u32> {
     let selection_bytes = parts[1].len() + if parts[1].is_empty() { 3 } else { 6 };
     if selection_bytes > SCREEN_BYTES {
         return Err(3);
@@ -544,10 +593,10 @@ fn present_caret(parts: &mut [String]) -> Result<bool, u32> {
     let before_start = suffix_start(&parts[0], CARET_SIDE_GRAPHEMES, remaining - after_end);
     let before_start = outside_markers(&parts[0], before_start, false);
     let after_end = outside_markers(&parts[2], after_end, true);
-    let changed = before_start != 0 || after_end != parts[2].len();
+    let cut = [before_start != 0, after_end != parts[2].len()];
     parts[0] = parts[0][before_start..].to_owned();
     parts[2].truncate(after_end);
-    Ok(changed)
+    Ok(cut)
 }
 fn present_blocks(blocks: &mut Vec<Block>, reserved: usize) -> Result<bool, u32> {
     if reserved > SCREEN_BYTES {
@@ -555,7 +604,13 @@ fn present_blocks(blocks: &mut Vec<Block>, reserved: usize) -> Result<bool, u32>
     }
     let mut remaining = SCREEN_BYTES - reserved;
     let mut changed = false;
-    for block in blocks.iter_mut().filter(|b| b.kind != "caret") {
+    // A block the budget takes whole: the blocks kept either side of it are cut there.
+    let mut taken = vec![false; blocks.len()];
+    for (index, block) in blocks
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, b)| b.kind != "caret")
+    {
         let mut end = outside_markers(
             &block.text,
             prefix_end(&block.text, usize::MAX, remaining),
@@ -573,9 +628,38 @@ fn present_blocks(blocks: &mut Vec<Block>, reserved: usize) -> Result<bool, u32>
                 }
             }
         }
-        changed |= end < block.text.len();
+        if end < block.text.len() {
+            changed = true;
+            block.cuts.retain(|cut| cut.at <= end);
+            if end == 0 {
+                taken[index] = true;
+            } else {
+                block.cuts.push(Cut {
+                    at: end,
+                    start: false,
+                    kind: "window",
+                });
+            }
+        }
         block.text.truncate(end);
         remaining -= end;
+    }
+    let kept = |b: &Block| b.kind == "caret" || !b.text.is_empty();
+    for index in (0..blocks.len()).filter(|&index| taken[index]) {
+        if let Some(before) = blocks[..index].iter_mut().rev().find(|b| kept(b)) {
+            before.cuts.push(Cut {
+                at: before.text.len(),
+                start: false,
+                kind: "window",
+            });
+        }
+        if let Some(after) = blocks[index + 1..].iter_mut().find(|b| kept(b)) {
+            after.cuts.push(Cut {
+                at: 0,
+                start: true,
+                kind: "window",
+            });
+        }
     }
     drop_empty(blocks);
     Ok(changed)
@@ -1280,6 +1364,7 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
     let mut response = json!({});
     let selection_only = caret_selection_only(&request)?;
     let mut truncated = false;
+    let mut caret_cuts = [false; 2];
     let reserved;
     let empty_caret = json!(["", "", ""]);
     let projected = blocks
@@ -1337,16 +1422,40 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
                 (Some(runs), _) => {
                     // A run the screen shows right after another it shows starts a piece; a cut
                     // between shown and hidden text (a field's text around what it shows) does not.
+                    // Hidden text that is not blank is a field's beyond what it shows: the shown
+                    // text either side of it is cut there.
                     let mut shown = false;
+                    let (mut after_hidden, mut shown_since) = (false, false);
                     for (text, visible) in runs {
                         if *visible && shown {
                             read.piece();
+                        }
+                        if *visible {
+                            if after_hidden {
+                                read.cuts.push((read.text.len(), index, true));
+                                after_hidden = false;
+                            }
+                            shown_since = true;
+                        } else if !text.chars().all(whitespace) {
+                            if shown_since {
+                                read.cuts.push((read.text.len(), index, false));
+                                shown_since = false;
+                            }
+                            after_hidden = true;
                         }
                         read.push(text, index, *visible);
                         shown = *visible;
                     }
                 }
                 (None, Some(parts)) => {
+                    let blank = |text: &String| text.chars().all(whitespace);
+                    let start = read.text.len() + parts[0].len();
+                    if !blank(&parts[0]) {
+                        read.cuts.push((start, index, true));
+                    }
+                    if !blank(&parts[2]) {
+                        read.cuts.push((start + parts[1].len(), index, false));
+                    }
                     for (part, text) in parts.iter().enumerate() {
                         read.push(text, index, part == 1);
                     }
@@ -1368,6 +1477,7 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
             owner,
             shown,
             edges,
+            cuts: field_cuts,
         } = read;
         // A break the caret window put back may be where the OS misplaced a block start, inside a
         // secret's label or value: the text is also read with those breaks removed (issue #365).
@@ -1384,16 +1494,30 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
         // shows the first character taken; where it took out only what the read does not show,
         // none goes, so the read never says where hidden text was.
         let mut parts = vec![Vec::new(); caret_parts + 3];
+        // Each field cut, as an offset into its block's part (one inside what the redaction took
+        // goes after its marker).
+        let mut placed: Vec<Vec<(usize, bool)>> = vec![Vec::new(); caret_parts];
+        let mut next_cut = 0;
+        let mut place = |through: usize, parts: &[Vec<u8>]| {
+            while let Some(&(_, block, start)) =
+                field_cuts.get(next_cut).filter(|cut| cut.0 <= through)
+            {
+                placed[block].push((parts[block].len(), start));
+                next_cut += 1;
+            }
+        };
         let mut copied = 0;
         for run in taken
             .iter()
             .chain(std::iter::once(&(source.len()..source.len())))
         {
             for at in copied..run.start {
+                place(at, &parts);
                 if shown[at] {
                     parts[owner[at]].push(source.as_bytes()[at]);
                 }
             }
+            place(run.start, &parts);
             let first = run.clone().find(|&at| shown[at]);
             if let Some(at) = first {
                 parts[owner[at]].extend_from_slice(privacy::PLACEHOLDER.as_bytes());
@@ -1407,6 +1531,7 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
             {
                 parts[owner[at]].extend_from_slice(privacy::PLACEHOLDER.as_bytes());
             }
+            place(run.end.saturating_sub(1), &parts);
             copied = run.end;
         }
         // Runs, parts and markers all start and end on character boundaries.
@@ -1420,7 +1545,8 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
         if changed && around[1].trim_matches(whitespace).is_empty() {
             around[1] = privacy::PLACEHOLDER.into();
         }
-        truncated |= present_caret(&mut around)?;
+        caret_cuts = present_caret(&mut around)?;
+        truncated |= caret_cuts.contains(&true);
         let formatted_caret = caret_text(&around);
         reserved = formatted_caret.len();
         // A part's text is shown without the whitespace at its edges, which the separators stand
@@ -1428,20 +1554,41 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
         // that goes on), that whitespace is what the screen shows there, and the separator on that
         // side becomes at least as much.
         let mut owed = "";
-        for (block, part) in blocks.iter_mut().zip(parts) {
+        for ((block, part), placed) in blocks.iter_mut().zip(parts).zip(placed) {
             if rank(owed) > rank(block.before) {
                 block.before = owed;
             }
             owed = "";
             block.text = if block.kind == "caret" {
+                let kept = [
+                    (caret_cuts[0], 0, true),
+                    (caret_cuts[1], formatted_caret.len(), false),
+                ];
+                for (_, at, start) in kept.into_iter().filter(|cut| cut.0) {
+                    block.cuts.push(Cut {
+                        at,
+                        start,
+                        kind: "caretSide",
+                    });
+                }
                 formatted_caret.clone()
             } else {
-                let lead = edge(&part[..part.len() - part.trim_start_matches(whitespace).len()]);
+                let lead_bytes = part.len() - part.trim_start_matches(whitespace).len();
+                let lead = edge(&part[..lead_bytes]);
                 if rank(lead) > rank(block.before) {
                     block.before = lead;
                 }
                 owed = edge(&part[part.trim_end_matches(whitespace).len()..]);
-                part.trim_matches(whitespace).to_owned()
+                let text = part.trim_matches(whitespace);
+                for (at, start) in placed {
+                    let at = at.saturating_sub(lead_bytes).min(text.len());
+                    block.cuts.push(Cut {
+                        at,
+                        start,
+                        kind: "field",
+                    });
+                }
+                text.to_owned()
             };
             block.source = None;
             block.runs = None;
@@ -1461,9 +1608,28 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
             .sum();
     }
     truncated |= present_blocks(&mut blocks, reserved)?;
+    // A walk that stopped before the window's end read nothing after its last block.
+    let stopped = match request.get("stopped") {
+        None => false,
+        Some(value) => value.as_bool().ok_or(1u32)?,
+    };
+    if stopped && let Some(last) = blocks.last_mut() {
+        last.cuts.push(Cut {
+            at: last.text.len(),
+            start: false,
+            kind: "window",
+        });
+    }
     response["truncated"] = json!(truncated);
     response["blocks"] = Value::Array(blocks.iter().map(Block::json).collect());
-    response["rendered"] = json!(render(&blocks));
+    let (rendered, cuts) = render(&blocks)?;
+    if !cuts.is_empty() {
+        response["cuts"] = json!(cuts);
+    }
+    if caret_cuts.contains(&true) {
+        response["caretCuts"] = json!({"before": caret_cuts[0], "after": caret_cuts[1]});
+    }
+    response["rendered"] = json!(rendered);
     serde_json::to_vec(&response).map_err(|_| 3u32)
 }
 

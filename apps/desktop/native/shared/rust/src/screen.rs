@@ -160,7 +160,8 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Vec<u8>, u32> {
             .filter(|parts| parts.len() == 3)
             .ok_or(1u32)?;
         let mut finish = json!({"blocks": input["blocks"], "caret": sent,
-            "caretSelectionOnly":input.get("caretSelectionOnly").cloned().unwrap_or(json!(false))});
+            "caretSelectionOnly":input.get("caretSelectionOnly").cloned().unwrap_or(json!(false)),
+            "stopped": read.stopped.is_some()});
         // Where the caret window put breaks back in those parts (`addedBreaks`), when it did.
         if let Some(breaks) = input.get("caretBreaks") {
             finish["caretBreaks"] = breaks.clone();
@@ -180,6 +181,12 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Vec<u8>, u32> {
         // must not paste a rewrite of it over the real one.
         reply["selectionRedacted"] = json!(unavailable || caret[1] != sent[1]);
         reply["renderedText"] = finished["rendered"].clone();
+        // Where the read was cut short, for the app's filter (`context::Cut`); absent when it was not.
+        for key in ["cuts", "caretCuts"] {
+            if let Some(value) = finished.get(key) {
+                reply[key] = value.clone();
+            }
+        }
         (
             finished["blocks"].as_array().cloned().unwrap_or_default(),
             None,
