@@ -216,3 +216,9 @@ a dictation sends is always filtered, and its scan-only reads are scanned within
 read before the whole window. A screen read is filtered as
 the helper returns it: the agent's first message also takes the finished whole-window read as scan-only. The
 client protocol moves to 2.0.0 with it. Code: `cleanupPrivacy.ts`.
+
+> **Amended (2026-12-18): the look-ahead is read, never sent.** On a side where the read was cut, the screen text
+> sent stays at least the look-ahead away from that edge, measured on the text the filter reads (the selection,
+> widened out of every value, already left out) and moved through the filter's offsets. A value or cue the edge
+> cut lies within the look-ahead, so neither values shrinking as placeholders nor a widened selection brings part
+> of it into what is sent: a card number of several groups, or a code whose cue the edge cut, goes in no part.

@@ -112,14 +112,15 @@ export function sendable(text: string, caret: number, extra: number): Span {
   return { start, end };
 }
 
-/** `placed` cut to the part the cleanup could send (`sendable`), its caret and selection moved with it. */
-function windowed(placed: { text: string; caret: number; selection: Span[] }): { text: string; caret: number; selection: Span[] } {
+/** `placed` cut to the part the cleanup could send (`sendable`), its caret and selection moved with it, and which of
+ * its sides were cut. */
+function windowed(placed: { text: string; caret: number; selection: Span[] }): { text: string; caret: number; selection: Span[]; cut: { start: boolean; end: boolean } } {
   const selected = placed.selection.reduce((total, span) => total + span.end - span.start, 0);
   const { start, end } = sendable(placed.text, placed.caret, selected);
   const selection = placed.selection
     .map((span) => ({ start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start }))
     .filter((span) => span.start < span.end);
-  return { text: placed.text.slice(start, end), caret: placed.caret - start, selection };
+  return { text: placed.text.slice(start, end), caret: placed.caret - start, selection, cut: { start: start > 0, end: end < placed.text.length } };
 }
 
 /**
@@ -162,7 +163,7 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
   const tail = dictation === undefined ? [] : [dictation];
   const whole = inputs.cleanup === null ? null : placedScreen(context);
   const placed = whole === null ? null : windowed(whole);
-  const screen = placed === null ? null : withoutSelection(placed, [...fields, ...entries, ...tail], exchange);
+  const screen = placed === null ? null : { ...withoutSelection(placed, [...fields, ...entries, ...tail], exchange), cut: placed.cut };
   const result = exchange.filtered([...fields, screen?.text ?? "", ...entries, ...tail]);
   const written = result.written;
   const filtered = (index: number): string => {
@@ -182,11 +183,17 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
       const text = filtered(4);
       const moved = (offset: number, otherwise: number) => result.offsets[4]?.filteredOffset(offset) ?? otherwise;
       const caret = moved(screen.caret, text.length);
-      // Only the cleanup's own reach around the caret is sent; the look-ahead `sendable` read past it is read, never
-      // sent, however much the values in between shrink as placeholders. A value the reach's edge falls in goes after
-      // its placeholder before the caret (dropped whole) and to its end after it (kept whole).
-      const start = moved(Math.max(0, screen.caret - config.cleanupContextBefore), 0);
-      const end = moved(Math.min(screen.text.length, screen.caret + config.cleanupContextAfter), text.length);
+      // Only the cleanup's own reach around the caret is sent, and on a side the read was cut, nothing within the
+      // look-ahead of that edge: a value or cue the edge cut lies there. Measured on the text the filter reads (the
+      // selection, widened out of every value, already left out) and moved through the filter's offsets, so neither
+      // the left-out selection nor values shrinking as placeholders bring what is sent nearer the edge. A value the
+      // reach's edge falls in goes after its placeholder before the caret (dropped whole) and to its end after it
+      // (kept whole).
+      const lookAhead = unheldEndLookAhead(bundledEngine().config);
+      const from = Math.min(screen.caret, Math.max(screen.caret - config.cleanupContextBefore, screen.cut.start ? lookAhead : 0));
+      const to = Math.max(screen.caret, Math.min(screen.caret + config.cleanupContextAfter, screen.text.length - (screen.cut.end ? lookAhead : 0)));
+      const start = moved(from, 0);
+      const end = moved(to, text.length);
       screenText = within(text.slice(start, caret), config.cleanupContextBefore, true) + caretMarker + within(text.slice(caret, end), config.cleanupContextAfter);
     }
     cleanup = {

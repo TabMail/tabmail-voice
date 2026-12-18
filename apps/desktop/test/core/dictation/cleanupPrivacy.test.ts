@@ -258,6 +258,80 @@ describe("filteredDictation", () => {
     expect(sent(false)).toContain("vvvv");
   });
 
+  /** A selection whose end falls in a long value is left out with the whole value, which can take away more than the
+   * look-ahead the read kept for the selection: what is sent still keeps the look-ahead's distance from a cut edge of
+   * the read, so a card number cut there goes in no part. */
+  test.each([
+    ["the selection's end widens past the caret", "after"],
+    ["the selection's start widens before the caret", "before"],
+  ] as const)("a card number at the read's edge is not sent in part when %s", (_, side) => {
+    const card = "4111 1111 1111 1111";
+    const link = `https://example.com/reset?token=${"a1B2".repeat(170)}`;
+    const reach = (side === "before" ? config.cleanupContextBefore : config.cleanupContextAfter) + LOOK_AHEAD;
+    /** The screen sent with the selection's far end in the link (widened away with it, `widen`) or beside it (kept). */
+    const sent = (widen: boolean) => {
+      // After the caret the selection reaches 5 units into the link; before it the caret is 700 units into the link.
+      const into = !widen ? 0 : side === "after" ? 5 : 700;
+      let renderedText: string;
+      let selected: string;
+      if (side === "after") {
+        // The caret, then the selection: "pre " and the link's first `into` units.
+        selected = `pre ${link.slice(0, into)}`;
+        const filler = "v".repeat(reach - (link.length - into) - card.length + 1);
+        renderedText = `» Start ‸${selected}‸${link.slice(into)} ${filler} ${card} paid.`;
+      } else {
+        // The caret `into` units into the link, the selection the next 5 units: the link goes from the caret back.
+        selected = into === 0 ? "post" : link.slice(into, into + 5);
+        const head = into === 0 ? `${link} ` : link.slice(0, into);
+        const rest = into === 0 ? "" : link.slice(into + 5);
+        const filler = "v".repeat(reach + selected.length - card.length - 2 - head.length + 1);
+        renderedText = `» ${card} ${filler} ${head}‸${selected}‸${rest} end`;
+      }
+      const plain = renderedText.replaceAll("‸", "");
+      const at = renderedText.indexOf("‸");
+      const edge = side === "after" ? at + reach + selected.length : at - reach - selected.length;
+      const group = side === "after" ? plain.indexOf(card) + card.length - 4 : plain.indexOf(card);
+      expect(edge > group && edge < group + 4, "the read's edge falls in the card's group nearest the caret").toBe(true);
+      return filteredDictation(inputs(screen({ renderedText, selectedText: selected })), exchange()).cleanup?.screen_text ?? "";
+    };
+    const widened = sent(true);
+    expect(widened).not.toMatch(/1111|4111|token|example/);
+    expect(widened).toContain("vvvv");
+    // Control: a selection beside the link leaves it, shrunk to its placeholder, and still sends no part of the card.
+    const beside = sent(false);
+    expect(beside).toContain("[LINK_");
+    expect(beside).not.toMatch(/1111|4111/);
+  });
+
+  /** The same holds for a value that needs what is past the edge: a code whose cue the read cut is not hidden, and the
+   * text near the edge, where it lies, is not sent. */
+  test("a code whose cue the read's edge cut is not sent when the selection widens before the caret", () => {
+    const link = `https://example.com/reset?token=${"a1B2".repeat(170)}`;
+    const selected = link.slice(700, 705);
+    const lead = "» Your verification code is ";
+    // The read's edge falls one unit into "is": it starts at the code, without its cue.
+    const edgeAt = lead.length - 2;
+    const filler = "v".repeat(config.cleanupContextBefore + LOOK_AHEAD + selected.length + edgeAt - lead.length - "A7K92Q ".length - 700 - 1);
+    const renderedText = `${lead}A7K92Q ${filler} ${link.slice(0, 700)}‸${selected}‸${link.slice(705)} end`;
+    expect(renderedText.indexOf("‸") - config.cleanupContextBefore - LOOK_AHEAD - selected.length).toBe(edgeAt);
+    const text = filteredDictation(inputs(screen({ renderedText, selectedText: selected })), exchange()).cleanup?.screen_text ?? "";
+    expect(text).not.toMatch(/A7K|92Q|token/);
+    expect(text).toContain("vvvv");
+  });
+
+  /** Placeholders longer than their values can make the text after the caret longer than its limit once filtered: it
+   * is cut to the limit, never through a placeholder. */
+  test("the text after the caret is cut to its limit after filtering, never through a placeholder", () => {
+    const codes = Array.from({ length: 5 }, (_, i) => `Your verification code is ${CODE.slice(0, 5)}${i}.`).join(" ");
+    const renderedText = `» ‸ ${codes} ${"y ".repeat(config.cleanupContextAfter)}`;
+    const text = filteredDictation(inputs(screen({ renderedText })), exchange()).cleanup?.screen_text ?? "";
+    const after = text.slice(text.indexOf("‸") + 1);
+    expect(placeholders(after)).toHaveLength(5);
+    expect(after.length).toBeLessThanOrEqual(config.cleanupContextAfter);
+    expect(after.length).toBeGreaterThan(config.cleanupContextAfter - 40);
+    expect(after.endsWith("y") || after.endsWith(" ")).toBe(true);
+  });
+
   test("a value the before cut falls in is dropped whole, not sent in part", () => {
     // The cleanup's limit falls two digits into the code: "2193" would be left without its cue.
     const text = filteredDictation(inputs(screen({ renderedText: `» ${CUED.slice(0, -1)} ${"a".repeat(config.cleanupContextBefore - 5)}‸` })), exchange()).cleanup?.screen_text ?? "";
