@@ -13,6 +13,9 @@ export interface ChatTurn {
   tool: AgentToolID;
   /** The answer, or the text the tool pasted or sent. */
   reply: string;
+  /** The request and the reply as a request on another filter context is sent them (`PrivacyToolLoop.maskedVariable`
+   * and `maskedReply`), and the generation of the context they were filtered on. */
+  masked: { request: string; reply: string; generation: number };
   /** What its tools asked the user on the way, oldest first, each where it was asked. */
   questions: ChatQuestion[];
 }
@@ -104,8 +107,8 @@ export interface EventQuestionLine {
 export const emptyChat: AgentChat = { turns: [], pendingRequest: null, questions: [], closesAt: null, touched: false, activity: null, confirmation: null, confirmationEvent: null, confirmationExpiresAt: null };
 
 /** Adds the request's turn, with the questions it asked on the way. */
-export function appendTurn(chat: AgentChat, request: string, tool: AgentToolID, reply: string): AgentChat {
-  return { ...chat, turns: [...chat.turns, { id: chat.turns.length, request, tool, reply, questions: chat.questions }], pendingRequest: null, questions: [] };
+export function appendTurn(chat: AgentChat, request: string, tool: AgentToolID, reply: string, masked: ChatTurn["masked"]): AgentChat {
+  return { ...chat, turns: [...chat.turns, { id: chat.turns.length, request, tool, reply, masked, questions: chat.questions }], pendingRequest: null, questions: [] };
 }
 
 /** Ticks `answer` on question `id`, wherever it is (under the request still being carried out, or in
@@ -116,12 +119,16 @@ export function settleQuestion(chat: AgentChat, id: number, answer: QuestionAnsw
 }
 
 /** The conversation as the backend prompts' `conversation` variable: each request and its reply,
- * oldest first, with what a tool other than Answer did with its text. */
-export function chatTranscript(chat: AgentChat): string {
+ * oldest first, with what a tool other than Answer did with its text. A turn filtered on a context
+ * other than `generation`'s (null: none) goes in its masked form: the real values its request and
+ * restored reply hold are ones its own context hid, and a bare code among them is one a fresh context
+ * cannot see. */
+export function chatTranscript(chat: AgentChat, generation: number | null): string {
   return chat.turns
     .map((turn) => {
       const caption = agentTools[turn.tool].chatCaption;
-      return `User: ${turn.request}\nTabMail${caption === null ? "" : ` [${caption}]`}: ${turn.reply}`;
+      const own = turn.masked.generation === generation;
+      return `User: ${own ? turn.request : turn.masked.request}\nTabMail${caption === null ? "" : ` [${caption}]`}: ${own ? turn.reply : turn.masked.reply}`;
     })
     .join("\n");
 }

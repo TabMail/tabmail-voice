@@ -11,7 +11,7 @@ import { DesktopAgent, type Personalization } from "../agent/requests.js";
 import { EmailClient } from "../agent/connectors/thunderbird/emailClient.js";
 import { isJSONObject, parsedJSON, type ConnectorTool, type ToolQuestion, type ToolSettings } from "../agent/connectors/contract.js";
 import type { ThunderbirdRelay } from "../agent/connectors/thunderbird/relay.js";
-import { AgentError, type AgentToolID, agentTools, screenHiddenNote } from "../agent/tools.js";
+import { AgentError, type AgentToolID, agentTools, screenHiddenNote, userRequestVariable } from "../agent/tools.js";
 import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration } from "../audio/recorder.js";
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
@@ -945,7 +945,11 @@ export class DictationController extends Observable {
         const client = this.deps.makeCompletionsClient(settings.backendURL);
         // The tools the bubbles show: the same read and settings.
         const offered = DesktopAgent.tools(context, settings.enabledTools);
-        const conversation = chat ? chatTranscript(chat) : "";
+        // Each turn answered on the chat's current filter context goes as shown; one answered on an earlier context, and
+        // every turn if this request's filter renews the context, in its masked form (`chatTranscript`).
+        this.chatPrivacy ??= new PrivacySessionContext(bundledEngine());
+        const conversation = chat ? chatTranscript(chat, this.chatPrivacy.generation) : "";
+        const renewedConversation = chat ? chatTranscript(chat, null) : "";
         // The loop thinks under no tool's bubble: only an app whose tool runs, until the agent answers
         // or writes.
         this.setPhase({ kind: "running", tool: null });
@@ -957,7 +961,6 @@ export class DictationController extends Observable {
         const personalization = this.dictationPersonalization;
         // What the tools work with, from the settings read at key-down: a change meanwhile applies next time.
         const toolSettings: ToolSettings = { eventDuration: settings.eventDuration };
-        this.chatPrivacy ??= new PrivacySessionContext(bundledEngine());
         const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
         const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal, privacy);
         // The whole-window read, when it has finished, is scanned beside the shown screen (never sent).
@@ -966,7 +969,7 @@ export class DictationController extends Observable {
         // `DesktopAgent.withoutCutEdges`).
         const { tool, text } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
-          client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
+          client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole, renewedConversation,
         );
         if (!isCurrent()) return;
         if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), settings.memorySizeLimit);
@@ -1275,7 +1278,7 @@ export class DictationController extends Observable {
             if (!isCurrent()) { signal.throwIfAborted(); throw new AgentError("noText"); }
             if (definition.closesChat) this.dropChat();
             this.setPhase({ kind: "running", tool: name });
-            await definition.deliver(text, { emailApp, paste: (text) => this.paste(text, targetApp, signal, context), thunderbird: this.deps.thunderbird, showAnswer: (answer) => { if (isCurrent()) this.showInChat(transcript, name, answer); }, signal });
+            await definition.deliver(text, { emailApp, paste: (text) => this.paste(text, targetApp, signal, context), thunderbird: this.deps.thunderbird, showAnswer: (answer) => { if (isCurrent()) this.showInChat(transcript, name, answer, privacy.maskedReply, privacy.maskedVariable(userRequestVariable)); }, signal });
             return text;
           },
         };
@@ -1929,8 +1932,14 @@ export class DictationController extends Observable {
 
   /** Adds a turn to the chat window, opening it if it is closed: then, unless the user has touched
    * it, it closes after `chatTimeout` (`keepChatOpen()`). */
-  private showInChat(request: string, tool: AgentToolID, reply: string): void {
-    const chat = appendTurn(this.currentChat ?? this.newChat(), request, tool, reply);
+  private showInChat(request: string, tool: AgentToolID, reply: string, answered: { masked: string; generation: number } | null, maskedRequest: string | null): void {
+    // A turn the chain did not filter and restore as a reply (an answer the model gave as an Answer tool call) has no
+    // masked form: no context, its own included, is sent text for it, so its real values never reach one that cannot
+    // hide them.
+    const masked = answered === null || maskedRequest === null
+      ? { request: "", reply: "", generation: 0 }
+      : { request: maskedRequest, reply: answered.masked, generation: answered.generation };
+    const chat = appendTurn(this.currentChat ?? this.newChat(), request, tool, reply, masked);
     // Only the first answer finds it untouched: a follow-up touches it.
     if (chat.touched) return this.setChat(chat);
     this.chatCloseTimer = after(this.chatTimeout, () => {
