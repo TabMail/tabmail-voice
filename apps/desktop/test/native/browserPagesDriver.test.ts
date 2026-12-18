@@ -1018,7 +1018,7 @@ describe("run.mjs", () => {
       expect(output).toContain("PASS chrome codemirror short-document identity");
       // The short code page read whole and right (a read recorded as failing on the Mac that reads right is "FIXED").
       expect(output.split("\n").filter((line) => /^(PASS|FIXED) chrome codemirror /.test(line) && !line.includes(" long-"))).toHaveLength(1 + 5 * 3);
-      expect(output).toContain("FIXED chrome codemirror line-start readScreen");
+      expect(output).toContain("PASS chrome codemirror line-start readScreen");
       expect(status).toBe(1);
       expect(new Set(helperNames)).toEqual(new Set(["voice-macos", "voice-screen-reader", "voice-field-reader"]));
       expect(new Set(switches)).toEqual(new Set(["1"]));
