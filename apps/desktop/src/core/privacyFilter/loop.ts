@@ -16,13 +16,23 @@ import { PrivacyFilterContext } from "./module/privacyFilter/context.js";
 import { PrivacyEngine } from "./module/privacyFilter/exchange.js";
 import { placeholderKey } from "./module/privacyFilter/placeholder.js";
 import { PrivacyCarried } from "./module/privacyFilter/restore.js";
-import { PrivacyToolRound } from "./module/privacyFilter/toolRound.js";
+import { PrivacyToolRound as ModuleToolRound } from "./module/privacyFilter/toolRound.js";
 import type { PrivacyOffsetMap } from "./module/privacyFilter/offsetMap.js";
 import { partStrings } from "./module/privacyFilter/parts.js";
 import type { CompletionsMessage, ToolCall } from "../backend/completions.js";
 import { caretMarker, screenMarkerOffsets } from "../dictation/screenContext.js";
 
-export { PrivacyFilterError, PrivacyToolRound };
+export { PrivacyFilterError };
+
+/** The module's tool-round recorder, plus the texts a tool read but sends only in part (`scan`): the round's filter
+ * call reads them for values to hide, wherever the round's outputs repeat them, and never sends them. */
+export class PrivacyToolRound extends ModuleToolRound {
+  readonly scanned: string[] = [];
+
+  scan(text: string): void {
+    this.scanned.push(text);
+  }
+}
 
 /** The request flag's key: the request carries placeholders the backend's instruction explains. */
 export const FLAG_KEY = "redacted_placeholders";
@@ -147,10 +157,11 @@ export class PrivacyToolLoop {
    * `scanOnly` read for values only. A first round past the context's bound is filtered once more on a renewed chat
    * context. Every later call must give the same message and gets the held filtered one, after the chain's check.
    * Never changes `message`. The variables named in `marked` hold a screen render: its caret and selection markers are
-   * taken out before filtering, so none splits a value, and put back at the moved offsets. Throws a
+   * taken out before filtering, so none splits a value, and put back at the moved offsets. `kept` is read for values as
+   * `scanOnly` is, but is never left out past the bound: the read the screen text was cut from. Throws a
    * `PrivacyFilterError` (`startedChainChanged` when the message differs, `frozenPrefix`, `contextBound`), and nothing
    * is to be sent. */
-  prepare(message: CompletionsMessage, scanOnly: readonly string[] = [], marked: readonly string[] = []): CompletionsMessage {
+  prepare(message: CompletionsMessage, scanOnly: readonly string[] = [], marked: readonly string[] = [], kept: readonly string[] = []): CompletionsMessage {
     const input = JSON.stringify(message);
     if (this.held !== null && this.chain !== null) {
       if (this.held.input !== input) throw new PrivacyFilterError("startedChainChanged");
@@ -162,19 +173,19 @@ export class PrivacyToolLoop {
     const parts = texts.map(({ text }) => ({ text }));
     let chain: PrivacyFilterChain;
     try {
-      chain = this.newChain(parts, scanOnly);
+      chain = this.newChain(parts, [...kept, ...scanOnly]);
     } catch (error) {
       if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
       this.context = this.scope.session.renew();
       this.carried = new PrivacyCarried([], this.context);
       try {
-        chain = this.newChain(parts, scanOnly);
+        chain = this.newChain(parts, [...kept, ...scanOnly]);
       } catch (again) {
         // A scan-only read past the bound (a whole window) is left out rather than refusing the request: it is never
         // sent, and the message itself is still filtered (ADR-DESK-008, 2026-12-18).
         if (!(again instanceof PrivacyFilterError) || again.code !== "contextBound" || scanOnly.length === 0) throw again;
         log.debug(() => `PrivacyToolLoop: ${scanOnly.length} scan-only read(s) pass the filter's bound; filtering without them`);
-        chain = this.newChain(parts, []);
+        chain = this.newChain(parts, kept);
       }
     }
     const vars: Record<string, string> = {};
@@ -189,6 +200,12 @@ export class PrivacyToolLoop {
     this.held = { input, sent };
     this.record(chain.first.filtered.written);
     return sent;
+  }
+
+  /** What this request's filter reads beside what it sends, with `scanOnly`: a text cut before it is filtered (agent
+   * mode's screen bands) is widened out of every value the request would hide whole. */
+  known(scanOnly: readonly string[]): { engine: PrivacyEngine; context: PrivacyFilterContext; scanOnly: readonly string[] } {
+    return { engine: this.scope.engine, context: this.context, scanOnly };
   }
 
   private newChain(parts: { text: string }[], scanOnly: readonly string[]): PrivacyFilterChain {
@@ -207,14 +224,15 @@ export class PrivacyToolLoop {
    * array is filtered in its decoded values and encoded again. Throws, and nothing of the round is to be sent, on a
    * handle that is missing, repeated or names no piece (`toolRoundHandles`), a bare earlier value (`frozenPrefix`), or
    * the context's bound (`contextBound`, which renews a chat's context so its next request starts fresh). The outputs
-   * at the indices in `marked` are screen renders, their markers handled as `prepare` handles them. */
+   * at the indices in `marked` are screen renders, their markers handled as `prepare` handles them. The texts the
+   * round's tools gave `recorder.scan` are read for values and never sent. */
   round(outputs: readonly string[], recorder: PrivacyToolRound, marked: readonly number[] = []): string[] {
     if (this.chain === null) throw new PrivacyFilterError("startedChainChanged");
     const texts = outputs.map((output, i) => (marked.includes(i) ? unmarked(output) : { text: output, at: [] }));
     const parts = recorder.parts(texts.map(({ text }) => text));
     let result;
     try {
-      result = this.chain.roundParts(parts);
+      result = this.chain.roundParts(parts, { scanOnly: [...recorder.scanned] as never[] });
     } catch (error) {
       if (error instanceof PrivacyFilterError && error.code === "contextBound") this.scope.session.renew();
       throw error;

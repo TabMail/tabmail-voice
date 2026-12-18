@@ -21,7 +21,7 @@ import { PrivacyExchange, TEXT_READER } from "../privacyFilter/module/privacyFil
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
 import { DictationCleanup, spacedFromCaret, withoutCutEdges } from "./cleanup.js";
-import { cutEdgeReach, type DictationInputs, filteredDictation, filteredFitting, scanText } from "./cleanupPrivacy.js";
+import { cutEdgeReach, type DictationInputs, filteredDictation, filteredFitting, scanText, screenTextWithoutCutEdges } from "./cleanupPrivacy.js";
 import * as config from "../config.js";
 import { contextTerms, termCandidates, type WordFrequencies } from "../dictionary/contextTerms.js";
 import type { DictionaryWords } from "../dictionary/entries.js";
@@ -957,11 +957,13 @@ export class DictationController extends Observable {
         const personalization = this.dictationPersonalization;
         // What the tools work with, from the settings read at key-down: a change meanwhile applies next time.
         const toolSettings: ToolSettings = { eventDuration: settings.eventDuration };
-        const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal);
         this.chatPrivacy ??= new PrivacySessionContext(bundledEngine());
         const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
+        const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal, privacy);
         // The whole-window read, when it has finished, is scanned beside the shown screen (never sent).
         const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)] : [];
+        // The screen the agent is sent leaves out the text near where the helper cut the read short (ADR-DESK-008,
+        // `DesktopAgent.withoutCutEdges`).
         const { tool, text } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
           client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
@@ -1254,7 +1256,7 @@ export class DictationController extends Observable {
   }
 
   /** Bind one flat tool list to this request's captured context and settings. */
-  private requestTools(offered: readonly AgentToolID[], connectorTools: readonly ConnectorTool[], memory: MemoryTools, settings: ToolSettings, windowRead: Promise<ScreenRead | null> | null, context: ScreenContext | null, emailApp: string | null, transcript: string, targetApp: Promise<number | null>, isCurrent: () => boolean, signal: AbortSignal): ToolRegistry {
+  private requestTools(offered: readonly AgentToolID[], connectorTools: readonly ConnectorTool[], memory: MemoryTools, settings: ToolSettings, windowRead: Promise<ScreenRead | null> | null, context: ScreenContext | null, emailApp: string | null, transcript: string, targetApp: Promise<number | null>, isCurrent: () => boolean, signal: AbortSignal, privacy: PrivacyToolLoop): ToolRegistry {
     const definitions: RegisteredTool[] = [
       ...config.answerServerTools.map((name) => ({ name, terminal: false })),
       ...connectors.filter((connector) => connectorTools.some((tool) => tool.connector === connector.id)).flatMap((connector) => (connector.serverTools ?? []).map((name) => ({ name, terminal: false, bubble: connector.id }))),
@@ -1262,7 +1264,7 @@ export class DictationController extends Observable {
       ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConnectorTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) })),
       ...MemoryTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, progressLabel: config.memoryToolProgressLabel, run: (call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runMemoryTool(call, memory, recorder) })),
       ...KBTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, run: async (call: ToolCall) => this.runKBTool(call) })),
-      ...(windowRead !== null && context !== null ? [{ name: config.screenReadTool, terminal: false, bubble: screenReadBubble, progressLabel: config.screenReadProgressLabel, run: () => this.runScreenRead(windowRead) }] : []),
+      ...(windowRead !== null && context !== null ? [{ name: config.screenReadTool, terminal: false, bubble: screenReadBubble, progressLabel: config.screenReadProgressLabel, run: (_call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runScreenRead(windowRead, recorder, privacy) }] : []),
       ...offered.map((name) => {
         const definition = agentTools[name];
         return { name, terminal: definition.terminal, bubble: name, chatCaption: definition.chatCaption, response: definition.response, advertise: !definition.response,
@@ -1383,7 +1385,7 @@ export class DictationController extends Observable {
   /** Runs `screen_read`: waits for the whole window as agent mode waits for the screen
    * (`waitForScreen`), and tells the model its text, that it is hidden, or that it gave nothing. It
    * only reads, so it asks nothing; the chat window says what it does. */
-  private async runScreenRead(window: Promise<ScreenRead | null>): Promise<string> {
+  private async runScreenRead(window: Promise<ScreenRead | null>, recorder: PrivacyToolRound, privacy: PrivacyToolLoop): Promise<string> {
     log.debug(`DictationController: running ${config.screenReadTool}`);
     const waiting = performance.now();
     const waited = await this.waitForScreen(window, this.agentScreenWait);
@@ -1392,7 +1394,12 @@ export class DictationController extends Observable {
     const screen = screenShown(waited.screen);
     if (screen === null) return config.screenReadUnavailable;
     log.debug(() => `DictationController: ${config.screenReadTool} gave ${charCount(screen.renderedText)} chars`);
-    return screen.renderedText;
+    // Without the text near where the helper cut the read short (ADR-DESK-008), each band widened out of every value
+    // the request's filter would hide whole; the whole read is scanned (never sent), so a value the band left out is
+    // hidden where the reply repeats it.
+    const sent = screenTextWithoutCutEdges(screen, privacy.known([scanText(screen)]));
+    if (sent !== screen.renderedText) recorder.scan(scanText(screen));
+    return sent;
   }
 
   /** Runs a knowledge-base tool: it edits only the user's own knowledge base, so it asks nothing.

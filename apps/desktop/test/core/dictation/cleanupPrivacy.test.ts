@@ -4,9 +4,10 @@
 
 import { describe, expect, test } from "vitest";
 import { DictationCleanup } from "../../../src/core/dictation/cleanup.js";
-import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText } from "../../../src/core/dictation/cleanupPrivacy.js";
+import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText, screenTextWithoutCutEdges } from "../../../src/core/dictation/cleanupPrivacy.js";
 import * as config from "../../../src/core/config.js";
 import { bundledEngine } from "../../../src/core/privacyFilter/loop.js";
+import { PrivacyFilterContext } from "../../../src/core/privacyFilter/module/privacyFilter/context.js";
 import { PrivacyFilterError, unheldEndLookAhead } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import { PrivacyExchange, TEXT_READER } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderText } from "../../../src/core/privacyFilter/module/privacyFilter/placeholder.js";
@@ -577,6 +578,74 @@ describe("the helper's cut edges", () => {
     const text = sent(screen(shape()));
     expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
     expect(text).toContain("note ‸");
+  });
+});
+
+describe("screenTextWithoutCutEdges", () => {
+  const VALUE = "K7#X".repeat(10).slice(0, 39) + "Q";
+  const REACH = config.cleanupCutEdgeLookAheads * LOOK_AHEAD;
+  const pad = "v".repeat(REACH);
+  const known = (scanOnly: readonly string[] = [], context = new PrivacyFilterContext(bundledEngine().config)) => ({ engine: bundledEngine(), context, scanOnly });
+  const banded = (context: ScreenContext) => screenTextWithoutCutEdges(context, known());
+
+  /** A read with no cut goes as the helper rendered it, markers and all. */
+  test("a read with no cut is unchanged", () => {
+    const renderedText = `${VALUE}\n» note ‸hi‸ end`;
+    expect(banded(screen({ renderedText, selectedText: "hi" }))).toBe(renderedText);
+  });
+
+  /** The text within the reach of each cut is left out; the caret and selection markers outside it stay where they
+   * were, and a marker inside a band goes to its start. */
+  test("leaves out the reach of each cut and keeps the markers", () => {
+    const renderedText = `${VALUE} ${pad}\n» note ‸hi‸ end ${pad} ${VALUE}`;
+    const text = banded(screen({ renderedText, selectedText: "hi", cuts: [{ at: 0, side: "start", kind: "window" }, { at: renderedText.length, side: "end", kind: "field" }] }));
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toContain("\n» note ‸hi‸ end ");
+  });
+
+  /** A band never splits a value the filter keeps whole: a cued code across the reach's end goes in no part, and the
+   * text after it stays. */
+  test("a cued code across the reach's end is left out whole", () => {
+    const lead = "Your verification code is ";
+    const renderedText = `${"w".repeat(REACH - lead.length - 3)}${lead}${CODE} after\n» note ‸ end`;
+    const text = banded(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }));
+    expect(text).not.toMatch(/482|193/);
+    expect(text).toContain(" after\n» note ‸ end");
+  });
+
+  /** A band never splits a value the request's filter would hide whole though the render does not cue it: one its
+   * scan-only texts cue, or one its context already holds from an earlier turn, goes in no part across the reach's end;
+   * the text after it stays. */
+  test.each<[string, () => ReturnType<typeof known>]>([
+    ["cued in a scan-only text", () => known([`Your verification code is ${CODE}.`])],
+    ["held in the context", () => {
+      const context = new PrivacyFilterContext(bundledEngine().config);
+      bundledEngine().filter.filterTexts([`Your verification code is ${CODE}.`], context, { scanOnly: [] });
+      return known([], context);
+    }],
+  ])("a value %s across the reach's end is left out whole", (_, request) => {
+    const renderedText = `${"w".repeat(REACH - 3)} ${CODE} tail\n» note ‸ end`;
+    const text = screenTextWithoutCutEdges(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }), request());
+    expect(text).not.toMatch(/482|193/);
+    expect(text).toContain(" tail\n» note ‸ end");
+  });
+
+  /** A band is placed in the text without the markers: a start cut after a marker leaves out exactly the reach from
+   * the cut, its first unit too, and keeps the unit just past it. */
+  test("a start cut after a marker leaves out exactly its reach", () => {
+    const head = "» note‸\n";
+    const renderedText = `${head}Z${"w".repeat(REACH - 1)}Y end`;
+    const text = banded(screen({ renderedText, cuts: [{ at: head.length, side: "start", kind: "field" }] }));
+    expect(text).not.toContain("Z");
+    expect(text).toContain("Y end");
+  });
+
+  /** A caret inside a band goes to the band's start: a short caret block cut at both ends sends the marker exactly
+   * where the text left out began. */
+  test("a caret inside a band is sent at the band's start", () => {
+    const renderedText = `» a‸b\n${"w".repeat(REACH)}TAIL`;
+    const text = banded(screen({ renderedText, cuts: [{ at: 2, side: "start", kind: "caretSide" }, { at: 5, side: "end", kind: "caretSide" }] }));
+    expect(text).toMatch(/^‸w*TAIL$/);
   });
 });
 
