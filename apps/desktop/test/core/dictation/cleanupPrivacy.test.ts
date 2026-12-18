@@ -141,8 +141,8 @@ describe("filteredDictation", () => {
   });
 
   /** A placeholder across a cut edge goes whole or not at all: before the caret, after it, and at a field's limit. */
-  /** The screen is cut to what the cleanup could send before filtering, then each side to its limit after it: a
-   * placeholder longer than its value can push a side past its limit, and the cut then drops the placeholder whole. */
+  /** The screen is filtered whole, then each side is cut to its limit: a placeholder longer than its value can push a
+   * side past its limit, and the cut then drops the placeholder whole. */
   test("a cut edge falling in a placeholder drops the placeholder whole", () => {
     // Placed, the text before the caret is one unit past its limit, so "xy" is dropped at the edge; filtered, the
     // 12-unit placeholder makes it 6 units too long. After the caret: exactly its limit, 6 units too long filtered.
@@ -213,28 +213,28 @@ describe("filteredDictation", () => {
     expect(text).toBe("Your verification ‸ today");
   });
 
-  /** The selection the cleanup leaves out widens the part the filter reads by its length: a value just past the
-   * cleanup's limit once the selection is gone is still read whole. */
+  /** A value just past the cleanup's limit once a long selection is gone is read whole and goes in no part (the
+   * filter once read only a window, which the selection's length widened). */
   test("a spaced code across the limit after a long selection is not sent in part", () => {
     const selected = "b".repeat(1000);
     const lead = " Your verification code is 482 ";
-    // Without the selection's length in the window, the window would end inside "193": "482" would go alone.
+    // Where a window without the selection's length would have ended inside "193", leaving "482" alone.
     const renderedText = `» ‸${selected}‸${"a".repeat(config.cleanupContextAfter + LOOK_AHEAD - selected.length - lead.length - 1)}${lead}193 today`;
     const text = filteredDictation(inputs(screen({ renderedText, selectedText: selected })), exchange()).cleanup?.screen_text ?? "";
     expect(text).not.toMatch(/482|193|b{10}/);
     expect(text).toContain("aaaa");
   });
 
-  /** The look-ahead is read, never sent: values between the caret and the edge of what the filter reads can shrink to
-   * placeholders far shorter than they were, and the text sent then still ends at the cleanup's own limit, not at the
-   * edge, where a card number of several groups is cut into digits that are no card. */
+  /** Values between the caret and a card number past the cleanup's limit can shrink to placeholders far shorter than
+   * they were, and the text sent then still ends at the cleanup's own limit, never in the card's digits (the card sits
+   * where the filter's former window ended, one unit into its group nearest the caret). */
   test.each([
     ["before the caret", "before"],
     ["after the caret", "after"],
   ] as const)("a card number across the edge of what the filter reads is not sent in part %s, however much the values near the caret shrink", (_, side) => {
     const card = "4111 1111 1111 1111";
     const link = `https://example.com/reset?token=${"a1B2".repeat(170)}`;
-    // From the caret to the read's edge, which falls one unit into the card's group nearest the caret, as `sendable` cuts.
+    // From the caret to where the former window ended, one unit into the card's group nearest the caret.
     const reach = (side === "before" ? config.cleanupContextBefore : config.cleanupContextAfter) + LOOK_AHEAD;
     const sent = (withLink: boolean) => {
       const near = withLink ? ` ${link} ` : ` ${"w".repeat(link.length)} `;
