@@ -122,6 +122,20 @@ describe("PrivacyToolLoop.prepare", () => {
   });
 });
 
+describe("PrivacyToolLoop kept scan", () => {
+  /** A kept scan (the read a screen text was cut from) is read on every try, the one after the context is renewed
+   * too: a value it alone cues is hidden where the message repeats it. */
+  test("a kept scan is still read after a full context is renewed", () => {
+    const engine = engineWith((config) => { config.context.maximumEntries = 1; });
+    const session = new PrivacySessionContext(engine);
+    new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(message({ request: CUED }));
+    const full = session.context;
+    const sent = new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(message({ request: "Is 771904 right" }), [], [], ["Your code is 771904."]);
+    expect(session.context).not.toBe(full);
+    expect(sent.vars.request).not.toContain("771904");
+  });
+});
+
 describe("PrivacyPreparedRequest", () => {
   test("sends its filtered message for the message it was built from, every time, and nothing for another", () => {
     const built = message({ request: CUED });

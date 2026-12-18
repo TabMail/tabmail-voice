@@ -1050,7 +1050,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
-    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: `Password: KxmQpLzwRtYv\nYour verification code is 482193. ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes 482193\nask Xyvora`, cuts: cut ? [{ at: 0, side: "start", kind: "window" }] : [] });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: `Password: KxmQpLzwRtYv\nPlumbrook\nYour verification code is 482193. ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes 482193\nask Xyvora`, cuts: cut ? [{ at: 0, side: "start", kind: "window" }] : [] });
     controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n") });
 
     await holdAndRelease(controller, "agent");
@@ -1059,6 +1059,11 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(completions.requests).toHaveLength(1);
     expect(completions.requests[0]?.body).not.toContain("QpLzwRtYv");
     expect(completions.requests[0]?.body).not.toContain("482193");
+    // The band is still left out, and only the band: an uncued word in it is not sent, the text past it is.
+    const sent = completionsVars(0)?.screen_text ?? "";
+    expect(sent).toContain("ask Xyvora");
+    if (cut) expect(sent).not.toContain("Plumbrook");
+    else expect(sent).toContain("Plumbrook");
   });
 
   /** With the screen not read, the word list is not asked about it: the dictation sends the user's
@@ -5065,6 +5070,24 @@ describe("DictationController", { timeout: 20_000 }, () => {
           expect(tag).toBeDefined();
           expect(completionsVars(1)?.user_request).toBe(`Is ${tag} right`);
           expect(completions.requests[1]?.body).not.toContain("482193");
+        });
+
+        /** A follow-up's screen bands are widened with the chat's context: a value an earlier turn's screen hid, standing bare
+         * across a band's end in the follow-up's cut screen, goes in no part (ADR-DESK-008). */
+        test("a follow-up's screen leaves out whole a value the chat already hid across a band's end", async () => {
+          // The value is cued only in the first turn's screen, which no later variable repeats.
+          queue("check this", "answer", answer);
+          const { controller } = await carryOut(blankScreen({ appName: "Example Chat", renderedText: "Your verification code is 482193.\n» ‸" }));
+          opened.push(controller);
+          expect(completions.requests[0]?.body).not.toContain("482193");
+          controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\n» ‸`, cuts: [{ at: 0, side: "start", kind: "window" }] });
+          queue("check it", "answer", answer);
+          await followUp(controller);
+
+          expect(completions.requests).toHaveLength(2);
+          const sent = completionsVars(1)?.screen_text ?? "";
+          expect(sent).toContain(" tail\n» ‸");
+          expect(sent).not.toMatch(/482|193/);
         });
 
         test("a new chat starts a new context: the repeat, with no cue, is sent as it is (control)", async () => {
