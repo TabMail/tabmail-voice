@@ -258,15 +258,23 @@ fn a_field_cut_past_the_window_budget_goes_with_its_text() {
     let long = "word ".repeat((crate::context::SCREEN_BYTES - 300) / 5);
     let shown = "more ".repeat(120);
     let read = cut_read(
-        json!([{"kind": "text", "text": long}, {"kind": "field", "text": shown, "source": ["", shown, " after"]}]),
+        json!([{"kind": "text", "text": long}, {"kind": "field", "text": shown, "source": ["note ", shown, " after"]}]),
         json!(["", "", ""]),
         Value::Null,
     );
     let rendered = read["renderedText"].as_str().unwrap();
     assert!(rendered.contains("> more") && rendered.len() < long.len() + 600);
+    // The field's start cut stays beside the window's; its end cut went with the text after it.
+    let field = rendered[..rendered.find("> more").unwrap()]
+        .encode_utf16()
+        .count()
+        + 2;
     assert_eq!(
         cut_list(&read),
-        vec![cut(units(&read["renderedText"]), "end", "window")]
+        vec![
+            cut(field, "start", "field"),
+            cut(units(&read["renderedText"]), "end", "window")
+        ]
     );
 }
 
@@ -371,6 +379,33 @@ fn a_field_cut_inside_a_redacted_value_falls_after_its_marker() {
     assert_eq!(
         cut_list(&read),
         vec![cut("> [redacted]".len(), "start", "field")]
+    );
+    // A value the redaction takes from the cut on: the cut falls before its marker.
+    let read = cut_read(
+        json!([{"kind": "field", "text": "Synthetic9pass rest", "source": ["password: ", "Synthetic9pass rest", ""]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    assert_eq!(read["renderedText"], "> [redacted] rest");
+    assert_eq!(cut_list(&read), vec![cut(2, "start", "field")]);
+}
+
+/// Cuts of several kinds on one block come out in order, one per place and side.
+#[test]
+fn cuts_of_several_kinds_on_one_block_come_out_once_each_in_order() {
+    let read = cut_read(
+        json!([{"kind": "text", "text": "Alpha"}, {"kind": "caret", "text": "\u{2038}"}]),
+        json!(["x", "", "ab".repeat(1_001)]),
+        json!("asked"),
+    );
+    assert_eq!(read["caretCuts"], json!({"before": false, "after": true}));
+    assert_eq!(
+        cut_list(&read),
+        vec![
+            cut(5, "end", "window"),
+            cut(8, "start", "window"),
+            cut(units(&read["renderedText"]), "end", "caretSide")
+        ]
     );
 }
 
