@@ -188,3 +188,236 @@ fn the_caret_side_cap_reports_its_cuts() {
     );
     assert!(whole.get("cuts").is_none() && whole.get("caretCuts").is_none());
 }
+
+fn cut_list(read: &Value) -> Vec<(u64, String, String)> {
+    read.get("cuts")
+        .and_then(Value::as_array)
+        .map_or(Vec::new(), |cuts| {
+            cuts.iter()
+                .map(|cut| {
+                    (
+                        cut["at"].as_u64().unwrap(),
+                        cut["side"].as_str().unwrap().to_owned(),
+                        cut["kind"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        })
+}
+fn cut(at: usize, side: &str, kind: &str) -> (u64, String, String) {
+    (at as u64, side.to_owned(), kind.to_owned())
+}
+
+/// A block the budget takes whole, and one it cuts part-way: the blocks kept beside them are cut
+/// where the text went, once each.
+#[test]
+fn the_window_budget_cuts_the_blocks_kept_beside_what_it_took() {
+    let long = "word ".repeat(crate::context::SCREEN_BYTES / 5 + 10);
+    // Where the caret block's line starts, and the caret's text after its "» ", in UTF-16 units.
+    let caret_line = |rendered: &str| {
+        let line = rendered[..rendered.rfind('\n').unwrap() + 1]
+            .encode_utf16()
+            .count();
+        (line, line + 2)
+    };
+    let read = cut_read(
+        json!([{"kind": "text", "text": long}, {"kind": "text", "text": "Gone"}, {"kind": "caret", "text": "\u{2038}"}, {"kind": "text", "text": "Tail"}]),
+        json!(["x", "", ""]),
+        Value::Null,
+    );
+    let rendered = read["renderedText"].as_str().unwrap();
+    assert!(rendered.ends_with("» x‸") && !rendered.contains("Gone") && !rendered.contains("Tail"));
+    let (line, caret) = caret_line(rendered);
+    assert_eq!(
+        cut_list(&read),
+        vec![
+            cut(line - 1, "end", "window"),
+            cut(caret, "start", "window"),
+            cut(units(&read["renderedText"]), "end", "window")
+        ]
+    );
+    // A block cut part-way with the caret block right after it: the caret block starts at the cut.
+    let read = cut_read(
+        json!([{"kind": "text", "text": long}, {"kind": "caret", "text": "\u{2038}"}]),
+        json!(["x", "", ""]),
+        Value::Null,
+    );
+    let (line, caret) = caret_line(read["renderedText"].as_str().unwrap());
+    assert_eq!(
+        cut_list(&read),
+        vec![
+            cut(line - 1, "end", "window"),
+            cut(caret, "start", "window")
+        ]
+    );
+}
+
+/// A field cut the budget leaves out goes with the text it falls in: the read is not refused.
+#[test]
+fn a_field_cut_past_the_window_budget_goes_with_its_text() {
+    let long = "word ".repeat((crate::context::SCREEN_BYTES - 300) / 5);
+    let shown = "more ".repeat(120);
+    let read = cut_read(
+        json!([{"kind": "text", "text": long}, {"kind": "field", "text": shown, "source": ["", shown, " after"]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    let rendered = read["renderedText"].as_str().unwrap();
+    assert!(rendered.contains("> more") && rendered.len() < long.len() + 600);
+    assert_eq!(
+        cut_list(&read),
+        vec![cut(units(&read["renderedText"]), "end", "window")]
+    );
+}
+
+/// A field's shown part with blanks at its edges beside its hidden text: the cuts fall at the
+/// edges of the text shown.
+#[test]
+fn a_field_cut_beside_blanks_falls_at_the_text_shown() {
+    let read = cut_read(
+        json!([{"kind": "field", "text": "  shown  ", "source": ["before ", "  shown  ", " after"]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    assert_eq!(read["renderedText"], "> shown");
+    assert_eq!(
+        cut_list(&read),
+        vec![cut(2, "start", "field"), cut(7, "end", "field")]
+    );
+    // Hidden text that is only blanks cuts nothing.
+    let blank = cut_read(
+        json!([{"kind": "field", "text": "shown", "source": ["   ", "shown", "\n "]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    assert!(blank.get("cuts").is_none());
+}
+
+/// Each line of a field or the caret's text is prefixed: a cut after a line break counts them.
+#[test]
+fn a_cut_after_a_line_break_counts_each_line_prefix() {
+    let read = cut_read(
+        json!([{"kind": "field", "text": "line one\nline two", "source": ["before ", "line one\nline two", " after"]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    assert_eq!(read["renderedText"], "> line one\n> line two");
+    assert_eq!(
+        cut_list(&read),
+        vec![cut(2, "start", "field"), cut(21, "end", "field")]
+    );
+    let after = format!("line\n{}", "ab".repeat(1_001));
+    let read = cut_read(
+        json!([{"kind": "caret", "text": "\u{2038}"}]),
+        json!(["x", "", after]),
+        Value::Null,
+    );
+    assert_eq!(read["caretCuts"], json!({"before": false, "after": true}));
+    assert_eq!(
+        cut_list(&read),
+        vec![cut(units(&read["renderedText"]), "end", "caretSide")]
+    );
+}
+
+/// A cut at the end of a heading or a link lands inside what the render puts around it.
+#[test]
+fn a_cut_in_a_heading_or_a_link_lands_inside_its_markup() {
+    let heading = cut_read(
+        json!([{"kind": "text", "text": "Alpha"}, {"kind": "heading", "text": "Ünïcode"}]),
+        json!(["", "", ""]),
+        json!("asked"),
+    );
+    assert_eq!(heading["renderedText"], "Alpha\n## Ünïcode");
+    assert_eq!(cut_list(&heading), vec![cut(16, "end", "window")]);
+    let link = cut_read(
+        json!([{"kind": "text", "text": "Alpha"}, {"kind": "link", "text": "Beta"}]),
+        json!(["", "", ""]),
+        json!("asked"),
+    );
+    let rendered = link["renderedText"].as_str().unwrap();
+    assert!(rendered.ends_with("[Beta]"));
+    assert_eq!(
+        cut_list(&link),
+        vec![cut(rendered.len() - 1, "end", "window")]
+    );
+}
+
+/// In a row, hidden text that is not blank cuts the shown text either side of it once; blanks
+/// between two shown pieces cut nothing.
+#[test]
+fn a_row_is_cut_only_beside_hidden_text_that_is_not_blank() {
+    let read = cut_read(
+        json!([{"kind": "row", "text": "ABC", "runs": [["A", true], ["hid", false], ["B", true], ["  ", false], ["C", true]]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    assert_eq!(read["renderedText"], "| ABC");
+    assert_eq!(
+        cut_list(&read),
+        vec![cut(3, "end", "field"), cut(3, "start", "field")]
+    );
+}
+
+/// A field cut inside what the redaction took falls after its marker; one at its edge, before.
+#[test]
+fn a_field_cut_inside_a_redacted_value_falls_after_its_marker() {
+    let read = cut_read(
+        json!([{"kind": "field", "text": "c9pass rest", "source": ["password: Syntheti", "c9pass rest", ""]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    let rendered = read["renderedText"].as_str().unwrap();
+    assert_eq!(rendered, "> [redacted] rest");
+    assert_eq!(
+        cut_list(&read),
+        vec![cut("> [redacted]".len(), "start", "field")]
+    );
+}
+
+/// A walk stopped before it reached the caret: the helper places the caret block after the last
+/// block read, and both sides of that block are cut, as is the end of the last block read.
+#[test]
+fn a_stopped_walk_cuts_around_a_caret_block_placed_after_it() {
+    let read = cut_read(
+        json!([{"kind": "text", "text": "Alpha"}, {"kind": "caret", "text": "\u{2038}"}]),
+        json!(["x", "", "y"]),
+        json!("asked"),
+    );
+    assert_eq!(read["renderedText"], "Alpha\n» x‸y");
+    assert_eq!(
+        cut_list(&read),
+        vec![
+            cut(5, "end", "window"),
+            cut(8, "start", "window"),
+            cut(11, "end", "window")
+        ]
+    );
+    // A caret block before the last block read is not cut by the stop.
+    let read = cut_read(
+        json!([{"kind": "caret", "text": "\u{2038}"}, {"kind": "text", "text": "Alpha"}]),
+        json!(["x", "", "y"]),
+        json!("asked"),
+    );
+    assert_eq!(
+        cut_list(&read),
+        vec![cut(units(&read["renderedText"]), "end", "window")]
+    );
+}
+
+/// `stopped` is a flag; the caret's cuts are reported when its text is not drawn too.
+#[test]
+fn stopped_is_a_flag_and_caret_cuts_need_no_caret_block() {
+    let request = json!({"blocks": [{"kind": "text", "text": "Alpha"}], "caret": ["", "", ""], "stopped": "yes"});
+    assert_eq!(
+        crate::context::process(&serde_json::to_vec(&request).unwrap()),
+        Err(1)
+    );
+    let read = cut_read(
+        json!([{"kind": "text", "text": "Alpha"}]),
+        json!(["ab".repeat(1_001), "", ""]),
+        Value::Null,
+    );
+    assert_eq!(read["renderedText"], "Alpha");
+    assert_eq!(read["caretCuts"], json!({"before": true, "after": false}));
+    assert!(read.get("cuts").is_none());
+}

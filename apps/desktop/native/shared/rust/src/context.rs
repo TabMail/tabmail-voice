@@ -604,8 +604,10 @@ fn present_blocks(blocks: &mut Vec<Block>, reserved: usize) -> Result<bool, u32>
     }
     let mut remaining = SCREEN_BYTES - reserved;
     let mut changed = false;
-    // A block the budget takes whole: the blocks kept either side of it are cut there.
+    // A block the budget cuts: the block kept after it is cut there, and, when the budget takes it
+    // whole, the block kept before it too.
     let mut taken = vec![false; blocks.len()];
+    let mut short = vec![false; blocks.len()];
     for (index, block) in blocks
         .iter_mut()
         .enumerate()
@@ -631,6 +633,7 @@ fn present_blocks(blocks: &mut Vec<Block>, reserved: usize) -> Result<bool, u32>
         if end < block.text.len() {
             changed = true;
             block.cuts.retain(|cut| cut.at <= end);
+            short[index] = true;
             if end == 0 {
                 taken[index] = true;
             } else {
@@ -645,8 +648,10 @@ fn present_blocks(blocks: &mut Vec<Block>, reserved: usize) -> Result<bool, u32>
         remaining -= end;
     }
     let kept = |b: &Block| b.kind == "caret" || !b.text.is_empty();
-    for index in (0..blocks.len()).filter(|&index| taken[index]) {
-        if let Some(before) = blocks[..index].iter_mut().rev().find(|b| kept(b)) {
+    for index in (0..blocks.len()).filter(|&index| short[index]) {
+        if taken[index]
+            && let Some(before) = blocks[..index].iter_mut().rev().find(|b| kept(b))
+        {
             before.cuts.push(Cut {
                 at: before.text.len(),
                 start: false,
@@ -1613,12 +1618,32 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
         None => false,
         Some(value) => value.as_bool().ok_or(1u32)?,
     };
-    if stopped && let Some(last) = blocks.last_mut() {
-        last.cuts.push(Cut {
-            at: last.text.len(),
-            start: false,
-            kind: "window",
-        });
+    // A walk that stopped before the window's end read nothing after the last block it read. A
+    // caret block after that one was placed where the walk never read (Windows places one it did
+    // not reach after the walk): both its sides are cut.
+    if stopped {
+        let walked = blocks.iter().rposition(|b| b.kind != "caret");
+        if let Some(last) = walked {
+            let at = blocks[last].text.len();
+            blocks[last].cuts.push(Cut {
+                at,
+                start: false,
+                kind: "window",
+            });
+        }
+        for caret in &mut blocks[walked.map_or(0, |last| last + 1)..] {
+            let at = caret.text.len();
+            caret.cuts.push(Cut {
+                at: 0,
+                start: true,
+                kind: "window",
+            });
+            caret.cuts.push(Cut {
+                at,
+                start: false,
+                kind: "window",
+            });
+        }
     }
     response["truncated"] = json!(truncated);
     response["blocks"] = Value::Array(blocks.iter().map(Block::json).collect());

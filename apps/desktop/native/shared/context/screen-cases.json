@@ -88,7 +88,7 @@
       "expected": {
         "appName": "Editor",
         "bundleID": null,
-        "cuts": [{"at": 31, "kind": "window", "side": "end"}],
+        "cuts": [{"at": 2, "kind": "window", "side": "start"}, {"at": 31, "kind": "window", "side": "end"}],
         "focusedRole": "editable text",
         "host": null,
         "logDescription": "app Editor (-), window title -, host -, terminal program -, focused editable text, stopped: node budget\n--- text before the caret ---\nconfig \n--- selected text ---\ntoken=[redacted]\n--- text after the caret ---\n end\n--- visible text ---\n» config ‸token=[redacted]‸ end",
