@@ -393,6 +393,7 @@ describe("overlay page", () => {
     const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
     let under: () => Element | null = () => null;
     const at: { x: number; y: number }[] = [];
+    const height = tipSize.height;
     Object.defineProperty(document, "elementFromPoint", {
       configurable: true,
       value: (x: number, y: number) => {
@@ -414,6 +415,16 @@ describe("overlay page", () => {
       await page.show({ ...listening, tip: "agentAndHistory" });
       expect(pointers().at(-1)).toEqual({ type: "pointerOver", over: false });
 
+      // The same tip laid out again at another size moves under the resting pointer: it says so.
+      const count0 = pointers().length;
+      tipSize.height += 20;
+      under = () => document.querySelector(".tip .tip-dismiss");
+      await act(async () => {
+        for (const observer of observers) observer.changed();
+      });
+      expect(pointers()).toHaveLength(count0 + 1);
+      expect(pointers().at(-1)).toEqual({ type: "pointerOver", over: true });
+
       // Once the pointer has left, nothing is known of it: a new tip reports nothing until it moves.
       document.documentElement.dispatchEvent(new Event("pointerleave"));
       const count = pointers().length;
@@ -421,6 +432,7 @@ describe("overlay page", () => {
       await page.show({ ...listening, tip: "doubleTap" });
       expect(pointers()).toHaveLength(count);
     } finally {
+      tipSize.height = height;
       Reflect.deleteProperty(document, "elementFromPoint");
     }
   });
