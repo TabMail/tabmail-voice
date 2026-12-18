@@ -542,7 +542,7 @@ export const memoryRemoveOldDaysMax = 365;
 export const memoryRemoveOldFetchRows = 500;
 export const memoryRemoveOldPreviewChars = 1;
 /** The longest search Settings' Memory field takes (characters), and the longest exchange id it may
- * name to remove (`turn:` and a UUID, with room). */
+ * name to remove (`masked:` and a UUID, with room). */
 export const memorySearchMaxLength = 500;
 export const memoryIDMaxLength = 100;
 /** What the chat window says while a memory tool runs. */
