@@ -16,7 +16,7 @@ import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
-import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound, unmarked } from "../privacyFilter/loop.js";
+import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound } from "../privacyFilter/loop.js";
 import { PrivacyExchange, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
@@ -715,7 +715,7 @@ export class DictationController extends Observable {
     // the privacy filter does not know as that value. Nor the text near where the helper cut the read short: a value
     // there may have lost its cue to the cut, so the filter could not know it (ADR-DESK-008).
     const reach = cutEdgeReach(bundledEngine());
-    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${unmarked(withoutCutEdges(screen, reach)).text}` : null);
+    const textOf = (screen: ScreenContext | null) => (screen ? `${screen.windowTitle ?? ""}\n${withoutCutEdges(screen, reach)}` : null);
     const shown = textOf(this.screenRead);
     const window = textOf(this.screenRead && this.windowScreen);
     const candidates = [...new Set([shown, window].flatMap((text) => (text === null ? [] : termCandidates(text))))];

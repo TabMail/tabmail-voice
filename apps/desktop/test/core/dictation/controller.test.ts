@@ -840,6 +840,28 @@ describe("DictationController", { timeout: 20_000 }, () => {
     else expect(vocabulary).toContain(value);
   });
 
+  /** The screen's terms near a cut never split a word: a password the filter knows that runs across the reach's end
+   * gives no term that is part of it; a caret marker on a cut caret line is never inside a term; and cuts given in any
+   * order leave out the whole of every reach. A rare word past every reach is still a term. */
+  test.each<[string, (reach: number) => { renderedText: string; cuts: ScreenCut[]; secret: string; kept: string }]>([
+    ["a known password across the reach's end", (reach) => ({ renderedText: `${"w".repeat(reach - 20)} Password: CorrectHorseBatteryStaple ask Xyvora`, cuts: [{ at: 0, side: "start", kind: "field" }], secret: "CorrectHorseBatteryStaple", kept: "Xyvora" })],
+    ["a caret marker past the reach on a cut caret line", (reach) => ({ renderedText: `» ${"a".repeat(reach)} Kubern‸etes Xyvora`, cuts: [{ at: 2, side: "start", kind: "caretSide" }], secret: "‸", kept: "Kubernetes" })],
+    ["cuts given out of order", (reach) => ({ renderedText: `ab QwzxkvbnmplkjR ${"w".repeat(reach + 200)} Xyvora`, cuts: [{ at: 100, side: "start", kind: "field" }, { at: 500, side: "end", kind: "field" }], secret: "QwzxkvbnmplkjR", kept: "Xyvora" })],
+  ])("screen terms near a cut: %s", async (_, shape) => {
+    const { renderedText, cuts, secret, kept } = shape(cutEdgeReach(bundledEngine()));
+    prefs.value = { ...defaultSettings(), smartDictation: true };
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText, cuts });
+
+    await holdAndRelease(controller, "dictation");
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    const vocabulary = transcription.body(0).vocabulary as string[];
+    expect(vocabulary).toContain(kept);
+    expect(vocabulary.filter((term) => term.includes(secret) || (term.length >= 3 && secret.includes(term)))).toEqual([]);
+  });
+
   /** A huge whole window past the filter's bound still dictates, as one whose read was not done in time: no screen
    * term goes, not even one from the screen that fits, since the window's terms could not be scanned. */
   test("a dictation over a huge window with Smart Dictation off still dictates, with no screen terms", async () => {

@@ -158,16 +158,33 @@ export function cutEdgeSpans(context: ScreenContext, reach: number): Span[] {
   return joined;
 }
 
-/** `renderedText` with each of `cutEdgeSpans` replaced by a line break: what the screen's terms are taken from, as a
- * value there may have lost its cue to the cut (ADR-DESK-008). */
+/** `renderedText` without the helper's caret and selection markers, and with each of `cutEdgeSpans` replaced by a line
+ * break, each span first widened to the blank space around it so it splits no word: what the screen's terms are taken
+ * from, as a value near a cut may have lost its cue to it, and a word split there would be a term that is part of a
+ * value (ADR-DESK-008). */
 export function withoutCutEdges(context: ScreenContext, reach: number): string {
+  const markers = screenMarkerOffsets(context.renderedText);
+  let plain = "";
+  let at = 0;
+  for (const marker of markers) {
+    plain += context.renderedText.slice(at, marker);
+    at = marker + caretMarker.length;
+  }
+  plain += context.renderedText.slice(at);
+  // A rendered offset in the text without the markers.
+  const moved = (offset: number): number => offset - markers.filter((marker) => marker < offset).length * caretMarker.length;
+  const blank = (character: string | undefined): boolean => character === undefined || /[\s\u0085]/u.test(character);
   let text = "";
   let from = 0;
   for (const span of cutEdgeSpans(context, reach)) {
-    text += `${context.renderedText.slice(from, span.start)}\n`;
-    from = span.end;
+    let start = Math.max(from, moved(span.start));
+    let end = Math.max(start, moved(span.end));
+    while (start > from && !blank(plain[start - 1])) start -= 1;
+    while (end < plain.length && !blank(plain[end])) end += 1;
+    text += `${plain.slice(from, start)}\n`;
+    from = end;
   }
-  return text + context.renderedText.slice(from);
+  return text + plain.slice(from);
 }
 
 /** `[at - reach, at)` for a cut that ends the text at `at`, `[at, at + reach)` for one that starts it, within
