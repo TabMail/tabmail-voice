@@ -523,6 +523,9 @@ export const memorySearchExcerptMarks = Object.freeze({ open: "\u0001", close: "
  * one, and the most exchanges it returns, centred on the closest, as Thunderbird's tool. */
 export const memoryReadToleranceMinutes = 10;
 export const memoryReadMaxTurns = 20;
+/** What the memory tools give in place of the text of a row not written from masked forms (`isMaskedMemory`), as
+ * Thunderbird's tools. */
+export const memoryWithheldText = "(an earlier message, not available)";
 /** Settings' Memory list: how many exchanges it shows, newest first or best match first. */
 export const memoryListLimit = 200;
 
@@ -539,7 +542,7 @@ export const memoryRemoveOldDaysMax = 365;
 export const memoryRemoveOldFetchRows = 500;
 export const memoryRemoveOldPreviewChars = 1;
 /** The longest search Settings' Memory field takes (characters), and the longest exchange id it may
- * name to remove (`turn:` and a UUID, with room). */
+ * name to remove (`masked:` and a UUID, with room). */
 export const memorySearchMaxLength = 500;
 export const memoryIDMaxLength = 100;
 /** What the chat window says while a memory tool runs. */

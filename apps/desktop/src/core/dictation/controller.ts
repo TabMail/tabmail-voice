@@ -967,12 +967,24 @@ export class DictationController extends Observable {
         const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)] : [];
         // The screen the agent is sent leaves out the text near where the helper cut the read short (ADR-DESK-008,
         // `DesktopAgent.withoutCutEdges`).
-        const { tool, text } = await DesktopAgent.run(
+        const { tool } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
           client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole, renewedConversation,
         );
         if (!isCurrent()) return;
-        if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), settings.memorySizeLimit);
+        if (settings.memorySizeLimit !== null) {
+          const caption = registry.get(tool)?.chatCaption ?? null;
+          const appName = context?.appName ?? null;
+          // Kept in its masked form: the memory tools give a row to later requests, on contexts that cannot see a value
+          // this one knew. The text a writing tool wrote is read from its call as the model wrote it, the reply from the
+          // reply as the chain restored it. A request with no masked form (an app's tool ended it) is not kept.
+          const written = privacy.maskedWritten;
+          const writer = offered.find((name) => name === tool);
+          const maskedAgent = written === null ? (privacy.maskedReply?.masked ?? null) : writer === undefined ? null : agentTools[writer].text(parsedJSON(written), context);
+          const maskedRequest = privacy.maskedVariable(userRequestVariable);
+          const masked = maskedAgent === null || maskedRequest === null ? null : { request: maskedRequest, agent: agentPart(maskedAgent, caption, appName) };
+          if (masked !== null) this.remember(masked, settings.memorySizeLimit);
+        }
       }
       if (this.generation !== generation) return;
       this.teardown();
@@ -1419,8 +1431,8 @@ export class DictationController extends Observable {
   }
 
   /** Keeps an agent-mode request and what came of it (`agent`) in memory, within `maxBytes`, the size
-   * limit at key-down. Best effort: nothing waits for it, and a failure is only logged. */
-  private remember(request: string, agent: string, maxBytes: number): void {
+   * limit at key-down; both are their masked forms. Best effort: nothing waits for it, and a failure is only logged. */
+  private remember({ request, agent }: { request: string; agent: string }, maxBytes: number): void {
     const row = memoryRow(request, agent, Date.now(), globalThis.crypto.randomUUID());
     this.deps.memory.index([row], maxBytes).catch((error: unknown) => log.error(`DictationController: memory not kept: ${errorName(error)}`));
   }

@@ -3742,7 +3742,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(keptContent()).toEqual([`[USER]: ${request}\n\n[AGENT]: ${agent}`]);
         const [row] = memory.rows;
         expect(row?.sessionId).toBe("voice_agent");
-        expect(row?.memId).toMatch(/^turn:[0-9a-f-]{36}$/);
+        expect(row?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
         expect(row?.dateMs).toBeGreaterThanOrEqual(before);
         expect(memory.limits).toEqual([config.memorySizeLimitDefault]);
       });
@@ -3758,6 +3758,19 @@ describe("DictationController", { timeout: 20_000 }, () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(memory.rows).toEqual([]);
         expect(memory.limits).toEqual([]);
+      });
+
+      /** A request an app's own tool ended has no masked form (no writing tool wrote its text, no reply was given), so it
+       * is not kept: memory would give later requests its words as spoken, on contexts that cannot see what this one hid. */
+      test("a request an app's tool ended is not kept", async () => {
+        let runs = 0;
+        const saved: ConnectorTool = { name: "notes_save", connector: "notes", terminal: true, progressLabel: "", confirmation: () => null, run: async () => { runs += 1; return "Saved."; } };
+        transcription.enqueue(200, { text: "save my code 482193 in notes" });
+        completions.enqueue(200, Fixtures.toolCalls([{ id: "save", name: "notes_save", arguments: JSON.stringify({ text: "Code" }) }]));
+        await carryOut(selectionScreen(""), undefined, () => {}, { connectorTools: [saved] });
+        expect(runs).toBe(1);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(memory.rows).toEqual([]);
       });
 
       /** Compose and Edit look up memory too: what they write can reuse an earlier exchange. */
@@ -3792,6 +3805,85 @@ describe("DictationController", { timeout: 20_000 }, () => {
         controller.closeChat();
         expect(await eventually(() => memory.rows.length === 1)).toBe(true);
         expect(keptContent()).toEqual(["[USER]: what does this error mean\n\n[AGENT]: It means the function is not defined yet."]);
+        expect(memory.rows[0]?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
+      });
+
+      /** A request that ends in a reply is kept in its masked form (each value its bare kind) under a masked id: memory
+       * gives it to later requests, on filter contexts that cannot see a value this one knew. */
+      test("keeps an answer and its request in their masked form when they carried a value", async () => {
+        const code = "482193";
+        let tag = "";
+        completions.gate = async (request) => {
+          if (completions.requests.length !== 1) return;
+          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
+          completions.enqueue(200, reply(`It is ${tag}.`));
+        };
+        transcription.enqueue(200, { text: `is ${code} the one` });
+        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
+        const { controller } = await carryOut(screen);
+        completions.gate = undefined;
+        controller.closeChat();
+        expect(tag).not.toBe("");
+        expect(await eventually(() => memory.rows.length === 1)).toBe(true);
+        expect(keptContent()).toEqual(["[USER]: is [CODE] the one\n\n[AGENT]: It is [CODE]."]);
+        expect(memory.rows[0]?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
+      });
+
+      /** What a writing tool wrote is kept from its call as the model wrote it, each value its bare kind, under a masked
+       * id: pasted with the real value, remembered without it. Also when the call was held while other tools ran. */
+      test.each<[string, "compose" | "edit", string, boolean]>([
+        ["compose", "compose", "", false],
+        ["edit", "edit", "Old note.", false],
+        ["compose held beside another tool", "compose", "", true],
+      ])("keeps what %s wrote in its masked form when it carried a value", async (_name, tool, selected, held) => {
+        const code = "482193";
+        let tag = "";
+        completions.gate = async (request) => {
+          if (completions.requests.length !== 1) return;
+          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
+          const write = { id: "call_write", name: tool, arguments: JSON.stringify({ text: `Your code: ${tag}` }) };
+          completions.enqueue(200, Fixtures.toolCalls(held ? [{ id: "call_day", name: "date_to_day", arguments: JSON.stringify({ date: "2026-01-05" }) }, write] : [write]));
+          if (held) completions.enqueue(200, reply("Done."));
+        };
+        transcription.enqueue(200, { text: `write ${code} down` });
+        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: selected, renderedText: `Your verification code is ${code}.\nNote: ${selected === "" ? "‸" : selected}` });
+        const { pastes } = await carryOut(screen);
+        completions.gate = undefined;
+        expect(tag).not.toBe("");
+        expect(pastes).toEqual([`Your code: ${code}`]);
+        expect(await eventually(() => memory.rows.length === 1)).toBe(true);
+        expect(keptContent()).toEqual([`[USER]: write [CODE] down\n\n[AGENT]: ${tool === "edit" ? "Replaced the selection" : "Pasted at the cursor"} in Example Notes:\nYour code: [CODE]`]);
+        expect(memory.rows[0]?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
+      });
+
+      /** What memory kept from a Compose is what a later request reads: the code the screen cued is its bare kind there,
+       * and a plain request reads as it was written (the control). */
+      test.each([true, false])("a later request reads what a compose wrote, in its masked form (a value: %s)", async (value) => {
+        const code = "482193";
+        let tag = "";
+        completions.gate = async (request) => {
+          if (completions.requests.length !== 1) return;
+          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
+          completions.enqueue(200, writes("compose", value ? `Your code: ${tag}` : "Lunch at noon."));
+        };
+        transcription.enqueue(200, { text: value ? `write ${code} down` : "write lunch at noon" });
+        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
+        const { controller } = await carryOut(screen);
+        completions.gate = undefined;
+        expect(value ? tag : "none").not.toBe("");
+        expect(await eventually(() => memory.rows.length === 1)).toBe(true);
+        const at = memory.rows[0]?.dateMs;
+
+        controller.captureContext = async () => selectionScreen("");
+        transcription.enqueue(200, { text: "what did I write earlier" });
+        completions.enqueue(200, Fixtures.toolCalls([{ id: "read", name: "memory_read", arguments: JSON.stringify({ timestamp: at }) }]));
+        completions.enqueue(200, writes("compose", "Noted."));
+        await holdAndRelease(controller, "agent");
+        expect(await eventually(() => completions.requests.length === 3)).toBe(true);
+        const read = (completions.body(2).conversation_state as { harmony_messages: { role: string; content: string }[] }).harmony_messages.filter((m) => m.role === "tool").map((m) => m.content).join("\n");
+        expect(completions.requests[2]?.body).not.toContain(code);
+        expect(read).toContain(value ? "[USER]: write [CODE] down" : "[USER]: write lunch at noon");
+        expect(read).toContain(value ? "Your code: [CODE]" : "Lunch at noon.");
       });
 
       test("keeps two requests as two rows", async () => {
