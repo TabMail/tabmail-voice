@@ -501,7 +501,9 @@ describe("MemoryTools", () => {
         memory.rows.map((row) => ({ memId: row.memId, content: row.content, snippet: "", dateMs: row.dateMs })),
       );
       const result = (await run(config.memorySearchTool, { query })) as { results: string };
-      for (const part of ["482", "193", "token=", "Zq7"]) expect(result.results).not.toContain(part);
+      // Each row's listed timestamp is left out of the check: its digits follow the clock.
+      const shown = result.results.replace(/\[timestamp: [^\n]*\]/gu, "");
+      for (const part of ["482", "193", "token=", "Zq7"]) expect(shown).not.toContain(part);
       expect(result.results).toContain(`${plain.slice(0, length)}`);
     });
 

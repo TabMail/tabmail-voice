@@ -305,14 +305,18 @@ describe("filteredDictation", () => {
 
   /** The same holds for a value that needs what is past the edge: a code whose cue the read cut is not hidden, and the
    * text near the edge, where it lies, is not sent. */
-  test("a code whose cue the read's edge cut is not sent when the selection widens before the caret", () => {
+  test.each([
+    ["right at the edge", ""],
+    // Inside the cue's reach, well past any card number's length: the look-ahead's whole width is what holds it.
+    ["about 90 units past the edge", "as follows; enter it on the sign-in page within ten minutes to finish signing in: "],
+  ])("a code whose cue the read's edge cut is not sent when the selection widens before the caret, the code %s", (_, between) => {
     const link = `https://example.com/reset?token=${"a1B2".repeat(170)}`;
     const selected = link.slice(700, 705);
     const lead = "» Your verification code is ";
-    // The read's edge falls one unit into "is": it starts at the code, without its cue.
+    // The read's edge falls one unit into "is": it starts after the cue.
     const edgeAt = lead.length - 2;
-    const filler = "v".repeat(config.cleanupContextBefore + LOOK_AHEAD + selected.length + edgeAt - lead.length - "A7K92Q ".length - 700 - 1);
-    const renderedText = `${lead}A7K92Q ${filler} ${link.slice(0, 700)}‸${selected}‸${link.slice(705)} end`;
+    const filler = "v".repeat(config.cleanupContextBefore + LOOK_AHEAD + selected.length + edgeAt - lead.length - between.length - "A7K92Q ".length - 700 - 1);
+    const renderedText = `${lead}${between}A7K92Q ${filler} ${link.slice(0, 700)}‸${selected}‸${link.slice(705)} end`;
     expect(renderedText.indexOf("‸") - config.cleanupContextBefore - LOOK_AHEAD - selected.length).toBe(edgeAt);
     const text = filteredDictation(inputs(screen({ renderedText, selectedText: selected })), exchange()).cleanup?.screen_text ?? "";
     expect(text).not.toMatch(/A7K|92Q|token/);
