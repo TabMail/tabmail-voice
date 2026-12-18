@@ -364,6 +364,24 @@ fn a_row_is_cut_only_beside_hidden_text_that_is_not_blank() {
         cut_list(&read),
         vec![cut(3, "end", "field"), cut(3, "start", "field")]
     );
+    // Hidden text before any shown text cuts only where the shown text starts.
+    let read = cut_read(
+        json!([{"kind": "row", "text": "A", "runs": [["lead", false], ["A", true]]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    assert_eq!(cut_list(&read), vec![cut(2, "start", "field")]);
+    // Blanks the row's text starts with are not drawn: a cut after them moves back with the text.
+    let read = cut_read(
+        json!([{"kind": "row", "text": "  AB", "runs": [["  A", true], ["hid", false], ["B", true]]}]),
+        json!(["", "", ""]),
+        Value::Null,
+    );
+    assert_eq!(read["renderedText"], "| AB");
+    assert_eq!(
+        cut_list(&read),
+        vec![cut(3, "end", "field"), cut(3, "start", "field")]
+    );
 }
 
 /// A field cut inside what the redaction took falls after its marker; one at its edge, before.
