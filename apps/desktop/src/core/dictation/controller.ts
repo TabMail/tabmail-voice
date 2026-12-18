@@ -804,25 +804,28 @@ export class DictationController extends Observable {
     const client = this.deps.makeTranscriptionClient(settings.backendURL);
     const completions = this.deps.makeCompletionsClient(settings.backendURL);
     // Every read this dictation took text from, read for values to hide and never sent: the screen it waited for and
-    // what the window shows, then the whole window, as the vocabulary reads them. A read past the filter's bound is
-    // left out of the scan, the whole window first (`filteredFitting`).
+    // what the window shows, then the whole window, as the vocabulary reads them. Reads past the filter's bound send
+    // the dictation without the screen (`filteredFitting`), never a term of theirs unscanned.
     const shown = [...new Set([context, this.screenRead].filter((read) => read !== null).map(scanText))];
     const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)].filter((text) => !shown.includes(text)) : [];
-    const choices = [[...shown, ...whole], shown, []].filter((choice, index, all) => index === 0 || choice.length < (all[index - 1]?.length ?? 0));
     const inputs: DictationInputs = {
       cleanup: cleans ? { context, dictionary: cleanupDictionary(settings.dictionary) } : null,
       vocabulary: await this.vocabulary(settings.dictionary, cleans),
     };
     // Filtered once, in this dictation's own context, and sent as is by every upload of it: a failure fails the
     // upload with the plain failed line, and nothing goes out unfiltered.
-    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), choices));
-    const real = { vocabulary: inputs.vocabulary, ...(inputs.cleanup ? { cleanup: DictationCleanup.variables(context, inputs.cleanup.dictionary) } : {}) };
+    // A screen past the filter's bound: the dictation goes as one whose read was not done in time, with no screen terms.
+    const withoutScreen: DictationInputs = { cleanup: cleans ? { context: null, dictionary: cleanupDictionary(settings.dictionary) } : null, vocabulary: dictationVocabulary(settings.dictionary, [], [], cleans) };
+    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), [...shown, ...whole], withoutScreen));
+    // What was filtered: without the screen when it passed the filter's bound.
+    const used = sent.inputs;
+    const real = { vocabulary: used.vocabulary, ...(used.cleanup ? { cleanup: DictationCleanup.variables(used.cleanup.context, used.cleanup.dictionary) } : {}) };
     return {
       send: (flac, signal) => sendForHold(release, account, userID, (token) => client.transcribe(flac, language, sent.vocabulary, token, signal, sent.cleanup, { flagged: sent.privacy.flagged, holdsPlaceholder: (cleaned) => sent.privacy.holdsPlaceholder(cleaned), real })),
       polish: cleans ? (text, signal) => {
         // Its own context, with the scan-only reads the upload's filter took: a retry after a refreshed token resends
         // the filtered message, and the reply is restored with it.
-        const polish = filteredDictation(inputs, new PrivacyExchange(TEXT_READER, bundledEngine(), [...sent.scanOnly]), text);
+        const polish = filteredDictation(used, new PrivacyExchange(TEXT_READER, bundledEngine(), [...sent.scanOnly]), text);
         const message = { role: "system", content: DictationCleanup.prompt, vars: { ...real.cleanup, dictation: text } };
         const filtered = { ...message, vars: { ...polish.cleanup, dictation: polish.dictation ?? "" } };
         const privacy = new PrivacyPreparedRequest(message, filtered, polish.privacy);

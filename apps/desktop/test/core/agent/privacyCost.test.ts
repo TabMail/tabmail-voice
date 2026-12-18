@@ -98,7 +98,7 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
   }, TEST_TIMEOUT_MS);
 
   // A dictation's upload as `prepareUpload` builds it: the cleanup's fields and vocabulary, with the shown read and
-  // the whole window as scan-only texts (a read past the bound left out, `filteredFitting`), with and without a
+  // the whole window as scan-only texts (past the bound, the dictation without the screen, `filteredFitting`), with and without a
   // selection; then its long dictation's polish, a fresh context over the reads the upload kept.
   test.each(screens)("%s through a dictation's upload and polish", (name, rendered) => {
     for (const [label, focused, selectedText] of [["upload", "» Reply: ‸", ""], ["upload with a selection", "» Reply ‸hi‸ there", "hi"]] as const) {
@@ -107,7 +107,7 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
       const inputs = { cleanup: { context: shown, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora", "Brevalle"] };
       let scanOnly: readonly string[] = [];
       if (!withinBudget(`${name}, dictation ${label}`, () => {
-        scanOnly = filteredFitting(inputs, bundledEngine(), [reads, reads.slice(0, 1), []]).scanOnly;
+        scanOnly = filteredFitting(inputs, bundledEngine(), reads, { cleanup: { context: null, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora"] }).scanOnly;
       })) continue;
       withinBudget(`${name}, dictation polish after the ${label}`, () => filteredDictation(inputs, new PrivacyExchange(TEXT_READER, bundledEngine(), [...scanOnly]), "Part zero. Part one."));
     }

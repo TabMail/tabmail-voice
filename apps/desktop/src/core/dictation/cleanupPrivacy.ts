@@ -9,9 +9,9 @@
 import type { CleanupVariables } from "../backend/transcription.js";
 import * as config from "../config.js";
 import { log } from "../log.js";
-import { bundledEngine, unmarked } from "../privacyFilter/loop.js";
+import { unmarked } from "../privacyFilter/loop.js";
 import { PrivacyAnswerCheck } from "../privacyFilter/module/privacyFilter/answerCheck.js";
-import { PrivacyFilterError, unheldEndLookAhead } from "../privacyFilter/module/privacyFilter/config.js";
+import { PrivacyFilterError } from "../privacyFilter/module/privacyFilter/config.js";
 import { placeholderSafeCut, protectedRangesOf } from "../privacyFilter/module/privacyFilter/cuts.js";
 import { type makeSent, PrivacyExchange, TEXT_READER, type PrivacyEngine } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderKey } from "../privacyFilter/module/privacyFilter/placeholder.js";
@@ -72,82 +72,35 @@ export class DictationPrivacy {
 }
 
 /** The text a screen read holds, without the helper's markers, for a send's scan-only texts: every read the dictation
- * took text from is read for values to hide, never sent. Each part is the window the cleanup could send of it
- * (`sendable`): around the caret the cleanup places (`placedScreen`: the helper's marker, a field line, the appended
- * field or a terminal's cursor; a read with no marker, a whole window included, is placed at its appended field, so
- * it is read around its end), or from the start for a terminal without an exact cursor. */
+ * took text from is read whole for values to hide, never sent. */
 export function scanText(screen: ScreenContext | null): string {
   if (screen === null) return "";
-  const placed = placedScreen(screen);
-  const rendered = placed ?? { text: unmarked(screen.renderedText).text, caret: 0 };
-  const field = `${screen.textBeforeCaret}${screen.selectedText}${screen.textAfterCaret}`;
-  const windowOf = (text: string, caret: number): string => {
-    const { start, end } = sendable(text, caret, 0);
-    return text.slice(start, end);
-  };
-  return [screen.windowTitle ?? "", screen.host ?? "", windowOf(rendered.text, rendered.caret), windowOf(field, screen.textBeforeCaret.length)].join("\n");
+  const rendered = placedScreen(screen)?.text ?? unmarked(screen.renderedText).text;
+  return [screen.windowTitle ?? "", screen.host ?? "", rendered, `${screen.textBeforeCaret}${screen.selectedText}${screen.textAfterCaret}`].join("\n");
 }
 
 /**
- * The part of `text` the filter reads around `caret`: `cleanupContextBefore` before it and `cleanupContextAfter` after
- * it, plus `extra` (the selection the cleanup leaves out) and the filter's look-ahead (`unheldEndLookAhead`) on each
- * side. Where a side is cut, its first or last whitespace-separated token is dropped too; a side with no whitespace
- * past the cut keeps nothing on that side. The look-ahead puts a value that crosses the cleanup's own limit inside
- * the filtered text, so it goes as a placeholder, which the cut after filtering keeps or drops whole. The filter's
- * cost does not grow with the screen.
+ * `filteredDictation` with a fresh exchange on `engine`, scanning every read the dictation took text from
+ * (`scanOnly`). When they pass the filter's context bound, the dictation goes as `withoutScreen` (its inputs as for a
+ * read not done in time: no screen, no screen terms), with nothing to scan, rather than failing (ADR-DESK-008,
+ * 2026-12-18): no term from a read is ever sent unscanned. Any other failure throws. `inputs` in the result is what
+ * was filtered: the dictation's other sends (the polish) take the same.
  */
-export function sendable(text: string, caret: number, extra: number): Span {
-  const margin = unheldEndLookAhead(bundledEngine().config) + extra;
-  let start = Math.max(0, caret - config.cleanupContextBefore - margin);
-  let end = Math.min(text.length, caret + config.cleanupContextAfter + margin);
-  if (start > 0) {
-    const gap = text.slice(start, caret).search(/\s/u);
-    start = gap === -1 ? caret : start + gap + 1;
+export function filteredFitting(inputs: DictationInputs, engine: PrivacyEngine, scanOnly: readonly string[], withoutScreen: DictationInputs): FilteredDictation & { scanOnly: readonly string[]; inputs: DictationInputs } {
+  try {
+    return { ...filteredDictation(inputs, new PrivacyExchange(TEXT_READER, engine, [...scanOnly])), scanOnly, inputs };
+  } catch (error) {
+    if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
+    log.debug(() => `DictationCleanup: ${scanOnly.length} read(s) pass the filter's bound; sending the dictation without the screen`);
   }
-  if (end < text.length) {
-    let gap = end - 1;
-    while (gap >= caret && !/\s/u.test(text[gap] ?? "")) gap -= 1;
-    end = Math.max(caret, gap);
-  }
-  return { start, end };
-}
-
-/** `placed` cut to the part the cleanup could send (`sendable`), its caret and selection moved with it, and which of
- * its sides were cut. */
-function windowed(placed: { text: string; caret: number; selection: Span[] }): { text: string; caret: number; selection: Span[]; cut: { start: boolean; end: boolean } } {
-  const selected = placed.selection.reduce((total, span) => total + span.end - span.start, 0);
-  const { start, end } = sendable(placed.text, placed.caret, selected);
-  const selection = placed.selection
-    .map((span) => ({ start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start }))
-    .filter((span) => span.start < span.end);
-  return { text: placed.text.slice(start, end), caret: placed.caret - start, selection, cut: { start: start > 0, end: end < placed.text.length } };
-}
-
-/**
- * `filteredDictation` with a fresh exchange on `engine`. The texts the send carries are always filtered; its scan-only
- * texts are the first of `choices` (each a list of them, from all of a dictation's reads down to fewer) that fits the
- * filter's context bound, so a read past the bound does not fail a dictation that worked before the filter. Any other
- * failure throws, as does a bound the last choice passes.
- */
-export function filteredFitting(inputs: DictationInputs, engine: PrivacyEngine, choices: readonly (readonly string[])[], dictation?: string): FilteredDictation & { scanOnly: readonly string[] } {
-  let failure: unknown = null;
-  for (const scanOnly of choices) {
-    try {
-      return { ...filteredDictation(inputs, new PrivacyExchange(TEXT_READER, engine, [...scanOnly]), dictation), scanOnly };
-    } catch (error) {
-      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
-      log.debug(() => `DictationCleanup: ${scanOnly.length} scan-only read(s) pass the filter's bound; trying with fewer`);
-      failure = error;
-    }
-  }
-  throw failure ?? new PrivacyFilterError("contextBound");
+  return { ...filteredDictation(withoutScreen, new PrivacyExchange(TEXT_READER, engine, [])), scanOnly: [], inputs: withoutScreen };
 }
 
 /**
  * `inputs` filtered for one send by `exchange`, its texts in one filter call with the exchange's scan-only texts;
  * `dictation` is the polish's joined text.
- * - The screen is first cut to the part the cleanup could send and the filter's look-ahead (`sendable`), so the filter's
- *   cost does not grow with it.
+ * - The screen is filtered whole, as the helper read it, so every value in it is found with its cue wherever it lies;
+ *   what is sent is cut from the filtered text.
  * - The selection the cleanup leaves out is cut from the screen after each of its ends moves outward out of every value
  *   it falls in, so an unselected rest of a value goes with it.
  * - The caret marker goes in through the filter's offsets: inside a value, after its placeholder.
@@ -161,9 +114,8 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
   const fields = [context?.appName ?? "", context?.host ?? "", context?.terminalProgram ?? "", context?.windowTitle ?? ""];
   const entries = [...new Set([...(inputs.cleanup?.dictionary ?? []), ...inputs.vocabulary])];
   const tail = dictation === undefined ? [] : [dictation];
-  const whole = inputs.cleanup === null ? null : placedScreen(context);
-  const placed = whole === null ? null : windowed(whole);
-  const screen = placed === null ? null : { ...withoutSelection(placed, [...fields, ...entries, ...tail], exchange), cut: placed.cut };
+  const placed = inputs.cleanup === null ? null : placedScreen(context);
+  const screen = placed === null ? null : withoutSelection(placed, [...fields, ...entries, ...tail], exchange);
   const result = exchange.filtered([...fields, screen?.text ?? "", ...entries, ...tail]);
   const written = result.written;
   const filtered = (index: number): string => {
@@ -181,20 +133,9 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
     let screenText = "";
     if (screen !== null) {
       const text = filtered(4);
-      const moved = (offset: number, otherwise: number) => result.offsets[4]?.filteredOffset(offset) ?? otherwise;
-      const caret = moved(screen.caret, text.length);
-      // Only the cleanup's own reach around the caret is sent, and on a side the read was cut, nothing within the
-      // look-ahead of that edge: a value or cue the edge cut lies there. Measured on the text the filter reads (the
-      // selection, widened out of every value, already left out) and moved through the filter's offsets, so neither
-      // the left-out selection nor values shrinking as placeholders bring what is sent nearer the edge. A value the
-      // reach's edge falls in goes after its placeholder before the caret (dropped whole) and to its end after it
-      // (kept whole).
-      const lookAhead = unheldEndLookAhead(bundledEngine().config);
-      const from = Math.min(screen.caret, Math.max(screen.caret - config.cleanupContextBefore, screen.cut.start ? lookAhead : 0));
-      const to = Math.max(screen.caret, Math.min(screen.caret + config.cleanupContextAfter, screen.text.length - (screen.cut.end ? lookAhead : 0)));
-      const start = moved(from, 0);
-      const end = moved(to, text.length);
-      screenText = within(text.slice(start, caret), config.cleanupContextBefore, true) + caretMarker + within(text.slice(caret, end), config.cleanupContextAfter);
+      const caret = result.offsets[4]?.filteredOffset(screen.caret) ?? text.length;
+      // The cleanup's own reach on each side of the caret, cut from the filtered text, never through a placeholder.
+      screenText = within(text.slice(0, caret), config.cleanupContextBefore, true) + caretMarker + within(text.slice(caret), config.cleanupContextAfter);
     }
     cleanup = {
       app_name: within(filtered(0)),
