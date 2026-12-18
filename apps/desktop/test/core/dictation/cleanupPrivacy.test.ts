@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "vitest";
 import { DictationCleanup } from "../../../src/core/dictation/cleanup.js";
-import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText, sendable } from "../../../src/core/dictation/cleanupPrivacy.js";
+import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText } from "../../../src/core/dictation/cleanupPrivacy.js";
 import * as config from "../../../src/core/config.js";
 import { bundledEngine } from "../../../src/core/privacyFilter/loop.js";
 import { PrivacyFilterError, unheldEndLookAhead } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
@@ -156,15 +156,15 @@ describe("filteredDictation", () => {
     for (const value of Object.values(sent.cleanup ?? {})) expect(value).not.toMatch(/CODE|\]|xy/);
   });
 
-  /** The filter reads the part of the screen the cleanup could send and its look-ahead, around the caret: a value
-   * past that is not read at all, and nothing past the cleanup's limits is sent. */
-  test("the screen is cut around the caret before filtering", () => {
+  /** The filter reads the whole screen, so a value far from the caret is found, and nothing past the cleanup's limits
+   * is sent. */
+  test("the screen is filtered whole and cut around the caret after filtering", () => {
     const filter = exchange();
     const far = `${CUED} ${"z ".repeat(config.cleanupContextBefore + LOOK_AHEAD)}`;
     const sent = filteredDictation(inputs(screen({ renderedText: `${far}ab${"c".repeat(9)}\n» ‸ ${"y ".repeat((config.cleanupContextAfter + LOOK_AHEAD) / 2)}${CUED}` })), filter);
     const text = sent.cleanup?.screen_text ?? "";
-    // Neither far value reaches the filter: nothing is written for it.
-    expect(filter.context.snapshot.byOriginal.get(CODE)).toBeUndefined();
+    // The far values reach the filter: a placeholder is written for the code.
+    expect(filter.context.snapshot.byOriginal.get(CODE)).toBeDefined();
     expect(text).not.toMatch(/482|CODE/);
     expect(text).toContain("abccccccccc\n» ‸ y");
     expect(text.length).toBeLessThanOrEqual(config.cleanupContextBefore + 1 + config.cleanupContextAfter);
@@ -402,6 +402,36 @@ describe("filteredDictation", () => {
     };
     expect(() => filteredDictation(inputs(screen({ renderedText: "» ‸" })), broken)).toThrow("filter failed");
   });
+
+  /** A password whose label lies more than the cleanup's reach and the filter's look-ahead from the caret, the password
+   * itself within that reach: the filter reads the whole screen, so it finds the password by its label wherever the
+   * label lies, and no part of the password is sent. */
+  test.each([
+    ["quoted", (value: string) => `Password: "${value}"`, 3],
+    ["after two spaces", (value: string) => `Password:  ${value}`, 3],
+    ["quoted, with a space in it", (value: string) => `Password:  "${value.slice(0, -2)} ${value.slice(-1)}"`, 3],
+    ["after a separator word", (value: string) => `Password is ${value}`, 3],
+    ["after a label of several words", (value: string) => `mot de passe : ${value}`, 2],
+    ["after a run of blank space", (value: string) => `Password:${" ".repeat(600)}${value.slice(-200)}`, 3],
+  ] as const)("a password whose label lies far from the caret is sent in no part (%s)", (_, shown, into) => {
+    // As long as the filter takes a password, of characters nothing else on the screen holds.
+    const value = `${"K7#X".repeat(200).slice(0, bundledEngine().config.detection.password.maximumLength - 1)}Q`;
+    const head = `» ${shown(value)} `;
+    const label = head.indexOf(head.includes("Password") ? "Password" : "mot");
+    const sent = (far: boolean) => {
+      // Far: the cleanup's reach and the look-ahead before the caret end `into` units into the label.
+      const filler = far ? label + into + config.cleanupContextBefore + LOOK_AHEAD - head.length : 20;
+      const renderedText = `${head}${"v".repeat(filler - 1)} ‸ end`;
+      if (far) expect(renderedText.indexOf("‸") - config.cleanupContextBefore - LOOK_AHEAD).toBe(label + into);
+      return (filteredDictation(inputs(screen({ renderedText })), exchange()).cleanup?.screen_text ?? "").replace(/\[[A-Z]+_[^\]\s]+\]/g, "[…]");
+    };
+    const text = sent(true);
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toMatch(/vvvv ‸ end$/);
+    const near = sent(false);
+    expect(near).toContain("[…]");
+    expect(near).not.toMatch(/[K7#XQ]/);
+  });
 });
 
 describe("filteredFitting", () => {
@@ -428,60 +458,46 @@ describe("filteredFitting", () => {
     }
   });
 
+  /** A screen holding more values than the filter's bound: that dictation goes with no screen context, as one whose
+   * read was not done in time, rather than failing; the rest of what it sends is still filtered. */
+  test("a screen past the filter's bound sends the dictation with no screen context", () => {
+    const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
+    const context = screen({ appName: "Mail", windowTitle: "Codes", renderedText: `${huge}\n» Reply: ‸` });
+    const sent = filteredFitting(inputs(context, ["Xyvora"], ["KxmQpLzwRtYv", "Brevalle"]), bundledEngine(), [[scanText(screen({ renderedText: "Password: KxmQpLzwRtYv" }))], []]);
+    expect(sent.cleanup).toEqual(DictationCleanup.variables(null, ["Xyvora"]));
+    expect(sent.inputs.cleanup?.context).toBeNull();
+    expect(sent.vocabulary).toEqual(["Brevalle"]);
+    expect(sent.scanOnly).toHaveLength(1);
+  });
+
   test("throws any other failure at once, and the bound when nothing fits", () => {
     const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
     expect(() => filteredFitting({ cleanup: null, vocabulary: [] }, bundledEngine(), [[huge]])).toThrow(/contextBound/);
   });
 });
 
-describe("sendable", () => {
-  test("ends each cut side on whitespace, dropping the token the cut falls in", () => {
-    const side = config.cleanupContextBefore + LOOK_AHEAD;
-    const text = `ab cd${"e".repeat(side - 2)} f|g h${"i".repeat(side)}j k`;
-    const caret = text.indexOf("|");
-    const { start, end } = sendable(text, caret, 0);
-    expect(text.slice(start, caret)).toBe("f");
-    expect(text.slice(caret, end)).toBe("|g");
-  });
-
-  test("keeps a side whole when it fits, and nothing on a side with no whitespace past the cut", () => {
-    expect(sendable("short | text", 6, 0)).toEqual({ start: 0, end: 12 });
-    const long = "x".repeat(4 * (config.cleanupContextBefore + LOOK_AHEAD));
-    expect(sendable(long, long.length / 2, 0)).toEqual({ start: long.length / 2, end: long.length / 2 });
-  });
-});
-
 describe("scanText", () => {
-  test("keeps the part the filter reads of each read, around the caret the cleanup places", () => {
+  test("reads every read whole, however far from the caret, a terminal's included", () => {
     const far = "Password: KxmQpLzwRtYv";
     const gap = (letter: string) => `${letter} `.repeat(config.cleanupContextBefore + LOOK_AHEAD);
     const marked = scanText(screen({ renderedText: `${far} ${gap("a")}near\n» ‸ ${gap("b")}${far}` }));
-    expect(marked).not.toContain("KxmQ");
+    expect(marked.match(/KxmQpLzwRtYv/g)).toHaveLength(2);
     expect(marked).toContain("near");
-    // No marker: the caret is the field's, after the screen (as the cleanup places it).
-    const unmarkedRead = scanText(screen({ renderedText: `start ${gap("c")}${far}` }));
-    expect(unmarkedRead).toContain("KxmQ");
-    expect(unmarkedRead).not.toContain("start");
-  });
-
-  /** A terminal's caret is its cursor, usually at the bottom of the viewport. */
-  test("a terminal is read around its cursor, and from its start without an exact one", () => {
-    const rendered = `top ${"d ".repeat(config.cleanupContextBefore + LOOK_AHEAD)}Password: KxmQpLzwRtYv\n$ `;
+    const rendered = `top ${"d ".repeat(config.cleanupContextBefore + LOOK_AHEAD)}${far}\n$ `;
     const run = { id: 1, text: rendered, connected: false, complete: true, renderedOffset: 0 };
-    const viewport = (status: "exact" | "unavailable") => ({
+    const terminal = scanText(screen({
       renderedText: rendered,
-      complete: true,
-      caret: { status, surface: 1, run: 1, offset: rendered.length, renderedOffset: rendered.length },
-      selectedText: "",
-      selectionComplete: true,
-      surfaces: [{ id: 1, frame: [0, 0, 100, 20] as [number, number, number, number], runs: [run], selection: { complete: true, ranges: [] } }],
-    });
-    const atCursor = scanText(screen({ renderedText: rendered, terminalViewport: viewport("exact") } as Partial<ScreenContext>));
-    expect(atCursor).toContain("KxmQpLzwRtYv");
-    expect(atCursor).not.toContain("top");
-    const fromStart = scanText(screen({ renderedText: rendered, terminalViewport: viewport("unavailable") } as Partial<ScreenContext>));
-    expect(fromStart).toContain("top");
-    expect(fromStart).not.toContain("KxmQ");
+      terminalViewport: {
+        renderedText: rendered,
+        complete: true,
+        caret: { status: "exact", surface: 1, run: 1, offset: rendered.length, renderedOffset: rendered.length },
+        selectedText: "",
+        selectionComplete: true,
+        surfaces: [{ id: 1, frame: [0, 0, 100, 20], runs: [run], selection: { complete: true, ranges: [] } }],
+      },
+    } as Partial<ScreenContext>));
+    expect(terminal).toContain("top");
+    expect(terminal).toContain("KxmQpLzwRtYv");
   });
 
   test("is the read's title, host, screen and field, without the helper's markers", () => {
