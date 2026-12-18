@@ -123,6 +123,39 @@ describe("the agent's privacy filter", () => {
     }
   });
 
+  test("a full card number with no cue reaches the wire only as its placeholder and is written back restored", async () => {
+    const card = "4111 1111 1111 1111";
+    // The chat already hid the card, so the model can name its placeholder; the same card again gets the same one.
+    const session = new PrivacySessionContext(bundledEngine());
+    const seed = chatLoop(session).prepare({ role: "system", content: "seed", vars: { text: `Card ${card}` } });
+    const tag = /\[CARD_[^\]\s]+\]/.exec(seed.vars.text ?? "")?.[0];
+    expect(tag).toBeDefined();
+    const { completions, client, account } = setup();
+    completions.enqueue(200, Fixtures.toolCalls(modelCalls([["lookup", {}]])));
+    completions.enqueue(200, Fixtures.toolCalls(modelCalls([["compose", { text: `Card on file: ${tag}` }]])));
+    const written: string[] = [];
+    const tools: RegisteredTool[] = [
+      { name: "lookup", terminal: false, run: async () => `Billing card ${card}, receipt 1234 5678.` },
+      { name: "compose", terminal: true, run: async (call) => {
+        written.push(argument(call, "text"));
+        return argument(call, "text");
+      } },
+    ];
+
+    expect(await run(client, account, tools, { request: `Pay with ${card} please.`, privacy: chatLoop(session) }))
+      .toEqual({ tool: "compose", text: `Card on file: ${card}` });
+
+    expect(completions.requests).toHaveLength(2);
+    expect(wire(completions)).not.toContain(card);
+    expect(wire(completions)).not.toContain(card.replaceAll(" ", ""));
+    expect(wire(completions)).not.toContain("1111");
+    expect(JSON.stringify(completions.message(0))).toContain(`Pay with ${tag} please.`);
+    expect(wire(completions)).toContain(`Billing card ${tag}`);
+    // Control: digits that are no card go as written.
+    expect(wire(completions)).toContain("receipt 1234 5678");
+    expect(written).toEqual([`Card on file: ${card}`]);
+  });
+
   test("a held writing call and the round's other tools all run with restored values", async () => {
     const { completions, client, account } = setup();
     const { session, tag } = seeded();

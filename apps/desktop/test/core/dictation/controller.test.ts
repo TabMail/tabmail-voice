@@ -40,7 +40,7 @@ import { memoryDate, memoryRow } from "../../../src/core/memory/store.js";
 import { FakeMemory } from "../../support/fakeMemory.js";
 import { screen as blankScreen } from "../../support/screens.js";
 import { decodeFLAC } from "../../support/flacDecoder.js";
-import { CountingCapture, deferred, eventually, Fixtures, loggedContent, signedIn, StubTransport, tone } from "../../support/stubs.js";
+import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, tone } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
 import type { PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 
@@ -5355,7 +5355,9 @@ describe("DictationController", { timeout: 20_000 }, () => {
          * the model reads what Thunderbird's tools of the same names answer. */
         describe("memory tools", () => {
           test("memory_search finds earlier requests, and memory_read reads around one", async () => {
-            const dateMs = Date.now() - 24 * 60 * 60 * 1_000;
+            // A timestamp that is no card number, so the model sees it as written (one that is reaches it hidden).
+            let dateMs = Date.now() - 24 * 60 * 60 * 1_000;
+            while (passesLuhn(String(dateMs))) dateMs -= 1;
             memory.rows.push(memoryRow("plan the launch review", "Pasted at the cursor:\nLaunch review on Friday.", dateMs, "earlier"));
             const seen: (string | null | undefined)[] = [];
             const { done } = await ask(

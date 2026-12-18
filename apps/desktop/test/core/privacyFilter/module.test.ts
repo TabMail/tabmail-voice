@@ -13,7 +13,7 @@ import vitestConfig from "../../../vitest.config.mts";
 
 /**
  * src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter
- * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at 386d2128),
+ * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at e5f49d26),
  * in the same relative layout. Voice never edits it: a change is made in the add-on first and copied
  * again with these hashes. The public CI has no Thunderbird checkout, so the hashes are written here.
  */
@@ -21,14 +21,15 @@ const MODULE = path.resolve(__dirname, "../../../src/core/privacyFilter/module")
 const COPIED: [file: string, sha256: string][] = [
   ["markdownLinks.js", "bfeff9c1cae54df532eeddcc48b707508343e6b39cae96f513434a1613594583"],
   ["privacyFilter/answerCheck.js", "9194237399124066eb9356b66af025ac1820b1c080e36e83503d6142f71111e0"],
+  ["privacyFilter/cardDetector.js", "dcc569ac9a2815ce10095ca25e14122dfabf95dc0809a6babb0fa2936be451c1"],
   ["privacyFilter/chain.js", "f002657469bb3481c9a483392d05cbce92e9bb22260bfbd5a77745de721d2f74"],
   ["privacyFilter/codeDetector.js", "42a08ed2c347218bb9163e8267f930ff9b97b42c9a30ad6bb09cbae592e865da"],
-  ["privacyFilter/config.js", "43cc39f72d686b1937848ba2102d0fcca6b18ade1153443d706712a32e22703c"],
+  ["privacyFilter/config.js", "ece722548a1cb476bf602bbda45065a1c53526358109192afe209e0a4165a85c"],
   ["privacyFilter/context.js", "c90496f6739a065b6e64f824dad4218aa9966933e9662952aee5ff733b68e9ff"],
   ["privacyFilter/cues.js", "3f20fc9913d9c8e3218627ec01563ddc059d776ea7f24c35a0ec3003daa5bd64"],
   ["privacyFilter/cuts.js", "a8dbd744745a03c949cca5ad9c3d44185a36b2b9b23a678229f92fed6914fe3a"],
   ["privacyFilter/detection.js", "fdf7bae317f9c0a7ebda201989a198a736456bc59fdf60abaa1a4a7f853ff689"],
-  ["privacyFilter/detector.js", "a1ff7b42aa3ce4746598a7c7ccc0d61afc40d12b4efb32880d65e3600d16af96"],
+  ["privacyFilter/detector.js", "655b9651081482a5ef185c1efda7186303c2f05a3b7cb6f21d5070b88746a81e"],
   ["privacyFilter/excerpts.js", "b40cec677dbbe7cabbcc00784b63f850f09d957f85aa06ab457f8fde99e6863e"],
   ["privacyFilter/exchange.js", "84236afec461bdbc8d5caecc5567add123e177612ddf28cecf4facec061254b5"],
   ["privacyFilter/jsonValues.js", "7e9d3a0c2207f358346fa158ae3f343919571ea2fbdd3edc745f713ac29a3d08"],
@@ -38,7 +39,7 @@ const COPIED: [file: string, sha256: string][] = [
   ["privacyFilter/parts.js", "1f6e293372490062d255763b7925cc31da53ccaa78acfce0999374adc464028e"],
   ["privacyFilter/passwordDetector.js", "1a5812cc3205da81da8a6e79af09fe1aaecc8dadd8ba671e4899d7f4978284f1"],
   ["privacyFilter/placeholder.js", "17323dc6b457a5b4acc7e10c15232ac35cf840be95ffb45101ff890ed26c435d"],
-  ["privacyFilter/privacy-filter-config.json", "c199a89a1b1cc7e12897a9907ca482ad87773a421b007a5219f783dfadd0141c"],
+  ["privacyFilter/privacy-filter-config.json", "2961f249cf6789d45c182dee91acec1c7ae8a87993307653e609d5bc9e60c015"],
   ["privacyFilter/readingView.js", "1f0815adbc6adb9b2a57062b14b0105fa99ce4a5001716b98e7916086ad9c22e"],
   ["privacyFilter/requestFilter.js", "2d8976f21815c90ecb6f0a7174b0e20bedc691aca68757824dba31a1ff0cee2d"],
   ["privacyFilter/restore.js", "0341834bd8238e6ca6b7244e2b13153cabc838f35b274d9f53c389bf3e82d06f"],
