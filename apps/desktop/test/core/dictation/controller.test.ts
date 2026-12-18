@@ -753,7 +753,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
   });
 
-  /** A terminal is scanned around its cursor (usually at the bottom of a long viewport): a cued password beside the
+  /** A terminal is scanned whole, its caret its cursor (usually at the bottom of a long viewport): a cued password beside the
    * cursor is never a term, in every mode; a term far above it, which is no value, still goes (control). */
   describe.each<[string, DictationMode, boolean]>([
     ["dictation with the cleanup", "dictation", true],
@@ -869,7 +869,32 @@ describe("DictationController", { timeout: 20_000 }, () => {
     await holdAndRelease(controller);
 
     expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
-    expect(transcription.body(0).cleanup).toMatchObject({ app_name: "", window_title: "", screen_text: "" });
+    expect(transcription.body(0).cleanup).toMatchObject({ app_name: "", window_title: "", screen_text: "", dictionary: "Brevalle" });
+    const vocabulary = transcription.body(0).vocabulary as string[];
+    expect(vocabulary).toContain("Brevalle");
+    expect(vocabulary.filter((term) => /Xyvora|Kxm|QpLz/.test(term))).toEqual([]);
+    expect(transcription.requests[0]?.body).not.toContain("QpLzwRtYv");
+  });
+
+  /** With no cleanup (Smart Dictation off, or agent mode's transcription), a shown read past the filter's bound still
+   * sends no screen term: the dictation goes with the dictionary's words alone. */
+  test.each<[string, DictationMode, boolean]>([
+    ["dictation without the cleanup", "dictation", false],
+    ["agent mode", "agent", true],
+  ])("%s over a screen past the filter's bound sends no screen terms", async (_, mode, smartDictation) => {
+    prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"], dictionary: { typed: ["Brevalle"], learned: [] } };
+    transcription.enqueue(200, { text: request });
+    if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: `Password: KxmQpLzwRtYv\nask Xyvora\n${huge}` });
+
+    await holdAndRelease(controller, mode);
+
+    // Agent mode's own message carries the whole screen, which itself passes the bound: that request is refused, as
+    // before; its transcription is what this pins.
+    expect(await eventually(() => transcription.requests.length === 1 && settled(controller))).toBe(true);
+    expect(pastes).toHaveLength(mode === "dictation" ? 1 : 0);
     const vocabulary = transcription.body(0).vocabulary as string[];
     expect(vocabulary).toContain("Brevalle");
     expect(vocabulary.filter((term) => /Xyvora|Kxm|QpLz/.test(term))).toEqual([]);

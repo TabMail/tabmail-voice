@@ -82,34 +82,25 @@ export function scanText(screen: ScreenContext | null): string {
 /**
  * `filteredDictation` with a fresh exchange on `engine`. The texts the send carries are always filtered; its scan-only
  * texts are the first of `choices` (each a list of them, from all of a dictation's reads down to fewer) that fits the
- * filter's context bound, so a read past the bound does not fail a dictation that worked before the filter. When the
- * screen itself passes the bound, the dictation goes as `withoutScreen` (its inputs as for a read not done in time: no
- * screen, no screen terms), its scan-only texts again the first choice that fits. Any other failure throws, as does the
- * bound when nothing fits. `inputs` in the result is what was filtered: the dictation's other sends (the polish) take
- * the same.
+ * filter's context bound, so a read past the bound does not fail a dictation that worked before the filter. When no
+ * choice fits, the dictation goes as `withoutScreen` (its inputs as for a read not done in time: no screen, no screen
+ * terms), with nothing to scan. Any other failure throws, as does the bound with no `withoutScreen`. `inputs` in the
+ * result is what was filtered: the dictation's other sends (the polish) take the same.
  */
 export function filteredFitting(inputs: DictationInputs, engine: PrivacyEngine, choices: readonly (readonly string[])[], withoutScreen: DictationInputs | null = null): FilteredDictation & { scanOnly: readonly string[]; inputs: DictationInputs } {
   let failure: unknown = null;
-  const fitting = (used: DictationInputs) => {
-    for (const scanOnly of choices) {
-      try {
-        return { ...filteredDictation(used, new PrivacyExchange(TEXT_READER, engine, [...scanOnly])), scanOnly, inputs: used };
-      } catch (error) {
-        if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
-        log.debug(() => `DictationCleanup: ${scanOnly.length} scan-only read(s) pass the filter's bound; trying with fewer`);
-        failure = error;
-      }
+  for (const scanOnly of choices) {
+    try {
+      return { ...filteredDictation(inputs, new PrivacyExchange(TEXT_READER, engine, [...scanOnly])), scanOnly, inputs };
+    } catch (error) {
+      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
+      log.debug(() => `DictationCleanup: ${scanOnly.length} scan-only read(s) pass the filter's bound; trying with fewer`);
+      failure = error;
     }
-    return null;
-  };
-  const sent = fitting(inputs);
-  if (sent !== null) return sent;
-  if (withoutScreen !== null && inputs.cleanup?.context) {
-    log.debug("DictationCleanup: the screen passes the filter's bound; sending the dictation without it");
-    const fallback = fitting(withoutScreen);
-    if (fallback !== null) return fallback;
   }
-  throw failure ?? new PrivacyFilterError("contextBound");
+  if (withoutScreen === null) throw failure ?? new PrivacyFilterError("contextBound");
+  log.debug("DictationCleanup: the screen passes the filter's bound; sending the dictation without it");
+  return { ...filteredDictation(withoutScreen, new PrivacyExchange(TEXT_READER, engine, [])), scanOnly: [], inputs: withoutScreen };
 }
 
 /**

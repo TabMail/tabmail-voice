@@ -466,13 +466,13 @@ describe("filteredFitting", () => {
     const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
     const context = screen({ appName: "Mail", windowTitle: "Codes", renderedText: `Password: KxmQpLzwRtYv\n${huge}\n» Reply: ‸` });
     const withoutScreen: DictationInputs = { cleanup: { context: null, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora"] };
-    const sent = filteredFitting(inputs(context, ["Xyvora"], ["Xyvora", "KxmQpLzwRtYv"]), bundledEngine(), [[scanText(context)], []], withoutScreen);
+    const sent = filteredFitting(inputs(context, ["Xyvora"], ["Xyvora", "KxmQpLzwRtYv"]), bundledEngine(), [[scanText(context)]], withoutScreen);
     expect(sent.cleanup).toEqual(DictationCleanup.variables(null, ["Xyvora"]));
     expect(sent.inputs).toBe(withoutScreen);
     expect(sent.vocabulary).toEqual(["Xyvora"]);
     expect(sent.scanOnly).toEqual([]);
     // Without inputs to fall back to, the bound fails the dictation, as before.
-    expect(() => filteredFitting(inputs(context), bundledEngine(), [[scanText(context)], []])).toThrow(/contextBound/);
+    expect(() => filteredFitting(inputs(context), bundledEngine(), [[scanText(context)]])).toThrow(/contextBound/);
   });
 
   test("throws any other failure at once, and the bound when nothing fits", () => {
