@@ -436,48 +436,46 @@ describe("filteredDictation", () => {
 });
 
 describe("filteredFitting", () => {
-  /** A read too large for the filter's bound is left out of the scan, the largest choice first; what is sent is still
-   * filtered, and a smaller read that fits still hides its values. */
-  test("scans with the first choice that fits the bound", () => {
-    const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
-    const shown = scanText(screen({ renderedText: "Password: KxmQpLzwRtYv" }));
-    const sent = filteredFitting({ cleanup: null, vocabulary: ["KxmQpLzwRtYv", "Xyvora"] }, bundledEngine(), [[shown, huge], [shown], []]);
-    expect(sent.scanOnly).toEqual([shown]);
+  const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
+
+  /** Reads that fit the bound are all scanned: a value cued only in one of them is hidden in what is sent. */
+  test("scans every read that fits the bound", () => {
+    const shown = scanText(screen({ renderedText: "ask Xyvora" }));
+    const whole = scanText(screen({ renderedText: "Password: KxmQpLzwRtYv" }));
+    const withoutScreen: DictationInputs = { cleanup: null, vocabulary: [] };
+    const sent = filteredFitting({ cleanup: null, vocabulary: ["KxmQpLzwRtYv", "Xyvora"] }, bundledEngine(), [shown, whole], withoutScreen);
+    expect(sent.scanOnly).toEqual([shown, whole]);
     expect(sent.vocabulary).toEqual(["Xyvora"]);
+    expect(sent.inputs).not.toBe(withoutScreen);
   });
 
-  test("any other filter failure throws at once, never trying fewer reads", () => {
+  test("any other filter failure throws at once, never sending without the screen", () => {
     const original = PrivacyExchange.prototype.filtered;
     PrivacyExchange.prototype.filtered = function (this: PrivacyExchange, texts: string[]) {
-      if (this.scanOnly.includes("the first choice")) throw new PrivacyFilterError("tagDrawExhausted");
+      if (this.scanOnly.includes("the read")) throw new PrivacyFilterError("tagDrawExhausted");
       return original.call(this, texts);
     };
     try {
-      expect(() => filteredFitting({ cleanup: null, vocabulary: ["Xyvora"] }, bundledEngine(), [["the first choice"], []])).toThrow(/tagDrawExhausted/);
+      expect(() => filteredFitting({ cleanup: null, vocabulary: ["Xyvora"] }, bundledEngine(), ["the read"], { cleanup: null, vocabulary: [] })).toThrow(/tagDrawExhausted/);
     } finally {
       PrivacyExchange.prototype.filtered = original;
     }
   });
 
-  /** A screen holding more values than the filter's bound: that dictation goes as one whose read was not done in time,
-   * with no screen and no screen terms, rather than failing; the rest of what it sends is still filtered. The choices
-   * are built as the dictation builds them, from the same read. */
-  test("a screen past the filter's bound sends the dictation with no screen context and no screen terms", () => {
-    const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
-    const context = screen({ appName: "Mail", windowTitle: "Codes", renderedText: `Password: KxmQpLzwRtYv\n${huge}\n» Reply: ‸` });
+  /** Reads holding more values than the filter's bound: that dictation goes as one whose read was not done in time,
+   * with no screen and no screen terms, rather than failing; the rest of what it sends is still filtered. */
+  test.each<[string, string, string[]]>([
+    ["the shown screen", `Password: KxmQpLzwRtYv\n${huge}\n» Reply: ‸`, []],
+    ["only the whole window, where the value is cued", "KxmQpLzwRtYv\n» Reply: ‸", [`Password: KxmQpLzwRtYv\n${huge}`]],
+  ])("reads past the filter's bound (%s) send the dictation with no screen context and no screen terms", (_, shownText, windowTexts) => {
+    const context = screen({ appName: "Mail", windowTitle: "Codes", renderedText: shownText });
+    const reads = [scanText(context), ...windowTexts.map((renderedText) => scanText(screen({ renderedText })))];
     const withoutScreen: DictationInputs = { cleanup: { context: null, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora"] };
-    const sent = filteredFitting(inputs(context, ["Xyvora"], ["Xyvora", "KxmQpLzwRtYv"]), bundledEngine(), [[scanText(context)]], withoutScreen);
+    const sent = filteredFitting(inputs(context, ["Xyvora"], ["Xyvora", "KxmQpLzwRtYv"]), bundledEngine(), reads, withoutScreen);
     expect(sent.cleanup).toEqual(DictationCleanup.variables(null, ["Xyvora"]));
     expect(sent.inputs).toBe(withoutScreen);
     expect(sent.vocabulary).toEqual(["Xyvora"]);
     expect(sent.scanOnly).toEqual([]);
-    // Without inputs to fall back to, the bound fails the dictation, as before.
-    expect(() => filteredFitting(inputs(context), bundledEngine(), [[scanText(context)]])).toThrow(/contextBound/);
-  });
-
-  test("throws any other failure at once, and the bound when nothing fits", () => {
-    const huge = Array.from({ length: 5000 }, (_, i) => `Your verification code is ${100000 + i}.`).join("\n");
-    expect(() => filteredFitting({ cleanup: null, vocabulary: [] }, bundledEngine(), [[huge]])).toThrow(/contextBound/);
   });
 });
 

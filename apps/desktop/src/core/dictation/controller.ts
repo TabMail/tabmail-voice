@@ -804,12 +804,10 @@ export class DictationController extends Observable {
     const client = this.deps.makeTranscriptionClient(settings.backendURL);
     const completions = this.deps.makeCompletionsClient(settings.backendURL);
     // Every read this dictation took text from, read for values to hide and never sent: the screen it waited for and
-    // what the window shows, then the whole window, as the vocabulary reads them. A whole window past the filter's
-    // bound is left out of the scan; a shown read past it sends the dictation without the screen (`filteredFitting`),
-    // never its terms unscanned.
+    // what the window shows, then the whole window, as the vocabulary reads them. Reads past the filter's bound send
+    // the dictation without the screen (`filteredFitting`), never a term of theirs unscanned.
     const shown = [...new Set([context, this.screenRead].filter((read) => read !== null).map(scanText))];
     const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)].filter((text) => !shown.includes(text)) : [];
-    const choices = [[...shown, ...whole], shown].filter((choice, index, all) => index === 0 || choice.length < (all[index - 1]?.length ?? 0));
     const inputs: DictationInputs = {
       cleanup: cleans ? { context, dictionary: cleanupDictionary(settings.dictionary) } : null,
       vocabulary: await this.vocabulary(settings.dictionary, cleans),
@@ -818,7 +816,7 @@ export class DictationController extends Observable {
     // upload with the plain failed line, and nothing goes out unfiltered.
     // A screen past the filter's bound: the dictation goes as one whose read was not done in time, with no screen terms.
     const withoutScreen: DictationInputs = { cleanup: cleans ? { context: null, dictionary: cleanupDictionary(settings.dictionary) } : null, vocabulary: dictationVocabulary(settings.dictionary, [], [], cleans) };
-    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), choices, withoutScreen));
+    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), [...shown, ...whole], withoutScreen));
     // What was filtered: without the screen when it passed the filter's bound.
     const used = sent.inputs;
     const real = { vocabulary: used.vocabulary, ...(used.cleanup ? { cleanup: DictationCleanup.variables(used.cleanup.context, used.cleanup.dictionary) } : {}) };

@@ -80,26 +80,19 @@ export function scanText(screen: ScreenContext | null): string {
 }
 
 /**
- * `filteredDictation` with a fresh exchange on `engine`. The texts the send carries are always filtered; its scan-only
- * texts are the first of `choices` (each a list of them, from all of a dictation's reads down to fewer) that fits the
- * filter's context bound, so a read past the bound does not fail a dictation that worked before the filter. When no
- * choice fits, the dictation goes as `withoutScreen` (its inputs as for a read not done in time: no screen, no screen
- * terms), with nothing to scan. Any other failure throws, as does the bound with no `withoutScreen`. `inputs` in the
- * result is what was filtered: the dictation's other sends (the polish) take the same.
+ * `filteredDictation` with a fresh exchange on `engine`, scanning every read the dictation took text from
+ * (`scanOnly`). When they pass the filter's context bound, the dictation goes as `withoutScreen` (its inputs as for a
+ * read not done in time: no screen, no screen terms), with nothing to scan, rather than failing (ADR-DESK-008,
+ * 2026-12-18): no term from a read is ever sent unscanned. Any other failure throws. `inputs` in the result is what
+ * was filtered: the dictation's other sends (the polish) take the same.
  */
-export function filteredFitting(inputs: DictationInputs, engine: PrivacyEngine, choices: readonly (readonly string[])[], withoutScreen: DictationInputs | null = null): FilteredDictation & { scanOnly: readonly string[]; inputs: DictationInputs } {
-  let failure: unknown = null;
-  for (const scanOnly of choices) {
-    try {
-      return { ...filteredDictation(inputs, new PrivacyExchange(TEXT_READER, engine, [...scanOnly])), scanOnly, inputs };
-    } catch (error) {
-      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
-      log.debug(() => `DictationCleanup: ${scanOnly.length} scan-only read(s) pass the filter's bound; trying with fewer`);
-      failure = error;
-    }
+export function filteredFitting(inputs: DictationInputs, engine: PrivacyEngine, scanOnly: readonly string[], withoutScreen: DictationInputs): FilteredDictation & { scanOnly: readonly string[]; inputs: DictationInputs } {
+  try {
+    return { ...filteredDictation(inputs, new PrivacyExchange(TEXT_READER, engine, [...scanOnly])), scanOnly, inputs };
+  } catch (error) {
+    if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
+    log.debug(() => `DictationCleanup: ${scanOnly.length} read(s) pass the filter's bound; sending the dictation without the screen`);
   }
-  if (withoutScreen === null) throw failure ?? new PrivacyFilterError("contextBound");
-  log.debug("DictationCleanup: the screen passes the filter's bound; sending the dictation without it");
   return { ...filteredDictation(withoutScreen, new PrivacyExchange(TEXT_READER, engine, [])), scanOnly: [], inputs: withoutScreen };
 }
 

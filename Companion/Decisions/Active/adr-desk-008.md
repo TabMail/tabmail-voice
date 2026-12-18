@@ -209,20 +209,23 @@ copy with a fresh context and restores its reply; a reply it cannot restore leav
 pasted. A filter failure fails the upload with the plain failed line, and nothing is sent. The filter reads
 each read whole, as the helper returned it (2026-12-18 amendment below), and what is sent is cut from the
 filtered text around the caret the cleanup places, so a value across the cleanup's limit goes as a placeholder
-kept or dropped whole; what a dictation sends is always filtered, and its scan-only reads are scanned within
-the filter's bound, the shown read before the whole window. A screen read is filtered as
+kept or dropped whole; what a dictation sends is always filtered, and every read it took text from is scanned with
+it, or none is and the dictation goes without the screen. A screen read is filtered as
 the helper returns it: the agent's first message also takes the finished whole-window read as scan-only. The
 client protocol moves to 2.0.0 with it. Code: `cleanupPrivacy.ts`.
 
 > **Amended (2026-12-18, owner): filtered whole, then cut.** The screen and every scan-only read are filtered whole,
 > as the helper read them, not a window around the caret, so a value is found with its cue wherever the cue lies on
 > the screen; the cleanup's 4,000 units on each side of the caret are then cut from the filtered text, never through a
-> placeholder. A screen holding more values than the filter's bound sends that dictation with no screen context and no
-> screen terms, as one whose read was not done in time (owner-approved; before, a full screen could never pass the
+> placeholder. Reads holding more values than the filter's bound (the shown screen or the whole window) send that
+> dictation with no screen context and no screen terms, as one whose read was not done in time, since a term of a
+> read never goes unscanned (owner-approved; before, a full screen could never pass the
 > bound, as only a window was read). Under the same ruling, an agent request whose whole-window scan read passes the
 > bound is filtered without that scan read rather than refused. The filter runs at send, in the dictation's one call,
 > so a value found in any of its texts is hidden in all; its cost grows with the screen, about 1 ms per 1,000 units on
-> an Apple-silicon Mac (4-15 ms for a typical read of 4,000-13,000 characters, about 1 s for a full 1 MiB read). Moving
+> an Apple-silicon Mac (4-15 ms for a typical read of 4,000-13,000 characters, about 1 s for each pass over a full
+> 1 MiB read; a dictation passes its screen more than once: the sent copy and the scan copy, a polish, and on a
+> screen past the bound the failed pass before the one without it). Moving
 > it off the main thread was weighed and left out: a worker for the rare full read, and filtering earlier in a call of
 > its own would split that one call.
 > Where the helper itself cut a read (its window budget, a field's cap, a rich editor's caret-side cap), the edge
