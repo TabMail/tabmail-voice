@@ -7,6 +7,7 @@ import { DictationCleanup } from "../../../src/core/dictation/cleanup.js";
 import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText, screenTextWithoutCutEdges } from "../../../src/core/dictation/cleanupPrivacy.js";
 import * as config from "../../../src/core/config.js";
 import { bundledEngine } from "../../../src/core/privacyFilter/loop.js";
+import { PrivacyFilterContext } from "../../../src/core/privacyFilter/module/privacyFilter/context.js";
 import { PrivacyFilterError, unheldEndLookAhead } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import { PrivacyExchange, TEXT_READER } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderText } from "../../../src/core/privacyFilter/module/privacyFilter/placeholder.js";
@@ -584,7 +585,8 @@ describe("screenTextWithoutCutEdges", () => {
   const VALUE = "K7#X".repeat(10).slice(0, 39) + "Q";
   const REACH = config.cleanupCutEdgeLookAheads * LOOK_AHEAD;
   const pad = "v".repeat(REACH);
-  const banded = (context: ScreenContext) => screenTextWithoutCutEdges(context, bundledEngine());
+  const known = (scanOnly: readonly string[] = [], context = new PrivacyFilterContext(bundledEngine().config)) => ({ engine: bundledEngine(), context, scanOnly });
+  const banded = (context: ScreenContext) => screenTextWithoutCutEdges(context, known());
 
   /** A read with no cut goes as the helper rendered it, markers and all. */
   test("a read with no cut is unchanged", () => {
@@ -609,6 +611,23 @@ describe("screenTextWithoutCutEdges", () => {
     const text = banded(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }));
     expect(text).not.toMatch(/482|193/);
     expect(text).toContain(" after\n» note ‸ end");
+  });
+
+  /** A band never splits a value the request's filter would hide whole though the render does not cue it: one its
+   * scan-only texts cue, or one its context already holds from an earlier turn, goes in no part across the reach's end;
+   * the text after it stays. */
+  test.each<[string, () => ReturnType<typeof known>]>([
+    ["cued in a scan-only text", () => known([`Your verification code is ${CODE}.`])],
+    ["held in the context", () => {
+      const context = new PrivacyFilterContext(bundledEngine().config);
+      bundledEngine().filter.filterTexts([`Your verification code is ${CODE}.`], context, { scanOnly: [] });
+      return known([], context);
+    }],
+  ])("a value %s across the reach's end is left out whole", (_, request) => {
+    const renderedText = `${"w".repeat(REACH - 3)} ${CODE} tail\n» note ‸ end`;
+    const text = screenTextWithoutCutEdges(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }), request());
+    expect(text).not.toMatch(/482|193/);
+    expect(text).toContain(" tail\n» note ‸ end");
   });
 
   /** A band is placed in the text without the markers: a start cut after a marker leaves out exactly the reach from

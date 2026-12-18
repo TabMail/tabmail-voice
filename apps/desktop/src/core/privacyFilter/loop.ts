@@ -202,6 +202,12 @@ export class PrivacyToolLoop {
     return sent;
   }
 
+  /** What this request's filter reads beside what it sends, with `scanOnly`: a text cut before it is filtered (agent
+   * mode's screen bands) is widened out of every value the request would hide whole. */
+  known(scanOnly: readonly string[]): { engine: PrivacyEngine; context: PrivacyFilterContext; scanOnly: readonly string[] } {
+    return { engine: this.scope.engine, context: this.context, scanOnly };
+  }
+
   private newChain(parts: { text: string }[], scanOnly: readonly string[]): PrivacyFilterChain {
     // The copied JavaScript's default `scanOnly = []` reads as `never[]` to TypeScript.
     return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { scanOnly: [...scanOnly] as never[] });

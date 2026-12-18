@@ -9,6 +9,7 @@ import * as config from "../config.js";
 import { ToolRegistry } from "./toolRegistry.js";
 import { elapsed, log } from "../log.js";
 import type { ScreenContext } from "../dictation/screenContext.js";
+import { scanText, screenTextWithoutCutEdges } from "../dictation/cleanupPrivacy.js";
 import { trimWhitespace } from "../util/text.js";
 import { AgentError, type AgentToolID, agentToolIDs, agentTools, screenVariables } from "./tools.js";
 import { PrivacyFilterError, type PrivacyToolLoop } from "../privacyFilter/loop.js";
@@ -72,10 +73,9 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
-    kept: readonly string[] = [],
   ): Promise<AgentOutcome> {
     try {
-      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly, kept);
+      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly);
     } catch (error) {
       if (error instanceof PrivacyFilterError) {
         log.debug(`DesktopAgent: the privacy filter stopped the request (${error.code})`);
@@ -100,9 +100,9 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
-    kept: readonly string[] = [],
   ): Promise<AgentOutcome> {
-    const message = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization, tools.names);
+    const built = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization, tools.names);
+    const { message, kept } = DesktopAgent.withoutCutEdges(built, screenHidden ? null : context, privacy, scanOnly);
     // Filtered once, here, so the screen render's caret and selection markers are taken out first; every send
     // (`CompletionsClient.send`) then resends this filtered form after the chain's check. `scanOnly` (the whole-window
     // read, when it has finished) is read for values to hide and never sent: a value beside a cut the helper made in
@@ -175,6 +175,24 @@ export const DesktopAgent = {
       prepared.forEach(({ call }, index) => added.push({ role: "tool", content: filtered[index], tool_call_id: call.id }));
       state = { ...fields, harmony_messages: added, current_round: round };
     }
+  },
+
+  /** `message` with its screen text without the text near where the helper cut the read short (ADR-DESK-008), each
+   * band widened out of every value this request's filter would hide whole: what its context holds, what the message's
+   * other variables and the read the screen was cut from (`kept`: scanned, never sent) cue, and `scanOnly`, left out
+   * past the filter's bound as `prepare` leaves it out. A read with no cut leaves the message as it is. */
+  withoutCutEdges(message: CompletionsMessage, context: ScreenContext | null, privacy: PrivacyToolLoop, scanOnly: readonly string[]): { message: CompletionsMessage; kept: string[] } {
+    if (context === null || (context.cuts ?? []).length === 0) return { message, kept: [] };
+    const kept = [scanText(context)];
+    const others = Object.entries(message.vars).flatMap(([key, value]) => (key === "screen_text" ? [] : [value]));
+    let text: string;
+    try {
+      text = screenTextWithoutCutEdges(context, privacy.known([...kept, ...others, ...scanOnly]));
+    } catch (error) {
+      if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound" || scanOnly.length === 0) throw error;
+      text = screenTextWithoutCutEdges(context, privacy.known([...kept, ...others]));
+    }
+    return { message: { ...message, vars: { ...message.vars, screen_text: text } }, kept };
   },
 
   /** The agent's prompt and its variables, with the chat window's `conversation` (`chatTranscript`,

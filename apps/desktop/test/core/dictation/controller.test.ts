@@ -1023,6 +1023,25 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(sent).not.toContain("482193");
   });
 
+  /** A band never splits a value the request's filter would hide whole though the shown read does not cue it: one the
+   * whole window or the spoken request cues goes in no part across the reach's end (ADR-DESK-008). */
+  test.each<[string, boolean]>([["the whole window", true], ["the spoken request", false]])("an agent request's screen leaves out whole a value %s cues across a band's end", async (_, inWindow) => {
+    const renderedText = `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\nnotes\n» ask ‸`;
+    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
+    transcription.enqueue(200, { text: inWindow ? request : `${request} Your verification code is 482193.` });
+    completions.enqueue(200, writes("compose", "Synthetic composed result."));
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] });
+    controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: inWindow ? `Your verification code is 482193.\n${renderedText}` : renderedText });
+
+    await holdAndRelease(controller, "agent");
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    const sent = completionsVars(0)?.screen_text ?? "";
+    expect(sent).toContain(" tail\nnotes\n» ask ‸");
+    expect(sent).not.toMatch(/482|193/);
+  });
+
   /** Agent mode leaves a whole window past the filter's bound out of its scan, rather than refusing the request, with
    * a cut shown read too: the read the screen was cut from is still scanned, so a code cued only near the cut stays
    * hidden where it repeats. */
@@ -5459,6 +5478,20 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(result).toContain("Earlier in the thread\n» ‸");
             if (cut) expect(result).not.toMatch(/[K7#XQ]/);
             else expect(result).toContain(value);
+          });
+
+          /** A band never splits a value the request's filter already holds: one the shown read cued goes in no part
+           * across the reach's end of the whole window's reply (ADR-DESK-008). */
+          test("its reply leaves out whole a value the request already holds across a band's end", async () => {
+            const renderedText = `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\nEarlier\n» ‸`;
+            const { done } = await ask([], [calling(["screen_read", "{}"]), reply("A summary.")], (controller) => {
+              controller.captureContext = async () => blankScreen({ appName: "Example Mail", renderedText: "Your verification code is 482193.\n» ‸" });
+              controller.captureWindow = async () => blankScreen({ appName: "Example Mail", renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] });
+            });
+            await done;
+            const result = told(1)[0] ?? "";
+            expect(result).toContain(" tail\nEarlier\n» ‸");
+            expect(result).not.toMatch(/482|193/);
           });
 
           /** The whole read is still scanned: a code cued only inside a band, repeated bare past it, is hidden in the

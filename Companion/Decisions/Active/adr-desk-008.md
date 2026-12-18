@@ -242,8 +242,9 @@ client protocol moves to 2.0.0 with it. Code: `cleanupPrivacy.ts`.
 > still scanned; only what is sent loses the band. A terminal's read is never cut, so it has none. A read with a cut
 > pays the filter's protected-ranges pass a selection already paid (about 1 s on a full 1 MiB read, which always
 > carries a window cut). Agent mode's screen (its message's screen text and `screen_read`'s reply) leaves out the same
-> bands the same way, its caret and selection markers kept, each band widened out of the values the filter keeps whole in
-> the render. The read it was cut from is still scanned whole and never sent (kept even when a whole window past the
+> bands the same way, its caret and selection markers kept, each band widened out of every value the request's filter
+> would hide whole (what its context holds from earlier turns, and what the message's other variables, the read and the
+> whole window cue; the whole window left out past the filter's bound). The read it was cut from is still scanned whole and never sent (kept even when a whole window past the
 > filter's bound is left out of the scan), so a value cued only inside a band is hidden where the screen repeats it.
 
 > **Amended (2026-12-18): the look-ahead is read, never sent.** On a side where the read was cut, the screen text
