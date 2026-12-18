@@ -271,7 +271,6 @@ export class FakeScriptRunner implements ScriptRunner {
 /** The settings a request gives its tools, as a request started with Settings untouched would. */
 export const toolSettings: ToolSettings = { eventDuration: config.eventDurationDefault };
 
-/** A tool loop on a new chat's context, as an agent request filters in. */
 /** Whether `digits` pass the Luhn check: a run of 13 to 19 of them is then a card number to the privacy filter, which a
  * millisecond timestamp of today (13 digits) is about one time in ten. */
 export function passesLuhn(digits: string): boolean {
@@ -281,6 +280,7 @@ export function passesLuhn(digits: string): boolean {
   }, 0) % 10 === 0;
 }
 
+/** A tool loop on a new chat's context, as an agent request filters in. */
 export function chatLoop(): PrivacyToolLoop {
   return new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
 }

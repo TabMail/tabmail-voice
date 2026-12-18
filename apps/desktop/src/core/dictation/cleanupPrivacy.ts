@@ -180,8 +180,14 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
     let screenText = "";
     if (screen !== null) {
       const text = filtered(4);
-      const caret = result.offsets[4]?.filteredOffset(screen.caret) ?? text.length;
-      screenText = within(text.slice(0, caret), config.cleanupContextBefore, true) + caretMarker + within(text.slice(caret), config.cleanupContextAfter);
+      const moved = (offset: number, otherwise: number) => result.offsets[4]?.filteredOffset(offset) ?? otherwise;
+      const caret = moved(screen.caret, text.length);
+      // Only the cleanup's own reach around the caret is sent; the look-ahead `sendable` read past it is read, never
+      // sent, however much the values in between shrink as placeholders. A value the reach's edge falls in goes after
+      // its placeholder before the caret (dropped whole) and to its end after it (kept whole).
+      const start = moved(Math.max(0, screen.caret - config.cleanupContextBefore), 0);
+      const end = moved(Math.min(screen.text.length, screen.caret + config.cleanupContextAfter), text.length);
+      screenText = within(text.slice(start, caret), config.cleanupContextBefore, true) + caretMarker + within(text.slice(caret, end), config.cleanupContextAfter);
     }
     cleanup = {
       app_name: within(filtered(0)),

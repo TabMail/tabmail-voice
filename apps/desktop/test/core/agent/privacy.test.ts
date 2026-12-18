@@ -148,7 +148,9 @@ describe("the agent's privacy filter", () => {
     expect(completions.requests).toHaveLength(2);
     expect(wire(completions)).not.toContain(card);
     expect(wire(completions)).not.toContain(card.replaceAll(" ", ""));
-    expect(wire(completions)).not.toContain("1111");
+    // No group of it either, in what the requests carry (the request's own clock field, `client_timestamp_ms`, is left out).
+    const carried = completions.requests.map((_, i) => JSON.stringify([completions.message(i), completions.body(i).conversation_state])).join("\n");
+    expect(carried).not.toContain("1111");
     expect(JSON.stringify(completions.message(0))).toContain(`Pay with ${tag} please.`);
     expect(wire(completions)).toContain(`Billing card ${tag}`);
     // Control: digits that are no card go as written.

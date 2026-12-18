@@ -224,6 +224,40 @@ describe("filteredDictation", () => {
     expect(text).toContain("aaaa");
   });
 
+  /** The look-ahead is read, never sent: values between the caret and the edge of what the filter reads can shrink to
+   * placeholders far shorter than they were, and the text sent then still ends at the cleanup's own limit, not at the
+   * edge, where a card number of several groups is cut into digits that are no card. */
+  test.each([
+    ["before the caret", "before"],
+    ["after the caret", "after"],
+  ] as const)("a card number across the edge of what the filter reads is not sent in part %s, however much the values near the caret shrink", (_, side) => {
+    const card = "4111 1111 1111 1111";
+    const link = `https://example.com/reset?token=${"a1B2".repeat(170)}`;
+    // From the caret to the read's edge, which falls one unit into the card's group nearest the caret, as `sendable` cuts.
+    const reach = (side === "before" ? config.cleanupContextBefore : config.cleanupContextAfter) + LOOK_AHEAD;
+    const sent = (withLink: boolean) => {
+      const near = withLink ? ` ${link} ` : ` ${"w".repeat(link.length)} `;
+      // The edge lands one unit into the group: past the card's first unit before the caret, at its last group's second
+      // unit after it.
+      const filler = "v".repeat(reach - (side === "before" ? card.length - 1 : card.length - 3) - near.length - 1);
+      // The link sits next to the caret, inside what the cleanup sends, and the filler runs out to the card.
+      const between = side === "before" ? ` ${filler}${near}` : `${near}${filler} `;
+      const renderedText = side === "before" ? `» Paid. ${card}${between}‸ end` : `» Start ‸${between}${card} paid.`;
+      const plain = renderedText.replace("‸", "");
+      const at = renderedText.indexOf("‸");
+      const edge = side === "before" ? at - reach : at + reach;
+      const group = side === "before" ? plain.indexOf(card) : plain.indexOf(card) + card.length - 4;
+      expect(edge > group && edge < group + 4, "the read's edge falls in the card's group nearest the caret").toBe(true);
+      return filteredDictation(inputs(screen({ renderedText })), exchange()).cleanup?.screen_text ?? "";
+    };
+    const text = sent(true);
+    expect(text).toContain("[LINK_");
+    expect(text).not.toMatch(/1111|4111/);
+    // Control: with nothing near the caret to shrink, the same screen sends no digit of the card either.
+    expect(sent(false)).not.toMatch(/1111|4111/);
+    expect(sent(false)).toContain("vvvv");
+  });
+
   test("a value the before cut falls in is dropped whole, not sent in part", () => {
     // The cleanup's limit falls two digits into the code: "2193" would be left without its cue.
     const text = filteredDictation(inputs(screen({ renderedText: `» ${CUED.slice(0, -1)} ${"a".repeat(config.cleanupContextBefore - 5)}‸` })), exchange()).cleanup?.screen_text ?? "";
