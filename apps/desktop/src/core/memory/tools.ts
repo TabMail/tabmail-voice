@@ -109,8 +109,10 @@ export class MemoryTools {
   }
 
   private async read(args: Record<string, unknown>): Promise<unknown> {
-    const timestamp = args.timestamp;
-    if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || timestamp === 0) {
+    // Text counts too: a listed timestamp that looks like a card number reaches the model as a placeholder, and the
+    // model's call gets its digits back as a string (as iOS's MemoryReadTool reads it).
+    const timestamp = positive(args.timestamp);
+    if (timestamp === null) {
       log.error(`MemoryTools: ${config.memoryReadTool} called without a timestamp`);
       return { error: `Invalid or missing timestamp. Use a timestamp value from ${config.memorySearchTool} results.` };
     }

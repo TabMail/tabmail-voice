@@ -9,7 +9,8 @@ import { MemoryError, memoryDate, memoryRow } from "../../../src/core/memory/sto
 import { MemoryTools } from "../../../src/core/memory/tools.js";
 import { HelperError } from "../../../src/main/native/helperClient.js";
 import { FakeMemory } from "../../support/fakeMemory.js";
-import { roundOutput, testRecorder } from "../../support/stubs.js";
+import type { PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+import { chatLoop, passesLuhn, roundOutput, testRecorder } from "../../support/stubs.js";
 
 const minute = 60 * 1_000;
 const day = 24 * 60 * minute;
@@ -33,11 +34,19 @@ describe("MemoryTools", () => {
   /** The numbers of the results a page lists. */
   const listed = (results: unknown) => [...String(results).matchAll(/^(\d+)\. \[timestamp: /gm)].map((m) => Number(m[1]));
 
+  /** The chain that filtered the last answer `run` gave. */
+  let modelLoop: PrivacyToolLoop;
+
   /** The tool's answer as the model reads it: its round, with what it recorded, filtered as the agent loop does. */
   async function run(name: string, args: Record<string, unknown>): Promise<unknown> {
     const recorder = testRecorder();
-    return JSON.parse(roundOutput(await tools.run(name, args, recorder), recorder)) as unknown;
+    modelLoop = chatLoop();
+    return JSON.parse(roundOutput(await tools.run(name, args, recorder), recorder, modelLoop)) as unknown;
   }
+
+  /** The timestamps a listing gives, as the model passes them back: a timestamp the filter hid (one that passes as a
+   * card number) is a placeholder there, which the model's next call gets back restored. */
+  const timestamps = (results: string) => [...modelLoop.restoredReply(results).matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]));
 
   beforeEach(() => {
     memory = new FakeMemory();
@@ -57,7 +66,7 @@ describe("MemoryTools", () => {
         expect(result.page).toBe(page);
         expect(listed(result.results)).toEqual(Array.from({ length: listed(result.results).length }, (_, i) => (page - 1) * config.memorySearchPageSize + i + 1));
         requests.push(...[...result.results.matchAll(/^\[USER\]: (.+)$/gm)].map((m) => m[1]!));
-        stamps.push(...[...result.results.matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1])));
+        stamps.push(...timestamps(result.results));
         if (result.comment === undefined) return { requests, stamps, last: result };
         expect(result.comment).toBe(`There are more pages of results. To get the next page, call this tool again with page_index: ${page + 1}`);
         expect(listed(result.results)).toHaveLength(config.memorySearchPageSize);
@@ -157,7 +166,7 @@ describe("MemoryTools", () => {
       const newestFirst = [...memory.rows].sort((x, y) => y.dateMs - x.dateMs);
       const second = (await run(config.memorySearchTool, { page_index: 2 })) as { results: string; page: number };
       expect(second.page).toBe(2);
-      expect([...second.results.matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]))).toEqual(
+      expect(timestamps(second.results)).toEqual(
         newestFirst.slice(config.memorySearchPageSize, config.memorySearchPageSize * 2).map((row) => row.dateMs),
       );
       expect(await run(config.memorySearchTool, { page_index: 99 })).toMatchObject({ page: 3, totalPages: 3, totalItems: newestFirst.length });
@@ -191,7 +200,7 @@ describe("MemoryTools", () => {
       const far = (await run(config.memorySearchTool, { page_index: 1e9 })) as Record<string, unknown> & { results: string };
       expect(far).toMatchObject({ page: pages, totalPages: pages, totalItems: max });
       expect(far.comment).toBeUndefined();
-      expect([...far.results.matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]))).toEqual(newestFirst.slice(max - config.memorySearchPageSize, max));
+      expect(timestamps(far.results)).toEqual(newestFirst.slice(max - config.memorySearchPageSize, max));
       expect(memory.searches.length).toBeLessThanOrEqual(max / config.memoryListFetchRows + 1);
       expectSmallRequests();
     });
@@ -224,7 +233,7 @@ describe("MemoryTools", () => {
       const stamps: number[] = [];
       for (const page of [1, 2, 3]) {
         const result = (await run(config.memorySearchTool, { page_index: page })) as { results: string };
-        stamps.push(...[...result.results.matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1])));
+        stamps.push(...timestamps(result.results));
       }
       expect(stamps).toEqual(newestFirst);
     });
@@ -382,7 +391,8 @@ describe("MemoryTools", () => {
       keep(1, "travel");
       const result = await run(config.memorySearchTool, { query: "budget" });
       const [newest, older] = memory.rows.filter((row) => row.content.includes("budget"));
-      expect(result).toEqual({
+      // A timestamp that passes as a card number reaches the model hidden; the model's call gets it back restored.
+      expect({ ...(result as object), results: modelLoop.restoredReply((result as { results: string }).results) }).toEqual({
         results: [
           `1. [timestamp: ${newest?.dateMs}] ${memoryDate(newest?.dateMs ?? 0)}\n${newest?.content}`,
           `2. [timestamp: ${older?.dateMs}] ${memoryDate(older?.dateMs ?? 0)}\n${older?.content}`,
@@ -411,7 +421,7 @@ describe("MemoryTools", () => {
         { memId: "turn:plain", content, snippet: "", dateMs: now - 2 * day },
       ]);
       const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
-      expect(result.results).toBe(
+      expect(modelLoop.restoredReply(result.results)).toBe(
         [
           `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n…the launch is on Friday`,
           `2. [timestamp: ${now - 2 * day}] ${memoryDate(now - 2 * day)}\n${content.slice(0, config.memorySearchPreviewLength)}`,
@@ -468,7 +478,7 @@ describe("MemoryTools", () => {
       const content = "[USER]: when is it?\n\n[AGENT]: the launch is on Friday";
       vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:old", content, snippet: "…the [launch] is on Friday", dateMs: now - day }]);
       const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
-      expect(result.results).toBe(`1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${sources.notes.excerptWithheld}`);
+      expect(modelLoop.restoredReply(result.results)).toBe(`1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${sources.notes.excerptWithheld}`);
     });
 
     /** The filter reads each whole exchange: a code the preview's cut runs through, whose cue is in the preview, and a
@@ -491,7 +501,9 @@ describe("MemoryTools", () => {
         memory.rows.map((row) => ({ memId: row.memId, content: row.content, snippet: "", dateMs: row.dateMs })),
       );
       const result = (await run(config.memorySearchTool, { query })) as { results: string };
-      for (const part of ["482", "193", "token=", "Zq7"]) expect(result.results).not.toContain(part);
+      // Each row's listed timestamp is left out of the check: its digits follow the clock.
+      const shown = result.results.replace(/\[timestamp: [^\n]*\]/gu, "");
+      for (const part of ["482", "193", "token=", "Zq7"]) expect(shown).not.toContain(part);
       expect(result.results).toContain(`${plain.slice(0, length)}`);
     });
 
@@ -533,7 +545,7 @@ describe("MemoryTools", () => {
         { memId: "turn:short", content: "[USER]: a short one", snippet: "", dateMs: now - 2 * day },
       ]);
       const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
-      expect(result.results).toBe(
+      expect(modelLoop.restoredReply(result.results)).toBe(
         [
           `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${sources.notes.excerptWithheld}`,
           `2. [timestamp: ${now - 2 * day}] ${memoryDate(now - 2 * day)}\n[USER]: a short one`,
@@ -633,7 +645,7 @@ describe("MemoryTools", () => {
   });
 
   describe(config.memoryReadTool, () => {
-    test.each([[{}], [{ timestamp: 0 }], [{ timestamp: "123" }], [{ timestamp: Number.NaN }]])("needs a timestamp (%o)", async (args) => {
+    test.each([[{}], [{ timestamp: 0 }], [{ timestamp: -5 }], [{ timestamp: "" }], [{ timestamp: "soon" }], [{ timestamp: "0" }], [{ timestamp: Number.NaN }]])("needs a timestamp (%o)", async (args) => {
       expect(await run(config.memoryReadTool, args)).toEqual({
         error: `Invalid or missing timestamp. Use a timestamp value from ${config.memorySearchTool} results.`,
       });
@@ -649,6 +661,33 @@ describe("MemoryTools", () => {
           `--- Conversation from ${memoryDate(at + 9 * minute)} ---\n[USER]: near after\n\n[AGENT]: a`,
         ].join("\n\n"),
       );
+    });
+
+    test("reads a timestamp given as its digits in text, as a number", async () => {
+      const at = now - day;
+      memory.rows.push(memoryRow("near", "a", at + minute, "1"));
+      expect(await run(config.memoryReadTool, { timestamp: String(at) })).toBe(await run(config.memoryReadTool, { timestamp: at }));
+      expect(await run(config.memoryReadTool, { timestamp: String(at) })).toContain("[USER]: near");
+    });
+
+    /** A listed timestamp of 13 digits that passes the Luhn check is a card number to the filter: the model sees a
+     * placeholder, writes it in its call as text, and the call's restored argument is the timestamp's digits. */
+    test("reads an exchange whose listed timestamp the filter hid, through the model's call restored", async () => {
+      let at = now - day;
+      while (!passesLuhn(String(at))) at -= 1;
+      expect(String(at)).toHaveLength(13);
+      memory.rows.push(memoryRow("card-shaped moment", "a", at, "1"));
+
+      const listing = (await run(config.memorySearchTool, {})) as { results: string };
+      expect(listing.results).not.toContain(String(at));
+      const placeholder = /\[timestamp: (\[CARD_[^\]\s]+\])\]/.exec(listing.results)?.[1];
+      expect(placeholder).toBeDefined();
+      const prepared = modelLoop.preparedCall({ id: "call-0", function: { name: config.memoryReadTool, arguments: JSON.stringify({ timestamp: placeholder }) } });
+      if (!("call" in prepared)) throw new Error(`the call was refused: ${prepared.code}`);
+      const args = JSON.parse(prepared.call.function.arguments) as Record<string, unknown>;
+      expect(args).toEqual({ timestamp: String(at) });
+
+      expect(await run(config.memoryReadTool, args)).toContain("[USER]: card-shaped moment");
     });
 
     test("takes a wider window when asked, as a number or as text", async () => {

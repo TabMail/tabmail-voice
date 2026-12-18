@@ -271,6 +271,15 @@ export class FakeScriptRunner implements ScriptRunner {
 /** The settings a request gives its tools, as a request started with Settings untouched would. */
 export const toolSettings: ToolSettings = { eventDuration: config.eventDurationDefault };
 
+/** Whether `digits` pass the Luhn check: a run of 13 to 19 of them is then a card number to the privacy filter, which a
+ * millisecond timestamp of today (13 digits) is about one time in ten. */
+export function passesLuhn(digits: string): boolean {
+  return [...digits].reverse().reduce((sum, digit, index) => {
+    const value = Number(digit) * (index % 2 === 1 ? 2 : 1);
+    return sum + (value > 9 ? value - 9 : value);
+  }, 0) % 10 === 0;
+}
+
 /** A tool loop on a new chat's context, as an agent request filters in. */
 export function chatLoop(): PrivacyToolLoop {
   return new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
@@ -287,9 +296,9 @@ export function testRecorder(): PrivacyToolRound {
 }
 
 /** A tool's `output` as the model reads it: its round, recorded on `recorder`, filtered in one call as the agent
- * loop filters it, so each cut or excerpt it recorded is resolved and filtered with the text it came from. */
-export function roundOutput(output: string, recorder: PrivacyToolRound): string {
-  const loop = chatLoop();
+ * loop filters it, so each cut or excerpt it recorded is resolved and filtered with the text it came from. `loop` is
+ * the chain that filters it, kept by a caller that restores what the model sends back. */
+export function roundOutput(output: string, recorder: PrivacyToolRound, loop = chatLoop()): string {
   loop.prepare({ role: "system", content: "", vars: { request: "" } });
   return loop.round([output], recorder)[0] ?? "";
 }

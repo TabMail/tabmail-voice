@@ -356,3 +356,8 @@ completed on open rather than failing every write (TabMail/tabmail-native-fts#84
 #95, a test) changes nothing Voice asks for. The requests Voice sends and the replies it reads keep
 their shape, `readSources` is not used (the reply already carries each exchange whole), and the
 schema version is unchanged, so nothing is indexed again.
+
+> **Amended (2026-12-18): `memory_read` takes its timestamp as text too.** A listing's millisecond timestamp is 13
+> digits, and about one in ten passes the Luhn check, so the privacy filter hides it as a card number: the model sees a
+> placeholder, and its call gets the digits back as a string. `memory_read` reads the timestamp with the same
+> number-or-text helper as its other arguments, as iOS's `MemoryReadTool` does; the add-on takes the same change.

@@ -11,7 +11,7 @@ import { MemoryPage } from "../../../src/core/memory/page.js";
 import { MemoryError, memoryRow } from "../../../src/core/memory/store.js";
 import { MemoryTools } from "../../../src/core/memory/tools.js";
 import { MemoryHelper, type MemoryHelperOptions, memoryFolders } from "../../../src/main/native/memoryHelper.js";
-import { roundOutput, testRecorder } from "../../support/stubs.js";
+import { chatLoop, roundOutput, testRecorder } from "../../support/stubs.js";
 
 const fake = join(__dirname, "../../support/fakeMemoryHelper.mjs");
 const day = 24 * 60 * 60 * 1_000;
@@ -113,9 +113,11 @@ describe("MemoryHelper", () => {
     const rows = [0, 1, 2, 3].map((i) => memoryRow(`question ${i}`, `answer ${i}`, now - (4 - i) * day, String(i)));
     await memory.index(rows, 1 << 30);
     const recorder = testRecorder();
-    const result = JSON.parse(roundOutput(await new MemoryTools(memory).run("memory_search", dates(now), recorder), recorder)) as { results: string; totalItems: number };
+    const loop = chatLoop();
+    const result = JSON.parse(roundOutput(await new MemoryTools(memory).run("memory_search", dates(now), recorder), recorder, loop)) as { results: string; totalItems: number };
     expect(result.totalItems).toBe(expected.length);
-    const shown = [...result.results.matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]));
+    // Read as the model's calls get them back: a timestamp that passes as a card number reaches the model hidden.
+    const shown = [...loop.restoredReply(result.results).matchAll(/\[timestamp: (\d+)\]/g)].map((m) => Number(m[1]));
     expect(shown).toEqual(expected.map((memId) => rows.find((row) => row.memId === memId)?.dateMs));
     // The stored exchanges are all still there.
     expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["turn:3", "turn:2", "turn:1", "turn:0"]);
