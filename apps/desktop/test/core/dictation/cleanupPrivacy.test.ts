@@ -10,7 +10,7 @@ import { bundledEngine } from "../../../src/core/privacyFilter/loop.js";
 import { PrivacyFilterError, unheldEndLookAhead } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import { PrivacyExchange, TEXT_READER } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderText } from "../../../src/core/privacyFilter/module/privacyFilter/placeholder.js";
-import type { ScreenContext } from "../../../src/core/dictation/screenContext.js";
+import type { ScreenContext, ScreenCut } from "../../../src/core/dictation/screenContext.js";
 import { screen } from "../../support/screens.js";
 
 const CODE = "482193";
@@ -432,6 +432,71 @@ describe("filteredDictation", () => {
     const near = sent(false);
     expect(near).toContain("[…]");
     expect(near).not.toMatch(/[K7#XQ]/);
+  });
+});
+
+describe("the helper's cut edges", () => {
+  /** A value of characters nothing else on screen holds, with no cue the filter could see: as a cut leaves it. */
+  const VALUE = "K7#X".repeat(10).slice(0, 39) + "Q";
+  const REACH = config.cleanupCutEdgeLookAheads * LOOK_AHEAD;
+  const sent = (context: ScreenContext): string => filteredDictation(inputs(context), exchange([scanText(context)])).cleanup?.screen_text ?? "";
+  /** Text as long as the reach, between a value at a cut edge and the caret, so the caret's text lies past it. */
+  const pad = "v".repeat(REACH);
+
+  /** Where the helper's own limits cut its read, a value beside the edge may have lost its cue (before a start) or its
+   * end (before an end) to the cut, so the filter cannot know it: the text within the reach of each edge is never
+   * sent. Without the cut reported, the same value goes (the control: the filter alone cannot find it). */
+  test.each<[string, (value: string) => { renderedText: string; cuts: ScreenCut[] }]>([
+    ["a window that starts at a cut", (value) => ({ renderedText: `${value} ${pad}\n» note ‸ end`, cuts: [{ at: 0, side: "start", kind: "window" }] })],
+    ["a field cut at its end, after the caret", (value) => {
+      const renderedText = `» note ‸ ${pad} ${value}`;
+      return { renderedText, cuts: [{ at: renderedText.length, side: "end", kind: "field" }] };
+    }],
+    ["a field's hidden middle on a row", (value) => {
+      const renderedText = `» note ‸ ${pad} ${value} tail`;
+      const at = renderedText.indexOf(value) + 20;
+      return { renderedText, cuts: [{ at, side: "end", kind: "field" }, { at, side: "start", kind: "field" }] };
+    }],
+    ["a caret window cut on both sides", (value) => {
+      const renderedText = `» ${value} ${pad} note ‸ ${pad} ${value}`;
+      return { renderedText, cuts: [{ at: 2, side: "start", kind: "caretSide" }, { at: renderedText.length, side: "end", kind: "caretSide" }] };
+    }],
+  ])("a value within the reach of %s is not sent", (_, shape) => {
+    const { renderedText, cuts } = shape(VALUE);
+    expect(sent(screen({ renderedText }))).toContain("Q");
+    const text = sent(screen({ renderedText, cuts }));
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toContain("note ‸");
+  });
+
+  /** The reach is measured on the screen as the cleanup places it: a selection's markers taken out before a cut do not
+   * move its reach off the value. */
+  test("the reach follows the cut past a selection's markers", () => {
+    const renderedText = `» note ‸hi‸ ${pad} ${VALUE}`;
+    const text = sent(screen({ renderedText, selectedText: "hi", cuts: [{ at: renderedText.length, side: "end", kind: "field" }] }));
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toContain("note ‸");
+  });
+
+  /** A field added after the screen, its far ends cut at the caret's side limit (`caretCuts`): the reach of each cut end
+   * is left out, measured in the field's own text, its line prefixes aside. */
+  test.each<[string, { before: boolean; after: boolean }, (value: string) => Partial<ScreenContext>]>([
+    ["before", { before: true, after: false }, (value) => ({ textBeforeCaret: `${value}\n${pad}\nnote `, textAfterCaret: " end" })],
+    ["after", { before: false, after: true }, (value) => ({ textBeforeCaret: "note ", textAfterCaret: ` end\n${pad}\n${value}` })],
+  ])("a field added after the screen leaves out the reach of its cut end (%s)", (_, caretCuts, field) => {
+    const base = { renderedText: "another window's text", ...field(VALUE) };
+    expect(sent(screen(base))).toContain("Q");
+    const text = sent(screen({ ...base, caretCuts }));
+    expect(text).not.toMatch(/[K7#XQ]/);
+    expect(text).toContain("note ‸");
+  });
+
+  /** Only the reach goes: text farther from every cut edge is still sent. */
+  test("text past the reach of every cut edge is still sent", () => {
+    const renderedText = `${"u".repeat(10)}${"w".repeat(REACH)}${VALUE}\n» note ‸ end`;
+    const text = sent(screen({ renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] }));
+    expect(text).toContain(VALUE);
+    expect(text).not.toContain("u");
   });
 });
 

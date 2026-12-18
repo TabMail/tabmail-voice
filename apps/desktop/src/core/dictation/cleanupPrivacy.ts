@@ -11,7 +11,7 @@ import * as config from "../config.js";
 import { log } from "../log.js";
 import { unmarked } from "../privacyFilter/loop.js";
 import { PrivacyAnswerCheck } from "../privacyFilter/module/privacyFilter/answerCheck.js";
-import { PrivacyFilterError } from "../privacyFilter/module/privacyFilter/config.js";
+import { PrivacyFilterError, unheldEndLookAhead } from "../privacyFilter/module/privacyFilter/config.js";
 import { placeholderSafeCut, protectedRangesOf } from "../privacyFilter/module/privacyFilter/cuts.js";
 import { type makeSent, PrivacyExchange, TEXT_READER, type PrivacyEngine } from "../privacyFilter/module/privacyFilter/exchange.js";
 import { placeholderKey } from "../privacyFilter/module/privacyFilter/placeholder.js";
@@ -114,7 +114,9 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
   const fields = [context?.appName ?? "", context?.host ?? "", context?.terminalProgram ?? "", context?.windowTitle ?? ""];
   const entries = [...new Set([...(inputs.cleanup?.dictionary ?? []), ...inputs.vocabulary])];
   const tail = dictation === undefined ? [] : [dictation];
-  const placed = inputs.cleanup === null ? null : placedScreen(context);
+  // The text near an edge where the helper's own limits cut the read is left out of what is sent with the selection: a
+  // value there may have lost its cue or its end to the cut (`config.cleanupCutEdgeLookAheads`).
+  const placed = inputs.cleanup === null ? null : placedScreen(context, config.cleanupCutEdgeLookAheads * unheldEndLookAhead(exchange.engine.config));
   const screen = placed === null ? null : withoutSelection(placed, [...fields, ...entries, ...tail], exchange);
   const result = exchange.filtered([...fields, screen?.text ?? "", ...entries, ...tail]);
   const written = result.written;
@@ -166,16 +168,17 @@ export function filteredDictation(inputs: DictationInputs, exchange: PrivacyExch
  * keeps whole (a value and its cue, a span it would replace), computed on the text with the selection still in it and
  * `others` (the send's other texts) and the exchange's scan-only texts read for values. The deletion set is applied
  * first, as the filter applies it, so the ranges and the caret are offsets of the same text. */
-function withoutSelection(placed: { text: string; caret: number; selection: Span[] }, others: readonly string[], exchange: PrivacyExchange): { text: string; caret: number } {
+function withoutSelection(placed: { text: string; caret: number; selection: Span[]; leftOut: Span[] }, others: readonly string[], exchange: PrivacyExchange): { text: string; caret: number } {
   const deletion = exchange.engine.config.deletion;
   const at = (offset: number): number => deleteFrom(placed.text.slice(0, offset), deletion).length;
   const text = deleteFrom(placed.text, deletion);
   const caret = at(placed.caret);
-  if (placed.selection.length === 0) return { text, caret };
+  const leaving = [...placed.selection, ...placed.leftOut];
+  if (leaving.length === 0) return { text, caret };
   const filter = exchange.engine.filter;
   const prepared = filter.prepare([text], filter.scanned([...exchange.scanOnly, ...others]));
   const ranges: Span[] = protectedRangesOf(filter, prepared, exchange.context.snapshot)[0] ?? [];
-  const spans = placed.selection.map((span) => widened({ start: at(span.start), end: at(span.end) }, ranges));
+  const spans = leaving.map((span) => widened({ start: at(span.start), end: at(span.end) }, ranges));
   return removedSpans(text, caret, merged(spans));
 }
 
