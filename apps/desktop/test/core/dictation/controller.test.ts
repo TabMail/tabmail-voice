@@ -847,6 +847,15 @@ describe("DictationController", { timeout: 20_000 }, () => {
     ["a known password across the reach's end", (reach) => ({ renderedText: `${"w".repeat(reach - 20)} Password: CorrectHorseBatteryStaple ask Xyvora`, cuts: [{ at: 0, side: "start", kind: "field" }], secret: "CorrectHorseBatteryStaple", kept: "Xyvora" })],
     ["a caret marker past the reach on a cut caret line", (reach) => ({ renderedText: `» ${"a".repeat(reach)} Kubern‸etes Xyvora`, cuts: [{ at: 2, side: "start", kind: "caretSide" }], secret: "‸", kept: "Kubernetes" })],
     ["cuts given out of order", (reach) => ({ renderedText: `ab QwzxkvbnmplkjR ${"w".repeat(reach + 200)} Xyvora`, cuts: [{ at: 100, side: "start", kind: "field" }, { at: 500, side: "end", kind: "field" }], secret: "QwzxkvbnmplkjR", kept: "Xyvora" })],
+    ["a known password across the reach's start, before an end cut", (reach) => {
+      const head = "ask Xyvora Password: ";
+      const renderedText = `${head}CorrectHorseBatteryStaple ${"w".repeat(reach)}`;
+      return { renderedText, cuts: [{ at: head.length + 5 + reach, side: "end", kind: "field" }], secret: "CorrectHorseBatteryStaple", kept: "Xyvora" };
+    }],
+    ["a word just past the reach before an end cut", (reach) => {
+      const renderedText = `ask Xyvora ${"w".repeat(reach)}`;
+      return { renderedText, cuts: [{ at: renderedText.length, side: "end", kind: "field" }], secret: "‸", kept: "Xyvora" };
+    }],
   ])("screen terms near a cut: %s", async (_, shape) => {
     const { renderedText, cuts, secret, kept } = shape(cutEdgeReach(bundledEngine()));
     prefs.value = { ...defaultSettings(), smartDictation: true };

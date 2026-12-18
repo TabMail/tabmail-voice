@@ -549,6 +549,22 @@ describe("the helper's cut edges", () => {
     expect(text).toContain("after");
   });
 
+  /** Only the reach goes before an end cut too: the text just before it is still sent, up to the reach's start. */
+  test("the text just before the reach of an end cut is still sent", () => {
+    const renderedText = `» note ‸ uuuuuMARKER${"w".repeat(REACH)}`;
+    const text = sent(screen({ renderedText, cuts: [{ at: renderedText.length, side: "end", kind: "field" }] }));
+    expect(text).toMatch(/uuuuuMARKER$/);
+  });
+
+  /** A caret inside a band goes to the band's start: a short caret block cut at both ends sends the marker exactly
+   * where the text left out began. */
+  test("a caret inside a band is sent at the band's start", () => {
+    const renderedText = `» a‸b\n${"w".repeat(REACH)}TAIL`;
+    const text = sent(screen({ renderedText, cuts: [{ at: 2, side: "start", kind: "caretSide" }, { at: 5, side: "end", kind: "caretSide" }] }));
+    expect(text).toMatch(/^‸w*TAIL$/);
+    expect(text).not.toMatch(/[ab»]/);
+  });
+
   /** No half of a character of two code units is sent where a reach's end splits it (the filter deletes an unpaired
    * half from every text it reads). */
   test.each<[string, () => { renderedText: string; cuts: ScreenCut[] }]>([
