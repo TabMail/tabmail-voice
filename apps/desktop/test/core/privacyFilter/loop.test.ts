@@ -111,6 +111,34 @@ describe("PrivacyToolLoop.prepare", () => {
     expect(other.vars.conversation).toBe(`It said ${CODE}.`);
   });
 
+  /** The chat's transcript holds replies restored on the old context, with values a fresh one cannot see (a bare
+   * code): a request that renews the context sends the masked transcript it was given instead. */
+  test("a request that renews the context sends the variables given for a renewed one", () => {
+    const engine = engineWith((config) => { config.context.maximumEntries = 1; });
+    const session = new PrivacySessionContext(engine);
+    new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(message({ request: CUED }));
+    const before = session.generation;
+    const asked = message({ request: "Your code is 771904.", conversation: `It is ${CODE}.` });
+    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(session));
+    const sent = loop.prepare(asked, [], [], [], { conversation: "It is [CODE]." });
+    expect(session.generation).not.toBe(before);
+    expect(sent.vars.conversation).toBe("It is [CODE].");
+    expect(JSON.stringify(sent)).not.toContain(CODE);
+    // Every later send of the chain is given the message as built, and gets the same filtered one.
+    expect(loop.prepare(asked)).toBe(sent);
+    // The chain's answer is answered on the renewed context: a later request there sends it as shown.
+    const tag = PLACEHOLDER.exec(sent.vars.request ?? "")?.[0] ?? "";
+    loop.restoredReply(`It is ${tag}.`);
+    expect(loop.maskedReply).toEqual({ masked: "It is [CODE].", generation: session.generation });
+  });
+
+  test("a request on the chat's own context sends its variables as given, filtered", () => {
+    const session = new PrivacySessionContext(bundledEngine());
+    const tag = PLACEHOLDER.exec(new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(message({ request: CUED })).vars.request ?? "")?.[0];
+    const sent = new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(message({ conversation: `It is ${CODE}.` }), [], [], [], { conversation: "It is [CODE]." });
+    expect(sent.vars.conversation).toBe(`It is ${tag}.`);
+  });
+
   test("a chat's first round past the context's bound renews the context and is filtered again", () => {
     const engine = engineWith((config) => { config.context.maximumEntries = 1; });
     const session = new PrivacySessionContext(engine);
@@ -205,6 +233,30 @@ describe("PrivacyToolLoop restore", () => {
     const tag = PLACEHOLDER.exec(sent.vars.request ?? "")?.[0] ?? "";
     return { loop, tag };
   };
+
+  /** The answer as a later context is sent it: each carried value its bare kind, on the context it was answered on. */
+  test("keeps the restored reply's masked form, with its context's generation", () => {
+    const session = new PrivacySessionContext(bundledEngine());
+    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(session));
+    const tag = PLACEHOLDER.exec(loop.prepare(message({ request: CUED })).vars.request ?? "")?.[0] ?? "";
+    expect(loop.maskedReply).toBeNull();
+    expect(loop.restoredReply(`It is ${tag}.`)).toBe(`It is ${CODE}.`);
+    expect(loop.maskedReply).toEqual({ masked: "It is [CODE].", generation: session.generation });
+    // Trimmed as the shown reply is.
+    loop.restoredReply(`\n It is ${tag}. \n`);
+    expect(loop.maskedReply?.masked).toBe("It is [CODE].");
+    expect(new PrivacySessionContext(bundledEngine()).generation).not.toBe(session.generation);
+  });
+
+  /** A variable of the sent message as a later context is sent it: each carried value its bare kind. */
+  test("masks a variable of the message it sent", () => {
+    const loop = chatLoop();
+    expect(loop.maskedVariable("user_request")).toBeNull();
+    loop.prepare(message({ request: CUED, user_request: `is ${CODE} the one` }));
+    expect(loop.maskedVariable("user_request")).toBe("is [CODE] the one");
+    expect(loop.maskedVariable("request")).toBe("Your verification code is [CODE].");
+    expect(loop.maskedVariable("missing")).toBeNull();
+  });
 
   test("restores the reply, and refuses one holding a placeholder the chain did not carry", () => {
     const { loop, tag } = carryingLoop();

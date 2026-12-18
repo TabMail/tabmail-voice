@@ -908,8 +908,8 @@ describe("the chat window", () => {
   function chat(closesAt: number | null, touched = closesAt === null): AgentChat {
     return {
       turns: [
-        { id: 0, request: "When do we ship", tool: "answer", reply: "We ship on **Friday**, see [the plan](https://example.com/plan)", questions: [] },
-        { id: 1, request: "Say it shorter", tool: "edit", reply: "Friday", questions: [] },
+        { id: 0, request: "When do we ship", tool: "answer", reply: "We ship on **Friday**, see [the plan](https://example.com/plan)", masked: { request: "", reply: "", generation: 0 }, questions: [] },
+        { id: 1, request: "Say it shorter", tool: "edit", reply: "Friday", masked: { request: "", reply: "", generation: 0 }, questions: [] },
       ],
       pendingRequest: "And the launch party",
       questions: [],
@@ -1023,7 +1023,7 @@ describe("the chat window", () => {
     try {
       const page = await overlayPage();
       const reply = "Two options:\nboth this week\n\n3. Friday\n4. Saturday, after\n   the launch\n\n## Then\nShip it";
-      const show = page.show({ ...idle, chatPlacement: above, chat: { ...chat(null), turns: [{ id: 0, request: "When", tool: "answer", reply, questions: [] }], pendingRequest: null } });
+      const show = page.show({ ...idle, chatPlacement: above, chat: { ...chat(null), turns: [{ id: 0, request: "When", tool: "answer", reply, masked: { request: "", reply: "", generation: 0 }, questions: [] }], pendingRequest: null } });
       await vi.advanceTimersByTimeAsync(0);
       await show;
       const revealed = () => texts(".chat-text .reveal");
@@ -1056,7 +1056,7 @@ describe("the chat window", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const page = await overlayPage();
-      const show = page.show({ ...idle, chatPlacement: above, chat: { ...chat(null), turns: [{ id: 0, request: "When", tool: "answer", reply: "One\nTwo\nThree\nFour", questions: [] }], pendingRequest: null } });
+      const show = page.show({ ...idle, chatPlacement: above, chat: { ...chat(null), turns: [{ id: 0, request: "When", tool: "answer", reply: "One\nTwo\nThree\nFour", masked: { request: "", reply: "", generation: 0 }, questions: [] }], pendingRequest: null } });
       await vi.advanceTimersByTimeAsync(0);
       await show;
       const scroll = document.querySelector<HTMLElement>(".chat-scroll");
@@ -1090,7 +1090,7 @@ describe("the chat window", () => {
   test("a reply's inline Markdown shows as it reads", async () => {
     const page = await overlayPage();
     const reply = "Run `npm test`, **now**, *please*, ~~not~~ [the plan](https://example.com/plan)";
-    await page.show({ ...idle, chatPlacement: above, chat: { ...chat(null), turns: [{ id: 0, request: "What next", tool: "answer", reply, questions: [] }], pendingRequest: null } });
+    await page.show({ ...idle, chatPlacement: above, chat: { ...chat(null), turns: [{ id: 0, request: "What next", tool: "answer", reply, masked: { request: "", reply: "", generation: 0 }, questions: [] }], pendingRequest: null } });
 
     expect(texts(".chat-text")).toEqual(["Run npm test, now, please, not the plan"]);
     expect(texts(".chat-text code")).toEqual(["npm test"]);
@@ -1300,7 +1300,7 @@ describe("the chat window", () => {
     scroll.scrollTop = 0;
 
     const longer = chat(null);
-    await page.show({ ...idle, chatPlacement: above, chat: { ...longer, turns: [...longer.turns, { id: 2, request: "And the launch party", tool: "answer", reply: "Saturday", questions: [] }], pendingRequest: null } });
+    await page.show({ ...idle, chatPlacement: above, chat: { ...longer, turns: [...longer.turns, { id: 2, request: "And the launch party", tool: "answer", reply: "Saturday", masked: { request: "", reply: "", generation: 0 }, questions: [] }], pendingRequest: null } });
 
     expect(scroll.scrollTop).toBe(500);
   });
@@ -1725,7 +1725,7 @@ describe("the chat window", () => {
     const page = await overlayPage();
     const answer = state === "reading" ? null : state;
     const event: EventQuestion | null = action === null ? null : { action, caption: "New event", month: "Oct", day: 21, weekday: "Wed", title: "Launch party", newTitle: null, time: "18:00 – 19:00", newTime: null, lines: [] };
-    const turn = { id: 0, request: "Add the launch party", tool: "answer" as const, reply: "Done.", questions: [{ id: 1, text: "Add the launch party?", event, spoken, answer }] };
+    const turn = { id: 0, request: "Add the launch party", tool: "answer" as const, reply: "Done.", masked: { request: "", reply: "", generation: 0 }, questions: [{ id: 1, text: "Add the launch party?", event, spoken, answer }] };
     await page.show({ ...running, chatPlacement: above, chat: { ...chat(null), turns: [turn], pendingRequest: null } });
 
     const card = document.querySelector(".chat-confirmation");
@@ -1786,7 +1786,7 @@ describe("the chat window", () => {
   /** A question answered with a click has no words under it. */
   test("a question answered with a click shows no words of the user's under it", async () => {
     const page = await overlayPage();
-    const turn = { id: 0, request: "Add the launch party", tool: "answer" as const, reply: "Done.", questions: [{ id: 1, text: "Add the launch party?", event: null, spoken: null, answer: "confirmed" as const }] };
+    const turn = { id: 0, request: "Add the launch party", tool: "answer" as const, reply: "Done.", masked: { request: "", reply: "", generation: 0 }, questions: [{ id: 1, text: "Add the launch party?", event: null, spoken: null, answer: "confirmed" as const }] };
     await page.show({ ...running, chatPlacement: above, chat: { ...chat(null), turns: [turn], pendingRequest: null } });
 
     expect(texts(".chat-turn .chat-request, .chat-turn .chat-text")).toEqual(["Add the launch party", "Add the launch party?", "Done."]);
@@ -1802,7 +1802,7 @@ describe("the chat window", () => {
       { id: 2, text: "Add the second event?", event: null, spoken: "No, leave the second.", answer: "declined" as const },
     ];
     const pending = where === "still carried out";
-    const turn = { id: 0, request: "Add two events", tool: "answer" as const, reply: "Done.", questions };
+    const turn = { id: 0, request: "Add two events", tool: "answer" as const, reply: "Done.", masked: { request: "", reply: "", generation: 0 }, questions };
     await page.show({ ...running, chatPlacement: above, chat: { ...chat(null), turns: pending ? [] : [turn], pendingRequest: pending ? "Add two events" : null, questions: pending ? questions : [], confirmation: pending ? "Add the third event?" : null, confirmationExpiresAt: pending ? Date.now() + config.chatConfirmationTimeout : null } });
 
     const order = [...document.querySelectorAll(".chat-scroll .chat-request, .chat-scroll .chat-text")].map((element) => `${element.closest(".chat-confirmation:not(.answered)") ? "asking: " : ""}${element.textContent}`);

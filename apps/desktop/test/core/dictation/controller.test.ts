@@ -4,6 +4,7 @@
 
 import { createServer } from "node:http";
 import { PrivacyExchange } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
+import { PrivacyRequestFilter } from "../../../src/core/privacyFilter/module/privacyFilter/requestFilter.js";
 import { PrivacyFilterError } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -4630,7 +4631,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
         expect(pastes).toEqual([]);
         expect(controller.phase).toEqual(idle);
-        expect(controller.chat?.turns).toEqual([{ id: 0, request: question, tool: "answer", reply: answer, questions: [] }]);
+        expect(controller.chat?.turns).toEqual([{ id: 0, request: question, tool: "answer", reply: answer, masked: { request: question, reply: answer, generation: expect.any(Number) }, questions: [] }]);
         expect(controller.chat?.closesAt).not.toBeNull();
         expect(chatChanges).toEqual([true]);
         expect(completions.requests).toHaveLength(1);
@@ -4679,6 +4680,104 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(completionsVars(1)?.user_request).toBe("and how do I fix it");
         expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([answer, "Define it before the call."]);
         expect(controller.chat?.closesAt).toBeNull();
+      });
+
+      /** A reply restored with a value only the chat's filter context knew (a code, its cue on the screen of the request
+       * it answered) is sent to a renewed context in its masked form: the new context cannot see the bare code, and would
+       * send it. The context is renewed by an earlier request past its bound ("before"), or by the follow-up's own
+       * filter ("as filtered"); on the same context the reply goes as shown, its value hidden by the tag it had. */
+      test.each(["same", "before", "as filtered"] as const)("a follow-up sends an earlier reply masked to a renewed filter context (%s)", async (renewal) => {
+        const code = "482193";
+        let tag = "";
+        completions.gate = async (request) => {
+          if (completions.requests.length !== 1) return;
+          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
+          completions.enqueue(200, reply(`It is ${tag}.`));
+        };
+        transcription.enqueue(200, { text: question });
+        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
+        const { controller } = await carryOut(screen);
+        opened.push(controller);
+        completions.gate = undefined;
+        expect(tag).not.toBe("");
+        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([`It is ${code}.`]);
+
+        // What an earlier request's round past the bound does (`PrivacyToolLoop.round`).
+        if (renewal === "before") (controller as unknown as { chatPrivacy: { renew(): void } }).chatPrivacy.renew();
+        const original = PrivacyRequestFilter.prototype.prepare;
+        let bound = false;
+        if (renewal === "as filtered") {
+          PrivacyRequestFilter.prototype.prepare = function (this: PrivacyRequestFilter, texts: string[], ...rest: unknown[]) {
+            // The agent request's own filter, once: its variables, the follow-up's words beside the transcript.
+            if (!bound && texts.includes("and again") && texts.some((text) => text.includes(`It is ${code}.`))) {
+              bound = true;
+              throw new PrivacyFilterError("contextBound");
+            }
+            return (original as (...args: unknown[]) => unknown).call(this, texts, ...rest);
+          } as typeof original;
+        }
+        try {
+          controller.captureContext = async () => selectionScreen("");
+          queue("and again", "answer", "Sure.");
+          await followUp(controller);
+        } finally {
+          PrivacyRequestFilter.prototype.prepare = original;
+        }
+
+        expect(bound).toBe(renewal === "as filtered");
+        expect(controller.chat?.turns).toHaveLength(2);
+        expect(completionsVars(1)?.conversation).toBe(`User: ${question}\nTabMail: It is ${renewal === "same" ? tag : "[CODE]"}.`);
+        expect(completions.requests[1]?.body).not.toContain(code);
+      });
+
+      /** An answer the model gives as a call to the Answer tool (registered, never advertised) is restored from the call's
+       * arguments, with no masked form: a renewed context is never sent its real value. */
+      test("an answer given as a tool call never reaches a renewed filter context with its value", async () => {
+        const code = "482193";
+        completions.gate = async (request) => {
+          if (completions.requests.length !== 1) return;
+          const tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
+          completions.enqueue(200, Fixtures.toolCalls([{ id: "call_answer", name: "answer", arguments: JSON.stringify({ text: `It is ${tag}.` }) }]));
+        };
+        transcription.enqueue(200, { text: question });
+        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
+        const { controller } = await carryOut(screen);
+        opened.push(controller);
+        completions.gate = undefined;
+        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([`It is ${code}.`]);
+
+        (controller as unknown as { chatPrivacy: { renew(): void } }).chatPrivacy.renew();
+        controller.captureContext = async () => selectionScreen("");
+        queue("and again", "answer", "Sure.");
+        await followUp(controller);
+
+        expect(controller.chat?.turns).toHaveLength(2);
+        expect(completions.requests[1]?.body).not.toContain(code);
+      });
+
+      /** The user's own words hold the code its screen cued: the request hid it there too, and a renewed context is sent
+       * the request in its masked form; the same context gets the tag it had. */
+      test.each([false, true])("a follow-up sends an earlier request masked to a renewed filter context (renewed: %s)", async (renewed) => {
+        const code = "482193";
+        const words = `is ${code} the one`;
+        transcription.enqueue(200, { text: words });
+        completions.enqueue(200, reply("Yes."));
+        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
+        const { controller } = await carryOut(screen);
+        opened.push(controller);
+        expect(controller.chat?.turns.map((turn) => turn.request)).toEqual([words]);
+        const tag = /\[CODE_[^\]\s]+\]/.exec(completions.requests[0]?.body ?? "")?.[0] ?? "";
+        expect(tag).not.toBe("");
+        expect(completions.requests[0]?.body).not.toContain(code);
+
+        // What an earlier request's round past the bound does (`PrivacyToolLoop.round`).
+        if (renewed) (controller as unknown as { chatPrivacy: { renew(): void } }).chatPrivacy.renew();
+        controller.captureContext = async () => selectionScreen("");
+        queue("and again", "answer", "Sure.");
+        await followUp(controller);
+
+        expect(completionsVars(1)?.conversation).toBe(`User: is ${renewed ? "[CODE]" : tag} the one\nTabMail: Yes.`);
+        expect(completions.requests[1]?.body).not.toContain(code);
       });
 
       /** A follow-up the agent writes into the app with Compose ends the conversation: the chat window
@@ -6156,7 +6255,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "example_create", "memory_search", "memory_read", "kb_add", "kb_del"]);
           expect(completions.body(0).disable_tools).toBe(false);
           expect(told(1)).toEqual(["Added."]);
-          expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, questions: [] }]);
+          expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, masked: { request: toolRequest, reply: answer, generation: expect.any(Number) }, questions: [] }]);
           expect(controller.chat?.activity).toBeNull();
           expect(controller.chat?.pendingRequest).toBeNull();
           expect(controller.chat?.closesAt).not.toBeNull();
@@ -7805,7 +7904,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           finish.resolve();
           await sleep(100);
 
-          expect(controller.chat).toEqual({ ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, questions: [] }], touched: true });
+          expect(controller.chat).toEqual({ ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, masked: { request: question, reply: answer, generation: expect.any(Number) }, questions: [] }], touched: true });
           expect(controller.phase).toEqual(idle);
           expect(tool.runs).toHaveLength(when === "asks" ? 0 : 1);
           expect(completions.requests).toHaveLength(2);
@@ -7996,7 +8095,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
           expect(pending).toContain(toolRequest);
           if (then === "answers") {
-            expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, questions: [] }]);
+            expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, masked: { request: toolRequest, reply: answer, generation: expect.any(Number) }, questions: [] }]);
             expect(controller.chat?.pendingRequest).toBeNull();
             expect(chatChanges).toEqual([true]);
             expect(pastes).toEqual([]);
@@ -8063,7 +8162,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           await followUp(controller);
 
           expect(whileRunning).toEqual([
-            { ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, questions: [] }], pendingRequest: toolRequest, touched: true, activity: "Adding it to your calendar" },
+            { ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, masked: { request: question, reply: answer, generation: expect.any(Number) }, questions: [] }], pendingRequest: toolRequest, touched: true, activity: "Adding it to your calendar" },
           ]);
           expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([answer, "Added it."]);
           expect(controller.chat?.closesAt).toBeNull();

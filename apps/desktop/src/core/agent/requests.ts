@@ -57,7 +57,9 @@ export const DesktopAgent = {
    * form staying in the state the backend replays; the round's outputs are filtered together before
    * they are added; the reply is restored on the path that uses it. A refusal of the filter, or a
    * writing tool's arguments that cannot be restored, ends the request (`privacyStopped`): nothing is
-   * pasted, stored or shown, and the actions earlier rounds took stand. */
+   * pasted, stored or shown, and the actions earlier rounds took stand. `renewedConversation` is sent in place of
+   * `conversation` when the chat's filter context is renewed as the message is filtered: the transcript with every
+   * reply in its masked form (`chatTranscript`), none of them answered on the new context. */
   async run(
     request: string,
     context: ScreenContext | null,
@@ -73,9 +75,10 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
+    renewedConversation = "",
   ): Promise<AgentOutcome> {
     try {
-      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly);
+      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly, renewedConversation);
     } catch (error) {
       if (error instanceof PrivacyFilterError) {
         log.debug(`DesktopAgent: the privacy filter stopped the request (${error.code})`);
@@ -100,6 +103,7 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
+    renewedConversation = "",
   ): Promise<AgentOutcome> {
     const built = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization, tools.names);
     const { message, kept } = DesktopAgent.withoutCutEdges(built, screenHidden ? null : context, privacy, scanOnly);
@@ -108,7 +112,7 @@ export const DesktopAgent = {
     // read, when it has finished) is read for values to hide and never sent: a value beside a cut the helper made in
     // the screen, its cue past the cut, is hidden when the whole window holds the cue. `kept` (the read the screen text
     // was cut from) is read the same way, and is never left out past the bound.
-    privacy.prepare(message, scanOnly, ["screen_text"], kept);
+    privacy.prepare(message, scanOnly, ["screen_text"], kept, { conversation: renewedConversation });
     let state: unknown;
     let round = 0;
     let held: { call: ToolCall; round: number } | undefined;
