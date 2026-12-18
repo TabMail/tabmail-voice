@@ -1613,14 +1613,14 @@ pub fn process(input: &[u8]) -> Result<Vec<u8>, u32> {
             .sum();
     }
     truncated |= present_blocks(&mut blocks, reserved)?;
-    // A walk that stopped before the window's end read nothing after its last block.
     let stopped = match request.get("stopped") {
         None => false,
         Some(value) => value.as_bool().ok_or(1u32)?,
     };
     // A walk that stopped before the window's end read nothing after the last block it read. A
-    // caret block after that one was placed where the walk never read (Windows places one it did
-    // not reach after the walk): both its sides are cut.
+    // caret block after that one may have been placed where the walk never read (Windows places
+    // one it did not reach after the walk), which the core cannot tell from one the walk reached
+    // just before it stopped: both its sides are cut, which costs only context near the caret.
     if stopped {
         let walked = blocks.iter().rposition(|b| b.kind != "caret");
         if let Some(last) = walked {
