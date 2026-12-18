@@ -202,6 +202,7 @@ const commandWrites: Record<Command["type"], StoredFile | null> = {
   dragChat: null,
   copyNotPasted: null,
   dismissNotPasted: null,
+  dismissTip: "settings",
   copyHistoryEntry: null,
   closeHistory: null,
   historyHeight: null,
@@ -806,11 +807,9 @@ function launch(): void {
   }
 
   /** Opens the welcome wizard, as at a first launch, while setup was never done and the settings file
-   * reads (one that can't be read is not setup never done: its fix is told instead). Its consent page
-   * says what's new, so the tip that tells a user who set the app up before never shows to this one. */
+   * reads (one that can't be read is not setup never done: its fix is told instead). */
   function welcomeIfSetUpNever(): void {
     if (settings.hasFinishedWelcome || settings.fileProblem !== undefined) return;
-    tips.markLearned("agentKnowledgeBase");
     showWelcome();
   }
 
@@ -1120,6 +1119,8 @@ function launch(): void {
   history.observe(() => windows.push("history"));
   controller.observe(() => {
     updateEmailAppIcon();
+    // A tip by the pill takes clicks, for its "Don't show again"; the chat window shows none.
+    overlay.tipShown(controller.tip !== null && controller.chat === null);
     windows.push("overlay");
   });
   overlay.onPlace = () => windows.push("overlay");
@@ -1366,8 +1367,6 @@ function launch(): void {
         const device = command.id === null ? null : microphones?.find(({ id }) => id === command.id);
         if (device === undefined) return;
         settings.microphone = device && { id: device.id, name: device.name };
-        // A mic picked, the Bluetooth tip has done its work (Bluetooth or not, it was the user's choice).
-        tips.markLearned("bluetoothMic");
         // The helper prepared its engine for the input before; started afresh, it prepares for this
         // one. A dictation running ends as an input change ends it, what was said sent: an asked-for
         // restart tells no `onExit`, so the loss is told here.
@@ -1459,6 +1458,9 @@ function launch(): void {
         return;
       case "dismissNotPasted":
         controller.dismissNotPasted();
+        return;
+      case "dismissTip":
+        controller.dismissTip(command.tip);
         return;
       case "copyHistoryEntry": {
         const text = history.text(command.id);

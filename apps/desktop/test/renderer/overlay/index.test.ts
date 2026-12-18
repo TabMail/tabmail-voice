@@ -164,6 +164,15 @@ describe("overlay page", () => {
     await page.show({ ...listening, tip });
     expect(document.querySelectorAll(".tip-line")).toHaveLength(count);
     expect(document.querySelector<HTMLElement>(".tip-lines")?.style.height).toBe(`${config.tipBoxHeight(count)}px`);
+    // The box holds what it draws: its padding, its lines and the gaps between them, then its "Don't
+    // show again" row, all as the page lays them out.
+    const px = (value: string | undefined) => parseFloat(value ?? "");
+    const box = document.querySelector<HTMLElement>(".tip-lines")!.style;
+    const lines = [...document.querySelectorAll<HTMLElement>(".tip-line")].map((line) => px(line.style.height));
+    const button = document.querySelector<HTMLElement>(".tip-dismiss")!.style;
+    const drawn = 2 * px(box.paddingTop) + lines.reduce((sum, height) => sum + height, 0) + px(box.gap) * count + px(button.marginTop) + px(button.height);
+    expect(drawn).toBe(px(box.height));
+    expect(px(button.height)).toBeGreaterThan(0);
   });
 
   /** A text not pasted (ADR-DESK-042) says so in the pill with a clipboard, not a failure's
@@ -327,6 +336,105 @@ describe("overlay page", () => {
     move(document.querySelector(".pill"));
     document.documentElement.dispatchEvent(new Event("pointerleave"));
     expect(pointers()).toHaveLength(4);
+  });
+
+  /** Every tip has its own "Don't show again" (owner, 2026-12-17): clicked, it names that tip. The
+   * overlay takes clicks over the tip only: each move of the pointer says whether it is over it, and
+   * once the tip is gone the pointer is no longer reported. */
+  test.each(["agentAndHistory", "bluetoothMic", "handsFree"] as const)("the %s tip's Don't show again, and the pointer over it", async (tip) => {
+    const page = await overlayPage();
+    await page.show({ ...listening, tip });
+    const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
+    const move = (target: Element | null) => target?.dispatchEvent(new Event("pointermove", { bubbles: true }));
+    const button = document.querySelector<HTMLButtonElement>(".tip .tip-dismiss");
+    expect(button?.textContent).toBe(config.tipDismissLabel);
+
+    move(button);
+    move(document.querySelector(".pill"));
+    move(document.querySelector(".tip .tip-line"));
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    expect(pointers()).toEqual([
+      { type: "pointerOver", over: true },
+      { type: "pointerOver", over: false },
+      { type: "pointerOver", over: true },
+      { type: "pointerOver", over: false },
+    ]);
+    await act(async () => button?.click());
+    expect(page.commands).toContainEqual({ type: "dismissTip", tip });
+
+    await page.show({ ...listening, tip: null });
+    move(document.querySelector(".pill"));
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    expect(pointers()).toHaveLength(4);
+  });
+
+  /** A tip that takes another's place under a pointer that has not moved (the next one after a
+   * "Don't show again" click, or after a timed tip) says whether the pointer is over it, with no
+   * move: over its button, the click that follows is the tip's; off a shorter tip, it is the app's. */
+  test("a tip shown after none knows nothing of the pointer before it", async () => {
+    const page = await overlayPage();
+    const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => document.querySelector(".tip .tip-dismiss") });
+    try {
+      await page.show({ ...listening, tip: "agentKnowledgeBase" });
+      document.querySelector(".tip .tip-dismiss")?.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 64 }));
+      await page.show({ ...listening, tip: null });
+      const count = pointers().length;
+      // A later tip (the next hold's, the window maybe placed elsewhere) waits for the pointer to move.
+      await page.show({ ...listening, tip: "setName" });
+      expect(pointers()).toHaveLength(count);
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
+  test("a tip in another's place says whether the resting pointer is over it", async () => {
+    const page = await overlayPage();
+    const pointers = () => page.commands.filter((command) => command.type === "pointerOver");
+    let under: () => Element | null = () => null;
+    const at: { x: number; y: number }[] = [];
+    const height = tipSize.height;
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: (x: number, y: number) => {
+        at.push({ x, y });
+        return under();
+      },
+    });
+    try {
+      await page.show({ ...listening, tip: "agentKnowledgeBase" });
+      document.querySelector(".tip .tip-dismiss")?.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 64 }));
+      expect(pointers()).toEqual([{ type: "pointerOver", over: true }]);
+
+      under = () => document.querySelector(".tip .tip-dismiss");
+      await page.show({ ...listening, tip: "setName" });
+      expect(pointers().at(-1)).toEqual({ type: "pointerOver", over: true });
+      expect(at.at(-1)).toEqual({ x: 120, y: 64 });
+
+      under = () => document.querySelector(".pill");
+      await page.show({ ...listening, tip: "agentAndHistory" });
+      expect(pointers().at(-1)).toEqual({ type: "pointerOver", over: false });
+
+      // The same tip laid out again at another size moves under the resting pointer: it says so.
+      const count0 = pointers().length;
+      tipSize.height += 20;
+      under = () => document.querySelector(".tip .tip-dismiss");
+      await act(async () => {
+        for (const observer of observers) observer.changed();
+      });
+      expect(pointers()).toHaveLength(count0 + 1);
+      expect(pointers().at(-1)).toEqual({ type: "pointerOver", over: true });
+
+      // Once the pointer has left, nothing is known of it: a new tip reports nothing until it moves.
+      document.documentElement.dispatchEvent(new Event("pointerleave"));
+      const count = pointers().length;
+      under = () => document.querySelector(".tip .tip-dismiss");
+      await page.show({ ...listening, tip: "doubleTap" });
+      expect(pointers()).toHaveLength(count);
+    } finally {
+      tipSize.height = height;
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
   });
 
   test.each([["en-US", "EN"], ["en", "EN"], ["zh-Hant-TW", "ZH"], ["pt-BR", "PT"], ["ko-KR", "KO"]])("language %s uses compact badge %s without losing its full accessible label", async (language, badge) => {

@@ -21,7 +21,7 @@ import { displayedSections, isName } from "../core/sync/bullets.js";
 import type { UpdateState } from "../core/ui/menuModel.js";
 import type { PasteEntry } from "../core/dictation/pasteHistory.js";
 import type { ScreenContext } from "../core/dictation/screenContext.js";
-import type { DictationTip } from "../core/onboarding/tips.js";
+import { type DictationTip, isDictationTip } from "../core/onboarding/tips.js";
 import type { WelcomeStep } from "../core/onboarding/welcomeWizard.js";
 
 /** Between the main process, which owns every model, and the windows, which draw its state and send
@@ -322,6 +322,8 @@ export type Command =
   /** The note for a text not pasted: clicked, to copy the text; its x, to dismiss it. */
   | { type: "copyNotPasted" }
   | { type: "dismissNotPasted" }
+  /** A tip's "Don't show again", clicked: that tip never shows again. */
+  | { type: "dismissTip"; tip: DictationTip }
   /** The paste history: an entry clicked, to copy; closed (Escape); its list measured. */
   | { type: "copyHistoryEntry"; id: number }
   | { type: "closeHistory" }
@@ -454,6 +456,8 @@ export function isCommand(value: unknown): value is Command {
       return isConnectorID(command.connector) && typeof command.value === "boolean";
     case "pointerOver":
       return typeof command.over === "boolean";
+    case "dismissTip":
+      return isDictationTip(command.tip);
     case "overlayDrawn":
       return typeof command.reveal === "number" && Number.isSafeInteger(command.reveal) && command.reveal >= 0;
     case "dragChat":

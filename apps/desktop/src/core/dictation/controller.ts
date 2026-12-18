@@ -294,8 +294,6 @@ export class DictationController extends Observable {
   private dueTips: DictationTip[] = [];
   /** The input was a Bluetooth one at this dictation's key-down. */
   private holdOnBluetooth = false;
-  /** The `bluetoothMic` tip has shown since launch: it shows at most once a launch. */
-  private bluetoothTipShown = false;
   private tipTimer: Timer | null = null;
   private longHoldTimer: Timer | null = null;
   /** Set while a tap's recording waits `doubleTapWindow` for a second press, which makes it
@@ -594,7 +592,6 @@ export class DictationController extends Observable {
 
     if (handsFree) {
       // A double tap is deliberate: no hold to wait for.
-      this.deps.tips.markLearned("doubleTap");
       this.setPhase({ kind: "listening" });
       this.awaitSecondRelease();
     } else {
@@ -1682,7 +1679,6 @@ export class DictationController extends Observable {
    * unseen. */
   private showHistory(): void {
     log.debug("DictationController: triple tap; showing the paste history");
-    this.deps.tips.markLearned("agentAndHistory");
     this.onShowHistory?.();
     if (this.spokenAnswer !== null) this.abandonSpokenAnswer("left for the paste history");
     else if (this.currentPhase.kind === "listening" || this.currentPhase.kind === "arming") this.discard();
@@ -1805,7 +1801,6 @@ export class DictationController extends Observable {
   private latchHandsFree(): void {
     cancelTimer(this.secondTapTimer);
     this.secondTapTimer = null;
-    this.deps.tips.markLearned("doubleTap");
     this.setPhase({ kind: "listening" });
     this.awaitSecondRelease();
     log.debug(`DictationController: listening hands-free (generation ${this.generation})`);
@@ -1836,16 +1831,16 @@ export class DictationController extends Observable {
       return;
     }
     this.dueTips = ["agentKnowledgeBase", "handsFree"];
-    // What's new shows only once: up as the tap ended, it stays its time.
+    // What's new, up as the tap ended, stays its time.
     if (this.currentTip !== "agentKnowledgeBase") this.hideTip();
     log.debug("DictationController: second press was a tap; listening without the key");
   }
 
-  /** A hold's tips: what's new first, once (`agentKnowledgeBase`), then agent mode and the history.
-   * On a Bluetooth input, when neither may show, the Bluetooth tip, once a launch. */
+  /** A hold's tips: what's new first (`agentKnowledgeBase`), then agent mode and the history.
+   * On a Bluetooth input, when neither may show, the Bluetooth tip. */
   private holdTips(): DictationTip[] {
     const tips: DictationTip[] = ["agentKnowledgeBase", "agentAndHistory"];
-    if (this.holdOnBluetooth && !this.bluetoothTipShown && !tips.some((tip) => this.deps.tips.isEligible(tip))) tips.push("bluetoothMic");
+    if (this.holdOnBluetooth && !tips.some((tip) => this.deps.tips.isEligible(tip))) tips.push("bluetoothMic");
     return tips;
   }
 
@@ -1853,7 +1848,8 @@ export class DictationController extends Observable {
    * no display duration (hands-free) would never give way, so it steps aside and returns after. */
   private updateNameTip(): void {
     this.dueTips = this.dueTips.filter((tip) => tip !== "setName");
-    if (this.currentMode === "agent" && this.dictationSettings.userName === "") {
+    // A name tip dismissed never shows: it takes no other tip's place (the Bluetooth tip's included).
+    if (this.currentMode === "agent" && this.dictationSettings.userName === "" && this.deps.tips.isEligible("setName")) {
       // The Bluetooth tip shows only when no other tip is due.
       this.dueTips = this.dueTips.filter((tip) => tip !== "bluetoothMic");
       this.dueTips.unshift("setName");
@@ -1879,8 +1875,6 @@ export class DictationController extends Observable {
       const next = this.dueTips.shift();
       if (next === undefined || !this.deps.tips.isEligible(next)) continue;
       this.currentTip = next;
-      this.deps.tips.recordDisplay(next);
-      if (next === "bluetoothMic") this.bluetoothTipShown = true;
       this.changed();
       const duration = this.tipDisplayDuration(next);
       if (duration === null) return;
@@ -1893,12 +1887,21 @@ export class DictationController extends Observable {
     }
   }
 
+  /** The user clicked `tip`'s "Don't show again": it never shows again, and goes now if it shows;
+   * the next tip due, if any, takes its place as when a tip's time is up. */
+  dismissTip(tip: DictationTip): void {
+    this.deps.tips.dismiss(tip);
+    if (this.currentTip === tip) this.hideTip();
+  }
+
+  /** The next due tip takes its place in the same change, so the overlay never sees the gap between
+   * them (it would stop taking clicks under a pointer resting on the next tip's button). */
   private hideTip(): void {
     cancelTimer(this.tipTimer);
     this.tipTimer = null;
     this.currentTip = null;
-    this.changed();
     this.showDueTip();
+    if (this.currentTip === null) this.changed();
   }
 
   private endTips(): void {

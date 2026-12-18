@@ -6,35 +6,36 @@ import { describe, expect, test } from "vitest";
 import * as config from "../../../src/core/config.js";
 import type { RecordedHotkey } from "../../../src/core/hotkey/bindings.js";
 import { MemoryStore } from "../../../src/core/util/keyValueStore.js";
-import { type DictationTip, TipBook, tipDetails, tipKeycap, tipLines, tipParts } from "../../../src/core/onboarding/tips.js";
+import { type DictationTip, isDictationTip, TipBook, tipDetails, tipKeycap, tipLines, tipParts } from "../../../src/core/onboarding/tips.js";
 
 describe("TipBook", () => {
-  test.each<DictationTip>(["agentAndHistory", "doubleTap", "agentKnowledgeBase"])("%s shows at most its max displays", (tip) => {
+  /** Every tip shows until its own "Don't show again" is clicked, however often it has shown: no count
+   * ends one, not even the counts earlier versions kept in the store (owner, 2026-12-17). */
+  test.each<DictationTip>(Object.keys(tipDetails) as DictationTip[])("%s shows however often it has shown", (tip) => {
     const store = new MemoryStore();
-    const tips = new TipBook(store);
-    const maxDisplays = tipDetails[tip].maxDisplays;
-    expect(maxDisplays).not.toBeNull();
-    for (let index = 0; index < (maxDisplays ?? 0); index += 1) {
-      expect(tips.isEligible(tip)).toBe(true);
-      tips.recordDisplay(tip);
-    }
-    expect(tips.isEligible(tip)).toBe(false);
-    // Kept across launches.
+    store.set(`tip.${tip}.displays`, 1_000);
+    expect(new TipBook(store).isEligible(tip)).toBe(true);
+  });
+
+  /** Only its own "Don't show again" ends a tip: the flags earlier versions stored as a tip was
+   * "learned" (any microphone pick ended the Bluetooth tip, the welcome the what's-new tip, the
+   * history and a double tap theirs) end none. */
+  test.each<DictationTip>(Object.keys(tipDetails) as DictationTip[])("%s shows though an earlier version stored it learned", (tip) => {
+    const store = new MemoryStore();
+    store.set(`tip.${tip}.learned`, true);
+    expect(new TipBook(store).isEligible(tip)).toBe(true);
+    new TipBook(store).dismiss(tip);
     expect(new TipBook(store).isEligible(tip)).toBe(false);
   });
 
-  /** A tip configured with no maximum shows however often it has shown: the hands-free tip, and the
-   * name tip until a name is set (owner, 2026-09-28: a nag). */
-  test.each<DictationTip>(["handsFree", "setName"])("%s has no maximum and shows every time", (tip) => {
-    expect(tipDetails[tip].maxDisplays).toBeNull();
-    const tips = new TipBook(new MemoryStore());
-    for (let index = 0; index < 100; index += 1) tips.recordDisplay(tip);
-    expect(tips.isEligible(tip)).toBe(true);
+  test("only a tip's names are tips", () => {
+    for (const tip of Object.keys(tipDetails)) expect(isDictationTip(tip)).toBe(true);
+    for (const other of ["", "agentMemory", "toString", "__proto__", null, 1, {}]) expect(isDictationTip(other)).toBe(false);
   });
 
-  test("a learned tip never shows again, and learning one leaves the other", () => {
+  test("a tip whose Don't show again was clicked never shows again, and the others still do", () => {
     const store = new MemoryStore();
-    new TipBook(store).markLearned("agentAndHistory");
+    new TipBook(store).dismiss("agentAndHistory");
 
     const tips = new TipBook(store);
     expect(tips.isEligible("agentAndHistory")).toBe(false);

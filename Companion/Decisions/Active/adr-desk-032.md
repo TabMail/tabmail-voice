@@ -456,5 +456,6 @@ switch.
   hold's tips (`TipBook`, id `bluetoothMic`): it is due at key-down when the input was Bluetooth
   then and neither hold tip (what's new, agent mode and history) may show, at most once a launch
   and three times in all; the name tip takes its turn. Picking any mic in Settings, the System
-  setting too, marks it learned.
+  setting too, marks it learned. *Amended 2026-12-17 (ADR-DESK-021):* it shows at every such hold,
+  with no limit, and no pick ends it; only its own "Don't show again" does.
 - Not done: the tip names no device, and nothing switches the input for the user.

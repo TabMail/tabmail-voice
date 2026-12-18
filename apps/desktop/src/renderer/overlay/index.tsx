@@ -1334,6 +1334,7 @@ function TipSlot({ tip, hotkey, pill, bubbles, opensUpward, gnomeRecordingKeys }
     if (tip !== null) setShown(tip);
   }, [tip]);
   const [ref, size] = useSize<HTMLDivElement>();
+  useTipHitArea(tip !== null, shown, size);
   if (shown === null) return null;
   const above = tipGoesAbove(tipDetails[shown].displayDuration, opensUpward);
   const center = above ? hintCenterOver(pill, bubbles, size) : hintCenter(underBubbles(pill, bubbles), size);
@@ -1392,9 +1393,50 @@ function TipTooltip({ tip, hotkey, pointsDown, gnomeRecordingKeys }: { gnomeReco
             )}
           </div>
         ))}
+        <button
+          type="button"
+          className="tip-dismiss"
+          style={{ fontSize: config.tipDismissFontSize, height: config.tipDismissHeight, marginTop: config.tipDismissSpacing - config.tipLineSpacing, padding: `0 ${config.tipDismissPadding}px`, borderRadius: config.tipDismissCornerRadius }}
+          onClick={() => void send({ type: "dismissTip", tip })}
+        >
+          {config.tipDismissLabel}
+        </button>
       </div>
     </div>
   );
+}
+
+/** While a tip shows by the pill, the overlay takes clicks over it, for its "Don't show again": the
+ * page says when the pointer is over it (macOS, Windows; on Linux the whole overlay takes clicks
+ * meanwhile). */
+function useTipHitArea(active: boolean, shown: DictationTip | null, size: Size): void {
+  // Where the pointer last moved while a tip showed, in the page; unknown once it leaves.
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const moved = (event: PointerEvent) => {
+      pointer.current = { x: event.clientX, y: event.clientY };
+      send({ type: "pointerOver", over: event.target instanceof Element && event.target.closest(".tip") !== null });
+    };
+    const left = () => {
+      pointer.current = null;
+      send({ type: "pointerOver", over: false });
+    };
+    document.addEventListener("pointermove", moved);
+    document.documentElement.addEventListener("pointerleave", left);
+    return () => {
+      pointer.current = null;
+      document.removeEventListener("pointermove", moved);
+      document.documentElement.removeEventListener("pointerleave", left);
+    };
+  }, [active]);
+  // Another tip in its place (one dismissed or timed out), drawn under a pointer that has not moved:
+  // the pointer is over this one, or not, without a move to say so.
+  useEffect(() => {
+    const at = pointer.current;
+    if (!active || at === null) return;
+    send({ type: "pointerOver", over: document.elementFromPoint(at.x, at.y)?.closest(".tip") != null });
+  }, [active, shown, size.width, size.height]);
 }
 
 /** A rounded box under an arrow centered on its top edge, one outline so the fill and the border run
