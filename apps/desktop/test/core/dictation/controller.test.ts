@@ -858,6 +858,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(sent).toContain("notes\n» ask ‸");
     if (cut) expect(sent).not.toMatch(/[K7#XQ]/);
     else expect(sent).toContain(value);
+  });
 
   /** The screen's terms near a cut never split a word: a password the filter knows that runs across the reach's end
    * gives no term that is part of it; a caret marker on a cut caret line is never inside a term; and cuts given in any
