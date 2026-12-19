@@ -13,9 +13,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { decodeConfig } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
+import { decodeConfig, PrivacyFilterError } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import { PrivacyFilterChain } from "../../../src/core/privacyFilter/module/privacyFilter/chain.js";
 import { PrivacyFilterContext } from "../../../src/core/privacyFilter/module/privacyFilter/context.js";
+import { EncodedText, readValues } from "../../../src/core/privacyFilter/module/privacyFilter/encoded.js";
+import { PrivacyEngine } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
 import { PrivacyAnswerCheck } from "../../../src/core/privacyFilter/module/privacyFilter/answerCheck.js";
 import { safeCut } from "../../../src/core/privacyFilter/module/privacyFilter/cuts.js";
@@ -34,9 +36,9 @@ import { PrivacyToolRound } from "../../../src/core/privacyFilter/module/privacy
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(HERE, "../../../src/core/privacyFilter/module/privacyFilter/privacy-filter-config.json");
 const VECTORS_PATH = path.join(HERE, "../../fixtures/privacy-filter-vectors.json");
-// Thunderbird main's files at the time of the copy (3eea39c2). A changed copy fails here first: update both together.
+// Thunderbird main's files at the time of the copy (9e8ace37). A changed copy fails here first: update both together.
 const CONFIG_SHA256 = "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c";
-const VECTORS_SHA256 = "31eefd109b49383bdfb175a4918008832c6cca9218f31b7d8e134f5010ac14b2";
+const VECTORS_SHA256 = "92d345362e65f413edfad54a555e27d9ce0ed75df0e73722dfe677557635aacb";
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));
@@ -364,6 +366,48 @@ describe("shared privacy filter vectors", () => {
         expect(outcome.run.forwarded, vector.name).toEqual(JSON.parse(spell(vector.forwarded, written)));
       }
     });
+  });
+
+  // Stored text: a text is a fresh string or a stored { text, values }; entries are compared in (id, kind) order.
+  const ordered = (entries) => entries.map(({ kind, id, value }) => [id, kind, value]).sort((a, b) => (a[0] + "\0" + a[1] < b[0] + "\0" + b[1] ? -1 : 1));
+
+  it("encoded input", () => {
+    const engine = new PrivacyEngine(config, TEST_KEY);
+    expect(vectors.encodedInput.length).toBeGreaterThan(0);
+    for (const vector of vectors.encodedInput) {
+      const context = engine.newContext();
+      let last = null;
+      vector.calls.forEach((call, number) => {
+        const texts = call.texts.map((t) => (typeof t === "string" ? t : new EncodedText(t.text, t.values)));
+        if (vector.fails && number === vector.calls.length - 1) {
+          expect(() => engine.filter.filterTexts(texts, context), vector.name).toThrow(PrivacyFilterError);
+          return;
+        }
+        last = engine.filter.filterTexts(texts, context);
+        expect(last.texts, `${vector.name} call ${number}`).toEqual(call.filtered);
+      });
+      if (vector.answer === undefined) continue;
+      const carried = new PrivacyCarried(last.written, context);
+      expect(engine.restore.restoreText(vector.answer, carried), vector.name).toBe(vector.restored);
+      const stored = engine.restore.encode(vector.answer, carried);
+      expect(stored.text, vector.name).toBe(vector.stored.text);
+      expect(ordered(stored.values), vector.name).toEqual(ordered(vector.stored.values));
+    }
+  });
+
+  it("values read", () => {
+    expect(vectors.valuesRead.length).toBeGreaterThan(0);
+    for (const vector of vectors.valuesRead) {
+      expect(ordered(readValues(vector.field)), vector.name).toEqual(ordered(vector.entries));
+    }
+  });
+
+  it("decode", () => {
+    const engine = new PrivacyEngine(config, TEST_KEY);
+    expect(vectors.decode.length).toBeGreaterThan(0);
+    for (const vector of vectors.decode) {
+      expect(engine.decode(vector.text, readValues(vector.values)), vector.name).toBe(vector.decoded);
+    }
   });
 });
 
