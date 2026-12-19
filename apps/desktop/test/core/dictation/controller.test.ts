@@ -1061,11 +1061,17 @@ describe("DictationController", { timeout: 20_000 }, () => {
   });
 
   /** A band never splits a value the request's filter would hide whole though the shown read does not cue it: one the
-   * whole window or the spoken request cues goes in no part across the reach's end (ADR-DESK-008). */
-  test.each<[string, boolean]>([["the whole window", true], ["the spoken request", false]])("an agent request's screen leaves out whole a value %s cues across a band's end", async (_, inWindow) => {
+   * whole window, the spoken request or the knowledge base (stored with its entry) cues goes in no part across the
+   * reach's end (ADR-DESK-008). */
+  test.each<[string, "window" | "request" | "kb"]>([["the whole window", "window"], ["the spoken request", "request"], ["the knowledge base", "kb"]])("an agent request's screen leaves out whole a value %s cues across a band's end", async (_, cue) => {
+    const inWindow = cue === "window";
     const renderedText = `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\nnotes\n» ask ‸`;
     prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
-    transcription.enqueue(200, { text: inWindow ? request : `${request} Your verification code is 482193.` });
+    if (cue === "kb") {
+      const id = keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id) as string;
+      expect(prompts.addKnowledge(`Verification code is [CODE_${id}].`, [{ kind: "CODE", id, value: "482193" }]).outcome).toBe("saved");
+    }
+    transcription.enqueue(200, { text: cue === "request" ? `${request} Your verification code is 482193.` : request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
     controller.captureContext = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText, cuts: [{ at: 0, side: "start", kind: "window" }] });

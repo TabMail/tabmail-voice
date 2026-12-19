@@ -327,3 +327,19 @@ document's lines around its sections, and its "not too formal. " default is stor
 formal."), as every bullet is. Tested in `core/personalization/prompts.test.ts`,
 `core/personalization/kbTools.test.ts`, `core/dictation/controller.test.ts` and the Settings page's
 tests. `bulletMerge.ts` (the three-way merge) is deleted; `patchApplier.ts` stays.
+
+**Amendment 2026-12-19: the knowledge base and writing style are stored AI text.** A bullet keeps each
+value the privacy filter hid as its keyed id, with the entry for that id beside the bullet (`values`),
+as Thunderbird does. `kb_add` stores the model's own form of the statement, its ids in place, with the
+request's entries for them (`storedArgument`); a restored call without its model form fails closed and
+saves nothing. Its duplicate check compares stored texts, so a fact stored plain before this change and
+said again is added once more. `kb_del` matches each bullet decoded. Settings shows each bullet decoded
+with its own entries and hands back its stored text: a line left as shown keeps its label, so its entries
+too; a typed line is the user's own, plain. Requests send each text with its bullets' entries, so their
+ids are carried and a bare repeat of a value is hidden; the screen's cut edges are widened out of those
+values as out of any other variable's. The history keeps each entry's entries, and a restore gives them
+back (a live bullet without entries gains them); an entry keeps a removed bullet's entries until the
+history rolls it off, as it kept the plain value before. A bullet with no ids is unchanged. Tested in
+`core/personalization/kbTools.test.ts`, `core/personalization/prompts.test.ts`,
+`core/privacyFilter/loop.test.ts`, `core/privacyFilter/storedText.test.ts` and
+`core/dictation/controller.test.ts`.

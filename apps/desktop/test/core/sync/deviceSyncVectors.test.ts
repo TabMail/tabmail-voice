@@ -13,13 +13,13 @@ import type { PrivacyValue } from "../../../src/core/privacyFilter/storedText.js
 
 // The shared conformance vectors and default catalog, byte-identical in TabMail for Thunderbird, iOS and
 // Voice: a change to either is made in all three, and these hashes with it.
-const vectorsSha256 = "09c68dff27ea405cfa94b06bf91d52456e52ed8797d1134a0b6d37bb67f58247";
+const vectorsSha256 = "6c1413a43b1a7153309632e49745daf9ed11cd905e364fd4f1abbe3882368e79";
 const catalogSha256 = "1ca6383ba9af86b42e13736b453cc3932297da32141aaf21a08c2055d9339f5f";
 
 const vectorsBytes = readFileSync(join(__dirname, "device-sync-vectors.json"));
 const catalogBytes = readFileSync(join(__dirname, "../../../src/core/sync/device-sync-default-catalog.json"));
 
-/** A live bullet: section, text, label name and n, then its entries when it has any (D13-VALUES). */
+/** A live bullet: section, text, label name and n, then its entries when it has any (DS-VALUES). */
 type Tuple = [string, string, string, number] | [string, string, string, number, PrivacyValue[]];
 type Item = [string, string];
 

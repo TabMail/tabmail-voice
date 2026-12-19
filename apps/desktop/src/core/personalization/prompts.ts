@@ -141,9 +141,6 @@ export interface KnowledgeCapture {
   bullets: Bullet[] | null;
 }
 
-/** The writing style as agent requests send it: each section under "# <section>" with what it holds, a
- * section holding nothing left out. Without the rest of Thunderbird's document, whose "Strictly follow these
- * instructions in future responses" would also govern the chat window's replies (ADR-DESK-063). */
 /** `text`, rendered from `state`, as a request sends it: encoded with the entries of the ids standing in it, or plain
  * when none do. */
 function storedField(text: string, state: FieldState): string | EncodedText {
@@ -151,6 +148,9 @@ function storedField(text: string, state: FieldState): string | EncodedText {
   return values === undefined ? text : new EncodedText(text, values);
 }
 
+/** The writing style as agent requests send it: each section under "# <section>" with what it holds, a
+ * section holding nothing left out. Without the rest of Thunderbird's document, whose "Strictly follow these
+ * instructions in future responses" would also govern the chat window's replies (ADR-DESK-063). */
 function sentWritingStyle(state: FieldState): string {
   return sectionHeaders.composition
     .map(([key, name]) => ({ heading: `# ${name}`, body: state.bullets.filter((bullet) => bullet.section === key).map((bullet) => `- ${bullet.text}`) }))
@@ -411,15 +411,12 @@ export class UserPrompts extends Observable implements BulletStore {
     // R22: bullets shown while an upgrade was unsaved carry no labels, and nothing is saved from them.
     if (shown.some((bullet) => bullet.labels.length === 0)) return false;
     const captured = shown.flatMap((bullet) => bullet.labels.map(([name, n]) => ({ section, text: bullet.stored, name, n })));
-    // A line left as it was shown keeps its stored text and entries; a typed line is the user's own, plain.
-    const entries = fieldValues(this.sync.state(field).bullets);
+    // A line left as it was shown is its bullet's stored text, so its label (and the label's entries) is kept; a typed
+    // line is the user's own, plain.
     const result = edited
       .map((typed) => bulletText(typed))
       .filter((text) => text !== "")
-      .map((text) => {
-        const kept = shown.find((bullet) => bullet.text === text);
-        return kept === undefined ? { section, text } : { section, text: kept.stored, values: valuesFor(kept.stored, entries) };
-      });
+      .map((text) => ({ section, text: shown.find((bullet) => bullet.text === text)?.stored ?? text }));
     return this.fromSettings(this.local(this.sync.commitCapture([{ field, captured, result }]))).outcome !== "unsaved";
   }
 

@@ -727,7 +727,25 @@ describe("UserPrompts", () => {
       expect(sent.writingStyle).toBeTypeOf("string");
       // Kept with the bullet across a restart.
       expect(new UserPrompts(store).personalization.knowledgeBase).toMatchObject({ text: `- alpha\n- ${stored}`, values: [entry] });
-      expect(JSON.stringify(store.get(kbStateKey))).not.toContain(`${stored}","0`);
+      // Stored beside the 4-element tuples a released app reads, under the bullet's label.
+      const kept = store.get(kbStateKey) as { bullets: unknown[][]; values?: unknown };
+      expect(kept.bullets.map((tuple) => tuple.length)).toEqual([4, 4]);
+      expect(kept.values).toEqual([[expect.any(String), expect.any(Number), [entry]]]);
+    });
+
+    test("the writing style is sent with its own bullets' entries", () => {
+      const { prompts, store } = setup();
+      const shown = shownSection(prompts, language);
+      expect(prompts.editCompositionSection(language, shown, [...shown.map((bullet) => bullet.text), "Sign as Sam."])).toBe(true);
+      expect(prompts.personalization.writingStyle).toBeTypeOf("string");
+      // A bullet with entries, stored as Device Sync stores one it receives.
+      const field = store.get(compositionStateKey) as { bullets: unknown[][]; seen: Record<string, number> };
+      store.set(compositionStateKey, { ...field, bullets: [...field.bullets, [language, stored, "0000000100000009", 1]], seen: { ...field.seen, "0000000100000009": 1 }, values: [["0000000100000009", 1, [entry]]] });
+      const sent = new UserPrompts(store).personalization.writingStyle;
+      expect(sent).toBeInstanceOf(EncodedText);
+      expect((sent as EncodedText).text).toContain(`- ${stored}`);
+      expect((sent as EncodedText).values).toEqual([entry]);
+      expect(new UserPrompts(store).personalization.knowledgeBase).toBeTypeOf("string");
     });
 
     test("Settings shows a bullet decoded; a line left as shown keeps its stored text and entries, a typed one is plain", () => {
@@ -742,6 +760,36 @@ describe("UserPrompts", () => {
       expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["Door code is 482913, ring twice."])).toBe(true);
       expect(prompts.knowledgeBase).toBe("- Door code is 482913, ring twice.");
       expect(prompts.personalization.knowledgeBase).toBeTypeOf("string");
+    });
+
+    test("a restore gives a live bullet without entries the history's entries for it, under its own label", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      prompts.addKnowledge(stored, [entry]);
+      prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", decoded, "beta"]);
+      prompts.flushHistory();
+      const kept = prompts.history.at(-1);
+      expect(kept?.values).toEqual([entry]);
+      // The bullet goes, then comes back without its entries (as from a device that had none).
+      prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", "beta"]);
+      prompts.addKnowledge(stored);
+      const label = prompts.shown("kb", "").find((bullet) => bullet.stored === stored)?.labels;
+      expect(prompts.shown("kb", "").map((bullet) => bullet.text)).toContain(stored);
+      expect(prompts.restore(kept?.id ?? "")).toBe(true);
+      const after = prompts.shown("kb", "").find((bullet) => bullet.stored === stored);
+      expect(after?.text).toBe(decoded);
+      expect(after?.labels).toEqual(label);
+      expect((prompts.personalization.knowledgeBase as EncodedText).values).toEqual([entry]);
+    });
+
+    test("Settings lists a history entry's removals decoded", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", "beta"])).toBe(true);
+      prompts.flushHistory();
+      const before = prompts.history.at(-1);
+      expect(before).toBeDefined();
+      prompts.addKnowledge(stored, [entry]);
+      prompts.flushHistory();
+      expect(personalizationState(prompts).history.find((item) => item.id === before?.id)?.removes).toEqual([decoded]);
     });
 
     test("a history entry keeps its texts' entries, a restore brings the bullet back with them, and Settings lists it decoded", () => {

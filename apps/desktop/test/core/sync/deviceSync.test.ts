@@ -456,6 +456,30 @@ describe("the relay's size (DS-CHUNK, DS-OVERSIZE)", () => {
     expect(most).toBeGreaterThanOrEqual(10);
   });
 
+  /** A bullet's entries travel in its own part, beside the tuples (DS-VALUES): every part, with its `values`, stays
+   * within the budget, and each part carries exactly its own bullets' entries. */
+  test("a field whose bullets carry entries keeps every part within it, whatever the budget", () => {
+    let most = 0;
+    for (let budget = 440; budget <= 540; budget += 1) {
+      const prompts = new UserPrompts(new MemoryStore(), { budget: () => budget });
+      for (let index = 1; index <= 30; index += 1) {
+        const id = `k${String(index).padStart(9, "0")}`;
+        if (index % 3 === 0) prompts.addKnowledge(`Fact number ${index} of thirty`);
+        else prompts.addKnowledge(`Code [CODE_${id}] is fact ${index}`, [{ kind: "CODE", id, value: `${100000 + index}` }]);
+      }
+      const outgoing = prompts.sync.outgoing("kb");
+      if (outgoing.kind !== "messages") throw new Error(`budget ${budget}: ${outgoing.kind}`);
+      most = Math.max(most, outgoing.messages.length);
+      for (const message of outgoing.messages) {
+        expect(new TextEncoder().encode(JSON.stringify(message)).length, `budget ${budget}`).toBeLessThanOrEqual(budget);
+        const labels = message.bullets.filter((bullet) => bullet[1].includes("[CODE_")).map((bullet) => `${bullet[2]}/${bullet[3]}`);
+        expect((message.values ?? []).map(([name, n]) => `${name}/${n}`), `budget ${budget}`).toEqual(labels);
+      }
+      expect(outgoing.messages.flatMap((message) => message.bullets).map((bullet) => bullet[1])).toEqual(prompts.sync.state("kb").bullets.map((bullet) => bullet.text));
+    }
+    expect(most).toBeGreaterThanOrEqual(10);
+  });
+
   /** The budget counts UTF-8 bytes, which the relay limits: text whose characters take two or four
    * bytes, here accented letters and owls (two UTF-16 units each), splits as its bytes require. */
   test("a field of multibyte text keeps every part within it in UTF-8 bytes, whatever the budget", () => {
