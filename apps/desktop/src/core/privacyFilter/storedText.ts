@@ -9,7 +9,7 @@
 
 import { keyedId } from "./module/privacyFilter/keyedId.js";
 import { readValues } from "./module/privacyFilter/encoded.js";
-import { bundledEngine, PrivacyFilterError, type PrivacyToolRound } from "./loop.js";
+import { bundledEngine, PrivacyFilterError, type PrivacyToolLoop, type PrivacyToolRound } from "./loop.js";
 import type { PrivacyKeys } from "./privacyKey.js";
 
 /** One entry of stored AI text: the value a keyed id `[KIND_id]` in it stands for. */
@@ -36,6 +36,23 @@ export function storedValues(raw: unknown): PrivacyValue[] {
 export function storedPiece(recorder: PrivacyToolRound, text: string, values: readonly PrivacyValue[]): string {
   if (text === "" || storedValues(values).length === 0) return text;
   return recorder.encoded(text, values);
+}
+
+/** A tool's argument `name` as it stores it (TB `storedArgument`): on a flagged call (`forwarded`, the call's model-form
+ * arguments, given), the model's own form, its ids in place, with the chain context's entries for them
+ * (`privacy.values`); on an unflagged call, `restored` (the call as written: nothing in it was hidden), with no entries.
+ * A flagged call without the model form, or without its chain, fails closed. */
+export function storedArgument(
+  forwarded: Record<string, unknown> | undefined,
+  privacy: Pick<PrivacyToolLoop, "values"> | undefined,
+  name: string,
+  restored: string,
+): StoredText {
+  if (forwarded === undefined) return { text: restored, values: [] };
+  const text = forwarded[name];
+  if (typeof text !== "string") throw new PrivacyFilterError("noModelForm");
+  if (privacy === undefined) throw new PrivacyFilterError("noRecorder");
+  return { text, values: privacy.values([text]) };
 }
 
 /** A stored text as a screen shows it: each id with an entry in `values` written as its value; any other id stays an id

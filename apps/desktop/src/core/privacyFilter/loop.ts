@@ -17,9 +17,10 @@ import { PrivacyEngine } from "./module/privacyFilter/exchange.js";
 import { placeholderKey } from "./module/privacyFilter/placeholder.js";
 import { PrivacyCarried } from "./module/privacyFilter/restore.js";
 import { PrivacyToolRound as ModuleToolRound } from "./module/privacyFilter/toolRound.js";
+import type { EncodedText } from "./module/privacyFilter/encoded.js";
 import type { PrivacyOffsetMap } from "./module/privacyFilter/offsetMap.js";
 import { partStrings } from "./module/privacyFilter/parts.js";
-import type { CompletionsMessage, ToolCall } from "../backend/completions.js";
+import type { CompletionsMessage, SentMessage, ToolCall } from "../backend/completions.js";
 import { caretMarker, screenMarkerOffsets } from "../dictation/screenContext.js";
 import type { PrivacyValue, StoredText } from "./storedText.js";
 
@@ -87,7 +88,7 @@ export const PrivacyLoopScope = Object.freeze({
 /** What a request's send reads of its privacy step: whether to flag it, the message to send, and the reply restored. */
 export interface RequestPrivacy {
   readonly flagged: boolean;
-  prepare(message: CompletionsMessage): CompletionsMessage;
+  prepare(message: CompletionsMessage): SentMessage;
   restoredReply(text: string): string;
 }
 
@@ -100,7 +101,7 @@ export class PrivacyPreparedRequest implements RequestPrivacy {
    * `sent` is it filtered; `restored` reads the reply back, and `flagged` says whether `sent` carries a placeholder. */
   constructor(
     message: CompletionsMessage,
-    private readonly sent: CompletionsMessage,
+    private readonly sent: SentMessage,
     private readonly reader: { readonly flagged: boolean; restored(text: string): string },
   ) {
     this.input = JSON.stringify(message);
@@ -111,7 +112,7 @@ export class PrivacyPreparedRequest implements RequestPrivacy {
   }
 
   /** The filtered message; throws `startedChainChanged`, and nothing is sent, when given another message. */
-  prepare(message: CompletionsMessage): CompletionsMessage {
+  prepare(message: CompletionsMessage): SentMessage {
     if (JSON.stringify(message) !== this.input) throw new PrivacyFilterError("startedChainChanged");
     return this.sent;
   }
@@ -135,7 +136,7 @@ export type PreparedToolCall = ToolCall & { forwardedArguments?: Record<string, 
 export class PrivacyToolLoop {
   private context: PrivacyFilterContext;
   private chain: PrivacyFilterChain | null = null;
-  private held: { input: string; sent: CompletionsMessage } | null = null;
+  private held: { input: string; sent: SentMessage } | null = null;
   private readonly written = new Map<string, Placeholder>();
   private carried: PrivacyCarried;
 
@@ -163,7 +164,7 @@ export class PrivacyToolLoop {
    * `scanOnly` is, but is never left out past the bound: the read the screen text was cut from. Throws a
    * `PrivacyFilterError` (`startedChainChanged` when the message differs, `frozenPrefix`, `contextBound`), and nothing
    * is to be sent. */
-  prepare(message: CompletionsMessage, scanOnly: readonly string[] = [], marked: readonly string[] = [], kept: readonly string[] = []): CompletionsMessage {
+  prepare(message: CompletionsMessage, scanOnly: readonly string[] = [], marked: readonly string[] = [], kept: readonly string[] = []): SentMessage {
     const input = JSON.stringify(message);
     if (this.held !== null && this.chain !== null) {
       if (this.held.input !== input) throw new PrivacyFilterError("startedChainChanged");
@@ -171,7 +172,11 @@ export class PrivacyToolLoop {
       return this.held.sent;
     }
     const keys = Object.keys(message.vars).sort();
-    const texts = keys.map((key) => (marked.includes(key) ? unmarked(message.vars[key] ?? "") : { text: message.vars[key] ?? "", at: [] }));
+    // A stored AI text (`EncodedText`) goes as an encoded part, its ids carried; only a screen render is marked.
+    const texts = keys.map((key) => {
+      const value = message.vars[key] ?? "";
+      return marked.includes(key) && typeof value === "string" ? unmarked(value) : { text: value, at: [] as number[] };
+    });
     const parts = texts.map(({ text }) => ({ text }));
     let chain: PrivacyFilterChain;
     try {
@@ -197,7 +202,7 @@ export class PrivacyToolLoop {
       if (typeof text !== "string" || map === undefined) throw new PrivacyFilterError("unfilteredField");
       vars[key] = remarked(text, texts[i]?.at ?? [], map);
     });
-    const sent: CompletionsMessage = { role: message.role, content: message.content, vars };
+    const sent: SentMessage = { role: message.role, content: message.content, vars };
     this.chain = chain;
     this.held = { input, sent };
     this.record(chain.first.filtered.written);
@@ -210,7 +215,7 @@ export class PrivacyToolLoop {
     return { engine: this.scope.engine, context: this.context, scanOnly };
   }
 
-  private newChain(parts: { text: string }[], scanOnly: readonly string[]): PrivacyFilterChain {
+  private newChain(parts: { text: string | EncodedText }[], scanOnly: readonly string[]): PrivacyFilterChain {
     // The copied JavaScript's default `scanOnly = []` reads as `never[]` to TypeScript.
     return new PrivacyFilterChain(this.scope.engine.filter, this.context, parts, { scanOnly: [...scanOnly] as never[] });
   }

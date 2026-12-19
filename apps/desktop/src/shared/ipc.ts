@@ -478,14 +478,14 @@ function isBulletList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((bullet) => typeof bullet === "string");
 }
 
-/** Bullets as Settings showed them, each with its labels (`ShownBullet`). */
+/** Bullets as Settings showed them, each with its stored text and labels (`ShownBullet`). */
 function isShownList(value: unknown): value is ShownBullet[] {
   return (
     Array.isArray(value) &&
     value.every((bullet: unknown) => {
       if (!bullet || typeof bullet !== "object") return false;
-      const { text, labels } = bullet as Record<string, unknown>;
-      return typeof text === "string" && Array.isArray(labels) && labels.every((label: unknown) => Array.isArray(label) && label.length === 2 && isName(label[0]) && Number.isSafeInteger(label[1]) && (label[1] as number) >= 1);
+      const { text, stored, labels } = bullet as Record<string, unknown>;
+      return typeof text === "string" && typeof stored === "string" && Array.isArray(labels) && labels.every((label: unknown) => Array.isArray(label) && label.length === 2 && isName(label[0]) && Number.isSafeInteger(label[1]) && (label[1] as number) >= 1);
     })
   );
 }

@@ -26,9 +26,9 @@ const labels = new Map<string, string>();
  * label `name`, as a bullet deleted and added again elsewhere comes back under a new one. */
 function shownBullets(bullets: (string | { text: string; name: string })[]): ShownBullet[] {
   return bullets.map((bullet) => {
-    if (typeof bullet !== "string") return { text: bullet.text, labels: [[bullet.name, 1]] };
+    if (typeof bullet !== "string") return { text: bullet.text, stored: bullet.text, labels: [[bullet.name, 1]] };
     if (!labels.has(bullet)) labels.set(bullet, `00000001${(labels.size + 1).toString(16).padStart(8, "0")}`);
-    return { text: bullet, labels: [[labels.get(bullet) as string, 1]] };
+    return { text: bullet, stored: bullet, labels: [[labels.get(bullet) as string, 1]] };
   });
 }
 
@@ -787,7 +787,7 @@ describe("Settings page", () => {
       // The other device deletes the bullet and adds it again: the same text under its own label.
       expect(edit(there, [])).toBe(true);
       expect(edit(there, ["Alpha."])).toBe(true);
-      expect(shown(there)).toEqual([{ text: "Alpha.", labels: [["0000000b00000001", 1]] }]);
+      expect(shown(there)).toEqual([{ text: "Alpha.", stored: "Alpha.", labels: [["0000000b00000001", 1]] }]);
       relay(there, here);
       await page.push(state());
 
@@ -796,7 +796,7 @@ describe("Settings page", () => {
       expect(page.commands).toEqual([]);
       expect(shown(here)).toEqual(shown(there));
       relay(here, there);
-      expect(shown(there)).toEqual([{ text: "Alpha.", labels: [["0000000b00000001", 1]] }]);
+      expect(shown(there)).toEqual([{ text: "Alpha.", stored: "Alpha.", labels: [["0000000b00000001", 1]] }]);
     });
 
     /** The knowledge base changed elsewhere (`kb_add`, `kb_del`) while Settings shows it:

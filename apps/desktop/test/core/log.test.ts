@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, test } from "vitest";
 import { BackendLog } from "../../src/core/backend/http.js";
-import { CompletionsClient, type CompletionsMessage } from "../../src/core/backend/completions.js";
+import { CompletionsClient, type SentMessage } from "../../src/core/backend/completions.js";
 import { TranscriptionClient } from "../../src/core/backend/transcription.js";
 import { block, configureLog, isDebugLogging, log, type LogLevel, setDebugMode } from "../../src/core/log.js";
 import { type ScreenContext, ScreenContextProbe } from "../../src/core/dictation/screenContext.js";
@@ -96,7 +96,7 @@ describe("content log", () => {
 
   test("a completions call logs its request, variables and raw reply but not the token", async () => {
     const screenText = `## Inbox\n» Dear Alex,‸\n${"long screen line\n".repeat(2_000)}`;
-    const message: CompletionsMessage = { role: "system", content: "system_prompt_example", vars: { screen_text: screenText, user_request: "reply to Alex" } };
+    const message: SentMessage = { role: "system", content: "system_prompt_example", vars: { screen_text: screenText, user_request: "reply to Alex" } };
     const stream = Fixtures.completionsStream(`{"assistant":"Composed reply.","thinking":""}`);
     const stub = new StubTransport();
     stub.enqueue(200, stream);
@@ -131,7 +131,7 @@ describe("content log", () => {
     const client = new CompletionsClient(baseURL, "1.0", stub.transport);
 
     const entries = await loggedContent(async () => {
-      const message: CompletionsMessage = { role: "system", content: "p", vars: {} };
+      const message: SentMessage = { role: "system", content: "p", vars: {} };
       await client.complete(message, plainRequest(message), "t").catch(() => undefined);
     });
 

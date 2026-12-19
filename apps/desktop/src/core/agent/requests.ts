@@ -11,6 +11,7 @@ import { elapsed, log } from "../log.js";
 import type { ScreenContext } from "../dictation/screenContext.js";
 import { scanText, screenTextWithoutCutEdges } from "../dictation/cleanupPrivacy.js";
 import { trimWhitespace } from "../util/text.js";
+import { type EncodedText, plainText } from "../privacyFilter/module/privacyFilter/encoded.js";
 import { AgentError, type AgentToolID, agentToolIDs, agentTools, screenVariables } from "./tools.js";
 import { PrivacyFilterError, type PrivacyToolLoop } from "../privacyFilter/loop.js";
 import type { StoredText } from "../privacyFilter/storedText.js";
@@ -18,8 +19,9 @@ import type { StoredText } from "../privacyFilter/storedText.js";
 /** The user's knowledge base and writing style (`UserPrompts`), as they were when the request
  * started: a change meanwhile applies to the next one (ADR-DESK-063). */
 export interface Personalization {
-  knowledgeBase: string;
-  writingStyle: string;
+  /** Stored AI text: an `EncodedText` when its bullets keep entries for ids in it (`UserPrompts.personalization`). */
+  knowledgeBase: string | EncodedText;
+  writingStyle: string | EncodedText;
 }
 
 /** The terminal handler that completed the request, and the text it delivered. */
@@ -202,7 +204,7 @@ export const DesktopAgent = {
   withoutCutEdges(message: CompletionsMessage, context: ScreenContext | null, privacy: PrivacyToolLoop, scanOnly: readonly string[]): { message: CompletionsMessage; kept: string[] } {
     if (context === null || (context.cuts ?? []).length === 0) return { message, kept: [] };
     const kept = [scanText(context)];
-    const others = Object.entries(message.vars).flatMap(([key, value]) => (key === "screen_text" ? [] : [value]));
+    const others = Object.entries(message.vars).flatMap(([key, value]) => (key === "screen_text" ? [] : [plainText(value)]));
     let text: string;
     try {
       text = screenTextWithoutCutEdges(context, privacy.known([...kept, ...others, ...scanOnly]));

@@ -5,7 +5,9 @@
 import type { Personalization } from "../agent/requests.js";
 import * as config from "../config.js";
 import { log } from "../log.js";
-import { type Bullet, type BulletText, type Catalog, displayedSections, type FieldState, hasLineBreak, isMarkerText, isName, parse, render, sectionHeaders, trim } from "../sync/bullets.js";
+import { type Bullet, type BulletText, type Catalog, displayedSections, type FieldState, fieldValues, hasLineBreak, isMarkerText, isName, type LabelValues, labelValues, parse, render, sectionHeaders, trim, valuesFor, withLabelValues } from "../sync/bullets.js";
+import { EncodedText } from "../privacyFilter/module/privacyFilter/encoded.js";
+import { decodedText, type PrivacyValue, storedValues } from "../privacyFilter/storedText.js";
 import { BulletSync, type BulletStore, type CapturedChange, type CommitKind, type CommitResult } from "../sync/bulletSync.js";
 import { type KeyValueStore, type StoreProblem, storedString } from "../util/keyValueStore.js";
 import { Observable } from "../util/observable.js";
@@ -29,12 +31,15 @@ const Key = {
 /** Keys a development build kept for an earlier Device Sync merge: removed with the upgrade. */
 const retiredKeys = (field: PromptField) => [`device_sync_ts:${field}`, `device_peer_base:${field}`, `device_peer_base_ts:${field}`];
 
-/** One field as stored: its skeleton lines, live bullets (section, text, name, n) and seen map. */
+/** One field as stored: its skeleton lines, live bullets (section, text, name, n), seen map, and the
+ * privacy entries of the bullets that hold keyed ids, beside the tuples (as a Device Sync part carries
+ * them). */
 interface StoredField {
   head: string[];
   tail: string[];
   bullets: [string, string, string, number][];
   seen: Record<string, number>;
+  values?: LabelValues[];
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -61,16 +66,20 @@ function storedState(field: PromptField, value: unknown): FieldState | null {
     }
   }
   if (skipped > 0) log.error(`UserPrompts: ${field} held ${skipped} entries that aren't bullets or seen counters; left out`);
-  return { head: isStringArray(stored.head) ? stored.head : [], tail: isStringArray(stored.tail) ? stored.tail : [], bullets, seen };
+  // A malformed `values` field or row reads as none and never refuses its bullets.
+  return { head: isStringArray(stored.head) ? stored.head : [], tail: isStringArray(stored.tail) ? stored.tail : [], bullets: withLabelValues(bullets, stored.values), seen };
 }
 
 function toStored(state: FieldState): StoredField {
-  return {
+  const stored: StoredField = {
     head: state.head,
     tail: state.tail,
     bullets: state.bullets.map((bullet) => [bullet.section, bullet.text, bullet.name, bullet.n]),
     seen: Object.fromEntries(state.seen),
   };
+  const values = labelValues(state.bullets);
+  if (values !== undefined) stored.values = values;
+  return stored;
 }
 
 /** The built-in skeletons (DS-SKELETON): the default texts' lines around their sections. */
@@ -111,12 +120,16 @@ export interface PromptHistoryEntry {
   fields: PromptField[];
   composition: string;
   kb: string;
+  /** The entries of the ids the two texts hold (stored AI text); absent when there are none. Read with
+   * `storedValues`: a malformed field reads as none. */
+  values?: PrivacyValue[];
 }
 
-/** A bullet as Settings showed it: its text and the labels it had then (DS-CAPTURE), which an edit
- * hands back. */
+/** A bullet as Settings showed it: its text as shown (each id with an entry decoded), its stored text, and the labels
+ * it had then (DS-CAPTURE), which an edit hands back. */
 export interface ShownBullet {
   text: string;
+  stored: string;
   labels: [string, number][];
 }
 
@@ -131,6 +144,13 @@ export interface KnowledgeCapture {
 /** The writing style as agent requests send it: each section under "# <section>" with what it holds, a
  * section holding nothing left out. Without the rest of Thunderbird's document, whose "Strictly follow these
  * instructions in future responses" would also govern the chat window's replies (ADR-DESK-063). */
+/** `text`, rendered from `state`, as a request sends it: encoded with the entries of the ids standing in it, or plain
+ * when none do. */
+function storedField(text: string, state: FieldState): string | EncodedText {
+  const values = valuesFor(text, fieldValues(state.bullets));
+  return values === undefined ? text : new EncodedText(text, values);
+}
+
 function sentWritingStyle(state: FieldState): string {
   return sectionHeaders.composition
     .map(([key, name]) => ({ heading: `# ${name}`, body: state.bullets.filter((bullet) => bullet.section === key).map((bullet) => `- ${bullet.text}`) }))
@@ -232,18 +252,30 @@ export class UserPrompts extends Observable implements BulletStore {
     return render("kb", this.sync.state("kb"));
   }
 
+  /** The entries of the ids the writing style's and the knowledge base's bullets hold (stored AI text). */
+  get storedValues(): PrivacyValue[] {
+    return fieldValues([...this.sync.state("composition").bullets, ...this.sync.state("kb").bullets]);
+  }
+
   /** Both texts as an agent request sends them, read now: the knowledge base whole, the writing
-   * style's sections (`sentWritingStyle`). */
+   * style's sections (`sentWritingStyle`). Each is stored AI text: with its bullets' entries for the ids standing in it,
+   * an `EncodedText`, so the request carries its ids (TB `getUserKBPrompt`). */
   get personalization(): Personalization {
-    return { knowledgeBase: this.knowledgeBase, writingStyle: sentWritingStyle(this.sync.state("composition")) };
+    const kb = this.sync.state("kb");
+    const composition = this.sync.state("composition");
+    return {
+      knowledgeBase: storedField(render("kb", kb), kb),
+      writingStyle: storedField(sentWritingStyle(composition), composition),
+    };
   }
 
   /** The live bullets of `field`'s `section`, in order, as Settings shows them. While an upgrade is
    * unsaved they carry no labels, and an edit of them is refused (R22). */
   shown(field: PromptField, section: string): ShownBullet[] {
     const captured = this.sync.capture(field, [section]);
-    if (captured === null) return this.sync.state(field).bullets.filter((bullet) => bullet.section === section).map((bullet) => ({ text: bullet.text, labels: [] }));
-    return captured.map((bullet) => ({ text: bullet.text, labels: [[bullet.name, bullet.n]] }));
+    const shown = (bullet: Bullet) => decodedText(bullet.text, bullet.values ?? []);
+    if (captured === null) return this.sync.state(field).bullets.filter((bullet) => bullet.section === section).map((bullet) => ({ text: shown(bullet), stored: bullet.text, labels: [] }));
+    return captured.map((bullet) => ({ text: shown(bullet), stored: bullet.text, labels: [[bullet.name, bullet.n]] }));
   }
 
   /** The knowledge base as an agent request takes it at key-down (`KnowledgeCapture`). */
@@ -278,9 +310,9 @@ export class UserPrompts extends Observable implements BulletStore {
     return this.editSection("kb", "", shown, edited);
   }
 
-  /** `kb_add`: DS-ADD of `text` to the knowledge base. */
-  addKnowledge(text: string): CommitResult {
-    return this.local(this.sync.add("kb", [{ section: "", text }]));
+  /** `kb_add`: DS-ADD of `text` to the knowledge base, with `values`, the entries of the ids in it. */
+  addKnowledge(text: string, values: readonly PrivacyValue[] = []): CommitResult {
+    return this.local(this.sync.add("kb", [{ section: "", text, values: valuesFor(text, values) }]));
   }
 
   /** `kb_del`: of the labels an agent request captured, those of `item` deleted (DS-CAPTURE). */
@@ -319,7 +351,12 @@ export class UserPrompts extends Observable implements BulletStore {
       const captured = this.sync.capture(field, sections);
       // R22: refused while an upgrade is unsaved.
       if (captured === null) return false;
-      changes.push({ field, captured, result: parse(field, field === "kb" ? entry.kb : entry.composition).bullets.filter((bullet) => sections.includes(bullet.section)) });
+      // Each restored bullet keeps the entries of the ids in it, from the entry or the texts as they are now.
+      const entries = [...storedValues(entry.values), ...this.storedValues];
+      const result = parse(field, field === "kb" ? entry.kb : entry.composition).bullets
+        .filter((bullet) => sections.includes(bullet.section))
+        .map((bullet) => ({ section: bullet.section, text: bullet.text, values: valuesFor(bullet.text, entries) }));
+      changes.push({ field, captured, result });
     }
     return this.fromSettings(this.local(this.sync.commitCapture(changes))).outcome !== "unsaved";
   }
@@ -373,8 +410,16 @@ export class UserPrompts extends Observable implements BulletStore {
   private editSection(field: PromptField, section: string, shown: readonly ShownBullet[], edited: readonly string[]): boolean {
     // R22: bullets shown while an upgrade was unsaved carry no labels, and nothing is saved from them.
     if (shown.some((bullet) => bullet.labels.length === 0)) return false;
-    const captured = shown.flatMap((bullet) => bullet.labels.map(([name, n]) => ({ section, text: bullet.text, name, n })));
-    const result = edited.map((typed) => ({ section, text: bulletText(typed) })).filter((bullet) => bullet.text !== "");
+    const captured = shown.flatMap((bullet) => bullet.labels.map(([name, n]) => ({ section, text: bullet.stored, name, n })));
+    // A line left as it was shown keeps its stored text and entries; a typed line is the user's own, plain.
+    const entries = fieldValues(this.sync.state(field).bullets);
+    const result = edited
+      .map((typed) => bulletText(typed))
+      .filter((text) => text !== "")
+      .map((text) => {
+        const kept = shown.find((bullet) => bullet.text === text);
+        return kept === undefined ? { section, text } : { section, text: kept.stored, values: valuesFor(kept.stored, entries) };
+      });
     return this.fromSettings(this.local(this.sync.commitCapture([{ field, captured, result }]))).outcome !== "unsaved";
   }
 
@@ -436,7 +481,8 @@ export class UserPrompts extends Observable implements BulletStore {
 
   /** Records both texts as they are now. A history that can't be written loses the entry only. */
   private record(source: PromptHistorySource, fields: PromptField[]): void {
-    const entry: PromptHistoryEntry = { id: globalThis.crypto.randomUUID(), timestamp: new Date().toISOString(), source, fields, composition: this.composition, kb: this.knowledgeBase };
+    const values = valuesFor(`${this.composition}\n${this.knowledgeBase}`, this.storedValues);
+    const entry: PromptHistoryEntry = { id: globalThis.crypto.randomUUID(), timestamp: new Date().toISOString(), source, fields, composition: this.composition, kb: this.knowledgeBase, ...(values === undefined ? {} : { values }) };
     const history = [...this.history, entry].slice(-config.promptHistoryMax);
     if (!this.store.set(Key.history, history)) log.error("UserPrompts: history entry not kept");
   }

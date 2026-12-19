@@ -1285,7 +1285,7 @@ export class DictationController extends Observable {
       ...(connectorTools.length === 0 ? [] : [{ name: config.confirmationTool, terminal: false, preservesConfirmation: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConfirmationTool(call, round, (tool, args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) }]),
       ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConnectorTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) })),
       ...MemoryTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, progressLabel: config.memoryToolProgressLabel, run: (call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runMemoryTool(call, memory, recorder) })),
-      ...KBTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, run: async (call: ToolCall) => this.runKBTool(call) })),
+      ...KBTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, run: async (call: ToolCall) => this.runKBTool(call, privacy) })),
       ...(windowRead !== null && context !== null ? [{ name: config.screenReadTool, terminal: false, bubble: screenReadBubble, progressLabel: config.screenReadProgressLabel, run: (_call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runScreenRead(windowRead, recorder, privacy) }] : []),
       ...offered.map((name) => {
         const definition = agentTools[name];
@@ -1428,14 +1428,15 @@ export class DictationController extends Observable {
   /** Runs a knowledge-base tool: it edits only the user's own knowledge base, so it asks nothing.
    * Memory's bubble runs for it (`requestTools`); it runs at once, so the chat window shows no activity
    * for it, and Settings shows the change. */
-  private runKBTool(call: ToolCall): string {
+  private runKBTool(call: ToolCall, privacy: PrivacyToolLoop): string {
     const args = parsedJSON(call.function.arguments);
     if (!isJSONObject(args)) {
       log.error(`DictationController: ${call.function.name} called with arguments that aren't a JSON object`);
       return "Error: the arguments were not a JSON object.";
     }
     log.debug(`DictationController: running ${call.function.name}`);
-    return new KBTools(this.deps.prompts, this.dictationKBCapture).run(call.function.name, args);
+    // The call as the loop prepared it: `kb_add` stores the model's form of a restored statement, with its entries.
+    return new KBTools(this.deps.prompts, this.dictationKBCapture).run(call.function.name, args, (call as PreparedToolCall).forwardedArguments, privacy);
   }
 
   /** Keeps an agent-mode request and what came of it (`agent`, stored AI text with the entries `values`) in memory,

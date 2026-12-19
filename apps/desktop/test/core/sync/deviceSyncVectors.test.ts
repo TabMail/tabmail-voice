@@ -9,16 +9,18 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PromptField } from "../../../src/core/personalization/prompts.js";
 import { type Bullet, type Catalog, type CatalogEntry, defaultCatalog, parse, render, type SyncField, trim } from "../../../src/core/sync/bullets.js";
 import { BulletDevice, BulletRelay, DeviceStore, storeStates } from "../../support/bulletDevices.js";
+import type { PrivacyValue } from "../../../src/core/privacyFilter/storedText.js";
 
 // The shared conformance vectors and default catalog, byte-identical in TabMail for Thunderbird, iOS and
 // Voice: a change to either is made in all three, and these hashes with it.
-const vectorsSha256 = "f656a5bfffbec4597a5fb0c97b63d9b4946f13bd67eeebe8f9cf1ddcc304a4a8";
+const vectorsSha256 = "09c68dff27ea405cfa94b06bf91d52456e52ed8797d1134a0b6d37bb67f58247";
 const catalogSha256 = "1ca6383ba9af86b42e13736b453cc3932297da32141aaf21a08c2055d9339f5f";
 
 const vectorsBytes = readFileSync(join(__dirname, "device-sync-vectors.json"));
 const catalogBytes = readFileSync(join(__dirname, "../../../src/core/sync/device-sync-default-catalog.json"));
 
-type Tuple = [string, string, string, number];
+/** A live bullet: section, text, label name and n, then its entries when it has any (D13-VALUES). */
+type Tuple = [string, string, string, number] | [string, string, string, number, PrivacyValue[]];
 type Item = [string, string];
 
 interface ParseVector {
@@ -71,11 +73,11 @@ function hex(value: number): string {
 }
 
 function bullets(tuples: readonly Tuple[]): Bullet[] {
-  return tuples.map(([section, text, name, n]) => ({ section, text, name, n }));
+  return tuples.map(([section, text, name, n, values]) => (values === undefined ? { section, text, name, n } : { section, text, name, n, values }));
 }
 
 function tuples(list: readonly Bullet[]): Tuple[] {
-  return list.map((bullet) => [bullet.section, bullet.text, bullet.name, bullet.n]);
+  return list.map((bullet): Tuple => (bullet.values === undefined ? [bullet.section, bullet.text, bullet.name, bullet.n] : [bullet.section, bullet.text, bullet.name, bullet.n, [...bullet.values]]));
 }
 
 function sortedJSON<T>(values: readonly T[]): string[] {
@@ -155,7 +157,7 @@ class ScenarioRun {
         this.device(step.device).restart();
         return;
       case "add":
-        this.device(step.device).add(field as PromptField, step.section as string, step.text as string);
+        this.device(step.device).add(field as PromptField, step.section as string, step.text as string, step.values as PrivacyValue[] | undefined);
         return;
       case "delete":
         this.device(step.device).delete(field as PromptField, step.section as string, step.text as string);

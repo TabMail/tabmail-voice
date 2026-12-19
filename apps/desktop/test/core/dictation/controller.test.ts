@@ -3865,6 +3865,27 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(completions.requests[1]?.body).not.toContain("482193");
       });
 
+      /** The knowledge base is stored AI text too: `kb_add` keeps the model's form, a hidden value as its id with its
+       * entry, Settings shows it restored, and the next request carries the id and never the value. */
+      test("kb_add keeps a hidden value as its id, with its entry, and the next request carries the id", async () => {
+        const tag = `[CODE_${keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id)}]`;
+        transcription.enqueue(200, { text: "Your verification code is 482193, remember it" });
+        completions.enqueue(200, Fixtures.toolCalls([{ id: "kb", name: "kb_add", arguments: JSON.stringify({ statement: `Verification code is ${tag}` }) }]));
+        completions.enqueue(200, reply("Noted."));
+        const { controller } = await carryOut(selectionScreen(""));
+        controller.closeChat();
+        expect(prompts.knowledgeBase).toContain(`- [Pinned] Verification code is ${tag}.`);
+        expect(prompts.knowledgeBase).not.toContain("482193");
+        expect(prompts.shown("kb", "").map((bullet) => bullet.text)).toContain("[Pinned] Verification code is 482193.");
+
+        transcription.enqueue(200, { text: "what is my code" });
+        completions.enqueue(200, reply("It is in your notes."));
+        await holdAndRelease(controller, "agent");
+        expect(await eventually(() => completions.requests.length === 3)).toBe(true);
+        expect(String(completionsVars(2)?.user_kb_content)).toContain(`Verification code is ${tag}.`);
+        expect(completions.requests[2]?.body).not.toContain("482193");
+      });
+
       test("keeps two requests as two rows", async () => {
         transcription.enqueue(200, { text: "write we ship friday" });
         completions.enqueue(200, writes("compose", "We ship on Friday."));
