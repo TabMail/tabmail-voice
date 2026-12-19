@@ -17,6 +17,8 @@ export const ROUND_TRIP_KINDS: readonly RoundTripKind[] = [
   // A quote and a backslash: an answer read as JSON text would break or change it.
   { kind: "PASSWORD", text: 'Password: Xk7"mQ2\\p', original: 'Xk7"mQ2\\p' },
   { kind: "CARD", text: "Card 4111 1111 1111 1111 was charged.", original: "4111 1111 1111 1111" },
+  // A random-looking id with no cue word: only the ID rule finds it.
+  { kind: "ID", text: "Ref q7Zx9Lm2Pw8Rt4Kv here.", original: "q7Zx9Lm2Pw8Rt4Kv" },
   // Text already shaped like a placeholder travels as its own placeholder and comes back as written.
   { kind: "TEXT", text: "Quoted: [TEXT_a1b2c] here", original: "[TEXT_a1b2c]" },
 ];
