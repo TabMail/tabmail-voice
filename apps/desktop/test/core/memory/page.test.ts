@@ -58,15 +58,15 @@ describe("MemoryPage", () => {
     await page.load();
     expect(page.state.usage).toEqual({ docs: 3, usedBytes: memory.rows.reduce((n, row) => n + row.content.length, 0) });
     expect(page.state.unavailable).toBe(false);
-    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:2", "masked:1", "masked:0"]);
-    expect(page.state.entries[0]).toEqual({ memId: "masked:2", dateMs: now - day, content: "[USER]: request 2\n\n[AGENT]: reply 2" });
+    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:2", "turn:1", "turn:0"]);
+    expect(page.state.entries[0]).toEqual({ memId: "turn:2", dateMs: now - day, content: "[USER]: request 2\n\n[AGENT]: reply 2" });
     expect(memory.searches).toEqual([{ query: "", from: "", to: "", limit: config.memoryListLimit }]);
   });
 
   test("searches for what was typed, and keeps the search for the next read", async () => {
     await page.load("  request 1 ");
     expect(page.state.query).toBe("  request 1 ");
-    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:1"]);
+    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:1"]);
     await page.load();
     expect(memory.searches.map((search) => search.query)).toEqual(["request 1", "request 1"]);
   });
@@ -145,12 +145,12 @@ describe("MemoryPage", () => {
     const first = page.load("old");
     const second = page.load("new");
     await vi.waitFor(() => expect(answers).toHaveLength(2));
-    answers[1]?.([{ memId: "masked:new", content: "new", dateMs: now }]);
+    answers[1]?.([{ memId: "turn:new", content: "new", dateMs: now }]);
     await second;
-    answers[0]?.([{ memId: "masked:old", content: "old", dateMs: now }]);
+    answers[0]?.([{ memId: "turn:old", content: "old", dateMs: now }]);
     await first;
     expect(page.state.query).toBe("new");
-    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:new"]);
+    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:new"]);
   });
 
   test("tells its observers of every change", async () => {
@@ -242,21 +242,10 @@ describe("MemoryPage", () => {
     await page.load();
     await page.setSizeLimit(GB);
     expect(page.state.status).not.toBeNull();
-    await page.remove("masked:1");
-    expect(memory.rows.map((row) => row.memId)).toEqual(["masked:0", "masked:2"]);
-    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:2", "masked:0"]);
+    await page.remove("turn:1");
+    expect(memory.rows.map((row) => row.memId)).toEqual(["turn:0", "turn:2"]);
+    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:2", "turn:0"]);
     expect(page.state.status).toBeNull();
-  });
-
-  /** A request an earlier version kept (no masked form): the memory tools withhold its text from the model, but Settings
-   * still lists it as kept, and removes it. */
-  test("lists a request an earlier version kept as it was kept, and removes it", async () => {
-    memory.rows.push({ ...memoryRow("what is my code", "It is 482193.", now - day / 2, "old"), memId: "turn:old" });
-    await page.load();
-    expect(page.state.entries[0]).toEqual({ memId: "turn:old", dateMs: now - day / 2, content: "[USER]: what is my code\n\n[AGENT]: It is 482193." });
-    await page.remove("turn:old");
-    expect(memory.rows.map((row) => row.memId)).toEqual(["masked:0", "masked:1", "masked:2"]);
-    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:2", "masked:1", "masked:0"]);
   });
 
   /** Remove Old (#247), as Thunderbird's Delete Old. */
@@ -272,12 +261,12 @@ describe("MemoryPage", () => {
     test("removes every request older than the days given, keeps the rest, says how many and lists memory again", async () => {
       memory.rows.push(memoryRow("kept", "", cutoff(30), "at"), memoryRow("kept", "", cutoff(29), "newer"), memoryRow("old", "", cutoff(30) - 1, "just"), memoryRow("old", "", cutoff(400), "far"));
       await page.removeOlderThan(30);
-      expect(memory.rows.map((row) => row.memId).sort()).toEqual(["masked:at", "masked:newer"]);
+      expect(memory.rows.map((row) => row.memId).sort()).toEqual(["turn:at", "turn:newer"]);
       expect(page.state.status).toBe("Removed 2 requests older than 30 days.");
-      expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:newer", "masked:at"]);
+      expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:newer", "turn:at"]);
       memory.rows = [memoryRow("old", "", cutoff(2), "one"), memoryRow("kept", "", cutoff(1), "day")];
       await page.removeOlderThan(1);
-      expect(memory.rows.map((row) => row.memId)).toEqual(["masked:day"]);
+      expect(memory.rows.map((row) => row.memId)).toEqual(["turn:day"]);
       expect(page.state.status).toBe("Removed 1 request older than 1 day.");
     });
 
@@ -287,13 +276,13 @@ describe("MemoryPage", () => {
       memory.rows.push(memoryRow("new", "", now, "new"));
       const removals = vi.spyOn(memory, "remove");
       await page.removeOlderThan(30);
-      expect(memory.rows.map((row) => row.memId)).toEqual(["masked:new"]);
+      expect(memory.rows.map((row) => row.memId)).toEqual(["turn:new"]);
       expect(page.state.status).toBe(`Removed ${2 * rows + 3} requests older than 30 days.`);
       const asked = memory.searches.filter((search) => search.previewChars !== undefined);
       expect(asked).toHaveLength(3);
       for (const search of asked) expect(search).toEqual({ query: "", from: "", to: new Date(cutoff(30) - 1).toISOString(), limit: rows, previewChars: config.memoryRemoveOldPreviewChars });
       expect(removals.mock.calls.map(([ids]) => ids.length)).toEqual([rows, rows, 3]);
-      expect(removals.mock.calls[0]?.[0][0]).toBe("masked:0");
+      expect(removals.mock.calls[0]?.[0][0]).toBe("turn:0");
     });
 
     test("with none older, or no memory yet, says there are none", async () => {
@@ -321,7 +310,7 @@ describe("MemoryPage", () => {
       expect(page.state.status).toBe("No requests older than 400 days.");
       await expect(page.removeOlderThan(30)).rejects.toThrow(`Removed ${rows} requests older than 30 days, then stopped. Try again.`);
       expect(page.state.status).toBeNull();
-      expect(page.state.entries.map((entry) => entry.memId)).toEqual([`masked:${rows}`]);
+      expect(page.state.entries.map((entry) => entry.memId)).toEqual([`turn:${rows}`]);
       expect(error).toHaveBeenCalledWith("MemoryPage: old requests couldn't be removed: HelperError.exited(memorySearch)");
       memory.failing = true;
       await expect(page.removeOlderThan(30)).rejects.toThrow("Requests older than 30 days couldn't be removed. Try again.");
@@ -332,7 +321,7 @@ describe("MemoryPage", () => {
     test.each([false, true])("keeps the search shown, done or failed (failed: %s)", async (fails) => {
       memory.rows.push(memoryRow("needle old", "", cutoff(40), "old"), memoryRow("needle kept", "", now, "kept"), memoryRow("unrelated", "", now - 1_000, "other"));
       await page.load("needle");
-      expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:kept", "masked:old"]);
+      expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:kept", "turn:old"]);
       if (fails) {
         vi.spyOn(log, "error").mockImplementation(() => {});
         const search = memory.search.bind(memory);
@@ -345,7 +334,7 @@ describe("MemoryPage", () => {
         await page.removeOlderThan(30);
       }
       expect(page.state.query).toBe("needle");
-      expect(page.state.entries.map((entry) => entry.memId)).toEqual(fails ? ["masked:kept", "masked:old"] : ["masked:kept"]);
+      expect(page.state.entries.map((entry) => entry.memId)).toEqual(fails ? ["turn:kept", "turn:old"] : ["turn:kept"]);
       expect(page.state.usage?.docs).toBe(memory.rows.length);
     });
 
@@ -408,7 +397,7 @@ describe("MemoryPage", () => {
     await expect(page.clear()).rejects.toThrow("Memory couldn't be cleared. Try again.");
     expect(page.state.status).toBeNull();
     expect(page.state.usage?.docs).toBe(1);
-    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["masked:after"]);
+    expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:after"]);
     expect(error).toHaveBeenCalledWith("MemoryPage: memory couldn't be cleared: HelperError.exited(memoryClear)");
     error.mockRestore();
   });

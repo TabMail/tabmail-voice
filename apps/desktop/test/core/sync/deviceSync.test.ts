@@ -75,7 +75,29 @@ describe("what Voice sends (DS-SEND, DS-WIRE, DS-NO-REQUEST)", () => {
     expect(kb).toMatchObject({ v: 1, part: 1, parts: 1, sender: voice.prompts.sync.sender });
     expect(kb.sender).toMatch(/^[0-9a-f]{16}$/);
     expect((kb.bullets as unknown[][]).map((bullet) => bullet[1])).toEqual(kbDefaults);
-    expect(peer.inbox).toHaveLength(2);
+    // And the account's privacy key, once.
+    expect(peer.inbox).toHaveLength(3);
+    expect(typesSent(relay)).toEqual(["bullet_state", "privacy_key"]);
+    expect(relay.messages("voice", "privacy_key")).toEqual([{ type: "privacy_key", ...(voice.keys.records.get(Fixtures.userID) as object) }]);
+  });
+
+  /** A credential store that refuses the key: Device Sync goes on without it. Nothing escapes the socket's
+   * listener, the fields still go on connect, and a key received meanwhile leaves the next message to be read. */
+  test("with a credential store that refuses the key, the fields still sync and a received key is dropped", async () => {
+    const relay = new FakeRelay();
+    relay.peer("thunderbird");
+    const voice = new VoiceDevice(relay);
+    voice.keys.refusesSave = true;
+    voice.sync.update();
+    await relay.settle();
+    expect(typesSent(relay)).toEqual(["bullet_state"]);
+
+    relay.sent.length = 0;
+    relay.inject("voice", JSON.stringify({ type: "privacy_key", key: Buffer.alloc(32, 9).toString("base64"), created: 1 }));
+    relay.inject("voice", bulletState("kb", [["", "Peer fact", peerName, 1]], { [peerName]: 1 }));
+    await relay.settle();
+    expect(voice.keys.records.size).toBe(0);
+    expect(voice.texts("kb")).toEqual([...kbDefaults, "Peer fact"]);
     expect(typesSent(relay)).toEqual(["bullet_state"]);
   });
 

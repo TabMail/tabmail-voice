@@ -3101,11 +3101,11 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await send({ type: "loadMemory" });
     expect(page().usage?.docs).toBe(2);
     expect(pushed.at(-1)?.usage?.docs).toBe(2);
-    expect(page().entries.map((entry) => entry.memId)).toEqual(["masked:1", "masked:2"]);
+    expect(page().entries.map((entry) => entry.memId)).toEqual(["turn:1", "turn:2"]);
 
     await send({ type: "searchMemory", query: "friday" });
     expect(memory.searches.at(-1)?.query).toBe("friday");
-    expect(page().entries.map((entry) => entry.memId)).toEqual(["masked:1"]);
+    expect(page().entries.map((entry) => entry.memId)).toEqual(["turn:1"]);
 
     const trim = vi.spyOn(memory, "trim");
     const limit = config.memorySizeLimitChoices[0] ?? 0;
@@ -3113,8 +3113,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.stored.get("memorySizeLimit")).toBe(limit);
     expect(trim).toHaveBeenCalledWith(limit);
 
-    await send({ type: "removeMemory", memId: "masked:2" });
-    expect(memory.rows.map((row) => row.memId)).toEqual(["masked:1"]);
+    await send({ type: "removeMemory", memId: "turn:2" });
+    expect(memory.rows.map((row) => row.memId)).toEqual(["turn:1"]);
 
     await send({ type: "removeOldMemory", days: 1 });
     expect(page().status).toBe("No requests older than 1 day.");
@@ -3481,7 +3481,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     expect(await send({ type: "signOut" })).toEqual({ error: null });
     expect(clear).not.toHaveBeenCalled();
-    expect(memory.rows.map((row) => row.memId)).toEqual(["masked:1"]);
+    expect(memory.rows.map((row) => row.memId)).toEqual(["turn:1"]);
     expect(readFileSync(database, "utf8")).toBe("kept");
 
     signIn("other-user", "other@example.com");
@@ -3639,10 +3639,10 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     // The size limit is kept in the settings file: it says how to fix it, as every such command does.
     expect(await send({ type: "setMemorySizeLimit", value: config.memorySizeLimitChoices.find((value) => value !== config.memorySizeLimitDefault) ?? 0 })).toEqual({ error: unsavedBecauseOf("settings") });
     expect([search?.mock.calls.length, trim?.mock.calls.length]).toEqual([0, 0]);
-    for (const command of [{ type: "loadMemory" }, { type: "removeMemory", memId: "masked:1" }, { type: "removeOldMemory", days: 30 }, { type: "clearMemory" }] as const) {
+    for (const command of [{ type: "loadMemory" }, { type: "removeMemory", memId: "turn:1" }, { type: "removeOldMemory", days: 30 }, { type: "clearMemory" }] as const) {
       expect(await send(command)).toEqual({ error: null });
     }
-    expect(remove?.mock.calls).toEqual([[["masked:1"]]]);
+    expect(remove?.mock.calls).toEqual([[["turn:1"]]]);
     expect(clear).toHaveBeenCalledTimes(1);
     const listed = search?.mock.calls.map(([asked]) => asked as { query: string; previewChars?: number }).filter((asked) => asked.previewChars === undefined);
     expect(listed?.map((asked) => asked.query)).toEqual(["", "", "", ""]);
@@ -3672,10 +3672,10 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect([settingsState().optsOutOfAI, app.trayState?.().optsOutOfAI]).toEqual([false, false]);
     // With AI on, the list keeps the search typed: after a removal, Clear All and a reload.
     expect(await send({ type: "searchMemory", query: "friday" })).toEqual({ error: null });
-    for (const command of [{ type: "removeMemory", memId: "masked:2" }, { type: "clearMemory" }, { type: "loadMemory" }] as const) {
+    for (const command of [{ type: "removeMemory", memId: "turn:2" }, { type: "clearMemory" }, { type: "loadMemory" }] as const) {
       expect(await send(command)).toEqual({ error: null });
     }
-    expect([queries(), remove?.mock.calls, clear?.mock.calls.length]).toEqual([["friday", "friday", "friday", "friday"], [[["masked:2"]]], 1]);
+    expect([queries(), remove?.mock.calls, clear?.mock.calls.length]).toEqual([["friday", "friday", "friday", "friday"], [[["turn:2"]]], 1]);
     remove?.mockClear();
     clear?.mockClear();
 
@@ -3702,7 +3702,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     });
     for (const [command, error] of [
       [{ type: "loadMemory" }, null],
-      [{ type: "removeMemory", memId: "masked:1" }, null],
+      [{ type: "removeMemory", memId: "turn:1" }, null],
       [{ type: "removeOldMemory", days: 30 }, "Requests older than 30 days couldn't be removed. Try again."],
       [{ type: "removeOldMemory", days: 30 }, null],
       [{ type: "clearMemory" }, "Memory couldn't be cleared. Try again."],
@@ -3714,7 +3714,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       expect(await send(command), command.type).toEqual({ error });
       expect(queries()?.slice(-2), command.type).toEqual(["friday", ""]);
     }
-    expect([remove?.mock.calls, clear?.mock.calls.length, trim?.mock.calls.length]).toEqual([[[["masked:1"]]], 2, 0]);
+    expect([remove?.mock.calls, clear?.mock.calls.length, trim?.mock.calls.length]).toEqual([[[["turn:1"]]], 2, 0]);
     // Memory sent nothing, and signing in still works.
     expect(app.requests).toHaveLength(0);
     expect((await signInThroughBrowser({ id: "user", email: "user@example.com" })).location).toBe(`${config.productionAuth.siteURL}/auth/voice-done`);
@@ -3750,16 +3750,16 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       return remove(ids);
     });
     let answered = false;
-    const pending = send({ type: "removeMemory", memId: "masked:first" }).then((result) => {
+    const pending = send({ type: "removeMemory", memId: "turn:first" }).then((result) => {
       answered = true;
       return result;
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect([answered, search.mock.calls.length, memory.rows.map((row) => row.memId)]).toEqual([false, 0, ["masked:first", "masked:second"]]);
+    expect([answered, search.mock.calls.length, memory.rows.map((row) => row.memId)]).toEqual([false, 0, ["turn:first", "turn:second"]]);
     release();
     expect(await pending).toEqual({ error: null });
     const shown = app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
-    expect([memory.rows.map((row) => row.memId), shown.memory.entries.map((row) => row.memId)]).toEqual([["masked:second"], ["masked:second"]]);
+    expect([memory.rows.map((row) => row.memId), shown.memory.entries.map((row) => row.memId)]).toEqual([["turn:second"], ["turn:second"]]);
     expect([search.mock.calls.map(([asked]) => asked.query), app.requests.length]).toEqual([[""], 0]);
   });
 

@@ -14,6 +14,8 @@ import { type HTTPRequest, type HTTPTransport, TransportError } from "../../src/
 import { observeContent } from "../../src/core/log.js";
 import type { CompletionsMessage } from "../../src/core/backend/completions.js";
 import { bundledEngine, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, PrivacyToolRound } from "../../src/core/privacyFilter/loop.js";
+import type { PrivacyKeyRecord, PrivacyKeyStore } from "../../src/core/privacyFilter/privacyKey.js";
+import type { PrivacyEngine } from "../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 
 /** Scripted HTTP transport: records every request, answers from a queue. With nothing queued it
  * fails as an unreachable server does. */
@@ -59,6 +61,22 @@ export class StubTransport {
   /** The first message of the `index`th completions request. */
   message(index: number): Record<string, unknown> | undefined {
     return (this.body(index).messages as Record<string, unknown>[] | undefined)?.[0];
+  }
+}
+
+/** Each account's privacy key, in memory (`KeychainPrivacyKeyStore` in the app). */
+export class InMemoryPrivacyKeyStore implements PrivacyKeyStore {
+  readonly records = new Map<string, unknown>();
+  /** Refuses every save, as a locked credential store does. */
+  refusesSave = false;
+
+  load(accountID: string): unknown {
+    return this.records.get(accountID) ?? null;
+  }
+
+  save(accountID: string, record: PrivacyKeyRecord): void {
+    if (this.refusesSave) throw new Error("denied");
+    this.records.set(accountID, { key: record.key, created: record.created });
   }
 }
 
@@ -280,9 +298,17 @@ export function passesLuhn(digits: string): boolean {
   }, 0) % 10 === 0;
 }
 
+/** A fixed account privacy key for tests: 32 bytes, 0 to 31. */
+export const testPrivacyKey = Uint8Array.from({ length: 32 }, (_, i) => i);
+
+/** The bundled engine with `testPrivacyKey`, as a signed-in request filters with. */
+export function keyedEngine(): PrivacyEngine {
+  return bundledEngine().withKey(testPrivacyKey);
+}
+
 /** A tool loop on a new chat's context, as an agent request filters in. */
 export function chatLoop(): PrivacyToolLoop {
-  return new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
+  return new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine())));
 }
 
 /** `message` sent as the polish sends a request with nothing hidden: as given, unflagged, its reply read as given. */

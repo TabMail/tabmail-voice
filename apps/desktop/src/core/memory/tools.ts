@@ -4,7 +4,7 @@
 
 import * as config from "../config.js";
 import { errorName, log } from "../log.js";
-import { type MemoryHit, type AgentMemory, MemoryError, isMaskedMemory, memoryDate } from "./store.js";
+import { type MemoryHit, type AgentMemory, MemoryError, memoryDate } from "./store.js";
 import { LocalDateTime } from "../util/localDateTime.js";
 import type { PrivacyToolRound } from "../privacyFilter/loop.js";
 
@@ -132,8 +132,7 @@ export class MemoryTools {
     log.debug(`MemoryTools: ${config.memoryReadTool} read ${hits.length}`);
     if (hits.length === 0) return "No conversation found around this timestamp.";
     return centred(hits, timestamp, maxTurns)
-      // A row not written from masked forms goes with its time only (`isMaskedMemory`).
-      .map((hit) => `--- Conversation from ${memoryDate(hit.dateMs)} ---\n${isMaskedMemory(hit) ? hit.content || "(empty)" : config.memoryWithheldText}`)
+      .map((hit) => `--- Conversation from ${memoryDate(hit.dateMs)} ---\n${hit.content || "(empty)"}`)
       .join("\n\n");
   }
 }
@@ -195,9 +194,8 @@ function positive(value: unknown): number | null {
  * exchange and no value is cut in two (privacy filter, clipped text): the memory helper's snippet, as an excerpt whose
  * source is the exchange (aligned with it, or withheld when it can't be), or, for a hit with none (a listing, or an
  * empty snippet), the exchange's start cut at `memorySearchPreviewLength`. An exchange longer than the filter reads
- * as an excerpt's source is shown as withheld. A row not written from masked forms shows the note (`isMaskedMemory`). */
+ * as an excerpt's source is shown as withheld. */
 function preview(hit: MemoryHit, recorder: PrivacyToolRound): string {
-  if (!isMaskedMemory(hit)) return config.memoryWithheldText;
   const sources = recorder.config.toolSources;
   if (hit.content.length > sources.excerptSourceMaximumUnits) return sources.notes.excerptWithheld;
   if (hit.snippet) return recorder.excerpt(hit.snippet, [hit.content], config.memorySearchExcerptMarks, sources.notes.excerptWithheld);

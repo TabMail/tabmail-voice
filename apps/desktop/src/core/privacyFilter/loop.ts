@@ -21,7 +21,6 @@ import type { PrivacyOffsetMap } from "./module/privacyFilter/offsetMap.js";
 import { partStrings } from "./module/privacyFilter/parts.js";
 import type { CompletionsMessage, ToolCall } from "../backend/completions.js";
 import { caretMarker, screenMarkerOffsets } from "../dictation/screenContext.js";
-import { trimWhitespace } from "../util/text.js";
 
 export { PrivacyFilterError };
 
@@ -52,26 +51,19 @@ export function bundledEngine(): PrivacyEngine {
   return bundled;
 }
 
-/** Numbers each filter context a chat makes, across every chat, so no two share one. */
-let contexts = 0;
-
 /** A chat's filter context (privacyLoop.js `PrivacySessionContext`): every request of the chat filters with it, so a
  * value keeps one placeholder across the chat's turns. A request past the context's bound renews it. Memory only.
- * `generation` names the current context: a turn answered on another one is sent in its masked form, since a value
- * that context knew (a bare code) may be one this context cannot see. */
+ * `engine` carries the account key (`withKey`): with none, `noKey`, and nothing is sent. */
 export class PrivacySessionContext {
   context: PrivacyFilterContext;
-  generation: number;
 
   constructor(readonly engine: PrivacyEngine) {
-    this.context = new PrivacyFilterContext(engine.config);
-    this.generation = ++contexts;
+    this.context = engine.newContext();
   }
 
   /** Replaces the context with a fresh one and returns it. */
   renew(): PrivacyFilterContext {
-    this.context = new PrivacyFilterContext(this.engine.config);
-    this.generation = ++contexts;
+    this.context = this.engine.newContext();
     return this.context;
   }
 }
@@ -80,8 +72,6 @@ export class PrivacySessionContext {
 export interface PrivacyScope {
   readonly engine: PrivacyEngine;
   readonly context: PrivacyFilterContext;
-  /** `context`'s generation in its session. */
-  readonly generation: number;
   readonly session: PrivacySessionContext;
 }
 
@@ -90,7 +80,7 @@ export interface PrivacyScope {
 export const PrivacyLoopScope = Object.freeze({
   /** An agent chat's request, on the chat's context; every request is flagged. */
   session: (session: PrivacySessionContext): PrivacyScope =>
-    Object.freeze({ engine: session.engine, context: session.context, generation: session.generation, session }),
+    Object.freeze({ engine: session.engine, context: session.context, session }),
 });
 
 /** What a request's send reads of its privacy step: whether to flag it, the message to send, and the reply restored. */
@@ -147,15 +137,9 @@ export class PrivacyToolLoop {
   private held: { input: string; sent: CompletionsMessage } | null = null;
   private readonly written = new Map<string, Placeholder>();
   private carried: PrivacyCarried;
-  /** The chain's text answer as a later context is sent it, and the context it was answered on (`restoredReply`). */
-  private answer: { masked: string; generation: number } | null = null;
-  private writtenArguments: string | null = null;
-  /** The generation of `context`, the context this chain filters on. */
-  private generation: number;
 
   constructor(readonly scope: PrivacyScope) {
     this.context = scope.context;
-    this.generation = scope.generation;
     this.carried = new PrivacyCarried([], this.context);
   }
 
@@ -177,9 +161,8 @@ export class PrivacyToolLoop {
    * taken out before filtering, so none splits a value, and put back at the moved offsets. `kept` is read for values as
    * `scanOnly` is, but is never left out past the bound: the read the screen text was cut from. Throws a
    * `PrivacyFilterError` (`startedChainChanged` when the message differs, `frozenPrefix`, `contextBound`), and nothing
-   * is to be sent. `renewed` replaces variables of `message` when the context is renewed here: the chat's transcript
-   * with every turn in its masked form, since none was answered on the new context. */
-  prepare(message: CompletionsMessage, scanOnly: readonly string[] = [], marked: readonly string[] = [], kept: readonly string[] = [], renewed: Readonly<Record<string, string>> = {}): CompletionsMessage {
+   * is to be sent. */
+  prepare(message: CompletionsMessage, scanOnly: readonly string[] = [], marked: readonly string[] = [], kept: readonly string[] = []): CompletionsMessage {
     const input = JSON.stringify(message);
     if (this.held !== null && this.chain !== null) {
       if (this.held.input !== input) throw new PrivacyFilterError("startedChainChanged");
@@ -187,19 +170,15 @@ export class PrivacyToolLoop {
       return this.held.sent;
     }
     const keys = Object.keys(message.vars).sort();
-    const read = (vars: Readonly<Record<string, string>>) => keys.map((key) => (marked.includes(key) ? unmarked(vars[key] ?? "") : { text: vars[key] ?? "", at: [] }));
-    let texts = read(message.vars);
-    let parts = texts.map(({ text }) => ({ text }));
+    const texts = keys.map((key) => (marked.includes(key) ? unmarked(message.vars[key] ?? "") : { text: message.vars[key] ?? "", at: [] }));
+    const parts = texts.map(({ text }) => ({ text }));
     let chain: PrivacyFilterChain;
     try {
       chain = this.newChain(parts, [...kept, ...scanOnly]);
     } catch (error) {
       if (!(error instanceof PrivacyFilterError) || error.code !== "contextBound") throw error;
       this.context = this.scope.session.renew();
-      this.generation = this.scope.session.generation;
       this.carried = new PrivacyCarried([], this.context);
-      texts = read({ ...message.vars, ...renewed });
-      parts = texts.map(({ text }) => ({ text }));
       try {
         chain = this.newChain(parts, [...kept, ...scanOnly]);
       } catch (again) {
@@ -297,37 +276,9 @@ export class PrivacyToolLoop {
   }
 
   /** The chain's text answer with its real values back (privacyLoop.js `restored`, a text reader's `assistant`).
-   * Throws `unresolvedAnswer` when it holds a placeholder the chain did not carry. Keeps the answer's masked form
-   * (`maskedReply`). */
+   * Throws `unresolvedAnswer` when it holds a placeholder the chain did not carry. */
   restoredReply(text: string): string {
-    const restored = this.scope.engine.restore.restoreText(text, this.carried);
-    this.answer = { masked: trimWhitespace(this.scope.engine.restore.maskText(text, this.carried)), generation: this.generation };
-    return restored;
-  }
-
-  /** The last answer `restoredReply` gave back, as a request on another context is sent it: as the model wrote it,
-   * each value it carried written as its bare kind (`[CODE]`); with the context it was answered on. Null before. */
-  get maskedReply(): { masked: string; generation: number } | null {
-    return this.answer;
-  }
-
-  /** Variable `key` of the message this chain sent, as a request on another context is sent it: each value it carried
-   * written as its bare kind (`[CODE]`). Null before the message is filtered. */
-  maskedVariable(key: string): string | null {
-    const sent = this.held?.sent.vars[key];
-    return sent === undefined ? null : this.scope.engine.restore.maskText(sent, this.carried);
-  }
-
-  /** Keeps the arguments of the writing call the request ends with, as a request on another context is sent them
-   * (`maskedWritten`): as the model wrote them, each value they carried written as its bare kind (`[CODE]`). A
-   * placeholder is brackets, letters, digits and an underscore, so the arguments stay the JSON they were. */
-  keepWritten(call: ToolCall): void {
-    this.writtenArguments = this.scope.engine.restore.maskText(call.function.arguments, this.carried);
-  }
-
-  /** The arguments `keepWritten` kept, or null when the request ended in no writing call. */
-  get maskedWritten(): string | null {
-    return this.writtenArguments;
+    return this.scope.engine.restore.restoreText(text, this.carried);
   }
 
   /** A text shown from the stream (a server tool's label) restored, or null when it holds an unresolved match: it is

@@ -6,10 +6,11 @@ import { vi } from "vitest";
 import type { AccountModel } from "../../src/core/backend/account.js";
 import type { HTTPRequest, HTTPTransport } from "../../src/core/backend/http.js";
 import * as config from "../../src/core/config.js";
+import { PrivacyKeys } from "../../src/core/privacyFilter/privacyKey.js";
 import { type PromptField, UserPrompts, type UserPromptsOptions } from "../../src/core/personalization/prompts.js";
 import { DeviceSync, type OpenSyncSocket, type SyncSocket, type SyncSocketEvents } from "../../src/core/sync/deviceSync.js";
 import { MemoryStore } from "../../src/core/util/keyValueStore.js";
-import { Fixtures, signedIn, StubTransport } from "./stubs.js";
+import { Fixtures, InMemoryPrivacyKeyStore, signedIn, StubTransport } from "./stubs.js";
 
 /** One end of the relay: what it was sent, waiting to be delivered in order. */
 interface Endpoint {
@@ -19,7 +20,7 @@ interface Endpoint {
 }
 
 /** The message types the relay forwards (`tabmail-device-sync-worker`); it answers a ping itself. */
-const relayedTypes = ["bullet_state", "request_state", "prompt_state", "ai_cache_probe", "ai_cache_response"];
+const relayedTypes = ["bullet_state", "request_state", "prompt_state", "ai_cache_probe", "ai_cache_response", "privacy_key"];
 const ping = JSON.stringify({ type: "ping" });
 
 /** The Device Sync relay as the worker runs it: each message forwarded to every other connected
@@ -169,6 +170,9 @@ export class VoiceDevice {
   readonly prompts: UserPrompts;
   readonly sync: DeviceSync;
   readonly account: AccountModel;
+  /** This device's privacy keys, kept in memory, and their exchange. */
+  readonly keys = new InMemoryPrivacyKeyStore();
+  readonly privacyKeys: PrivacyKeys;
   /** The auth server: a test queues a session here to sign another account in. */
   readonly auth = new StubTransport();
   allowed = true;
@@ -184,7 +188,8 @@ export class VoiceDevice {
   ) {
     this.prompts = new UserPrompts(store, options);
     this.account = signedIn(this.auth, Fixtures.session({ userID }));
-    this.sync = new DeviceSync({ prompts: this.prompts, account: this.account, allowed: () => this.allowed, url: () => this.url, transport: relay.transport, open: relay.open(name) });
+    this.privacyKeys = new PrivacyKeys(this.keys, this.account);
+    this.sync = new DeviceSync({ prompts: this.prompts, account: this.account, privacyKeys: this.privacyKeys, allowed: () => this.allowed, url: () => this.url, transport: relay.transport, open: relay.open(name) });
     this.prompts.observe(() => this.sync.update());
     this.account.observe(() => this.sync.update());
   }

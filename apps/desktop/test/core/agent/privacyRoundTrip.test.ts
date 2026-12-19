@@ -6,9 +6,9 @@ import { describe, expect, test } from "vitest";
 import { DesktopAgent } from "../../../src/core/agent/requests.js";
 import { ToolRegistry, type RegisteredTool } from "../../../src/core/agent/toolRegistry.js";
 import { CompletionsClient, type ToolCall } from "../../../src/core/backend/completions.js";
-import { bundledEngine, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+import { PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
 import { leaks, placeholderOf, ROUND_TRIP_KINDS, type RoundTripKind } from "../../support/privacyRoundTripKinds.js";
-import { Fixtures, passesLuhn, signedIn, StubTransport } from "../../support/stubs.js";
+import { Fixtures, keyedEngine, passesLuhn, signedIn, StubTransport } from "../../support/stubs.js";
 
 // The agent's privacy filter both ways, for every kind it writes: the value is hidden in every byte sent to the AI,
 // and the placeholder the model writes back is the exact original wherever the agent uses it.
@@ -29,7 +29,7 @@ function setup() {
   return { completions, client, account: signedIn(new StubTransport()) };
 }
 
-const chatLoop = () => new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
+const chatLoop = () => new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine())));
 
 /** Answers each request as it arrives: `answer(placeholder, index)` is the reply body, `placeholder` the first one of
  * `kind` the first request carried. */

@@ -57,9 +57,7 @@ export const DesktopAgent = {
    * form staying in the state the backend replays; the round's outputs are filtered together before
    * they are added; the reply is restored on the path that uses it. A refusal of the filter, or a
    * writing tool's arguments that cannot be restored, ends the request (`privacyStopped`): nothing is
-   * pasted, stored or shown, and the actions earlier rounds took stand. `renewedConversation` is sent in place of
-   * `conversation` when the chat's filter context is renewed as the message is filtered: the transcript with every
-   * reply in its masked form (`chatTranscript`), none of them answered on the new context. */
+   * pasted, stored or shown, and the actions earlier rounds took stand. */
   async run(
     request: string,
     context: ScreenContext | null,
@@ -75,10 +73,9 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
-    renewedConversation = "",
   ): Promise<AgentOutcome> {
     try {
-      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly, renewedConversation);
+      return await DesktopAgent.loop(request, context, screenHidden, conversation, userName, personalization, tools, client, account, userID, privacy, onServerTool, signal, scanOnly);
     } catch (error) {
       if (error instanceof PrivacyFilterError) {
         log.debug(`DesktopAgent: the privacy filter stopped the request (${error.code})`);
@@ -103,7 +100,6 @@ export const DesktopAgent = {
     onServerTool: (event: ServerToolEvent) => void,
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
-    renewedConversation = "",
   ): Promise<AgentOutcome> {
     const built = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization, tools.names);
     const { message, kept } = DesktopAgent.withoutCutEdges(built, screenHidden ? null : context, privacy, scanOnly);
@@ -112,14 +108,13 @@ export const DesktopAgent = {
     // read, when it has finished) is read for values to hide and never sent: a value beside a cut the helper made in
     // the screen, its cue past the cut, is hidden when the whole window holds the cue. `kept` (the read the screen text
     // was cut from) is read the same way, and is never left out past the bound.
-    privacy.prepare(message, scanOnly, ["screen_text"], kept, { conversation: renewedConversation });
+    privacy.prepare(message, scanOnly, ["screen_text"], kept);
     let state: unknown;
     let round = 0;
-    let held: { call: ToolCall; written: ToolCall; round: number } | undefined;
+    let held: { call: ToolCall; round: number } | undefined;
     // A terminal call and the reply go to the user, not to the model: their recorder is never split, and no tool that
-    // records runs there. `written` is the call as the model wrote it: its masked form is kept for memory.
-    const finish = async (call: ToolCall, written: ToolCall, called: number): Promise<AgentOutcome> => {
-      privacy.keepWritten(written);
+    // records runs there.
+    const finish = async (call: ToolCall, called: number): Promise<AgentOutcome> => {
       const execution = await tools.execute(call, called, privacy.recorder());
       signal?.throwIfAborted();
       return { tool: execution.tool, text: execution.text };
@@ -131,7 +126,7 @@ export const DesktopAgent = {
       const result = await withFreshToken(account, userID, (token) => client.round(message, privacy, tools.names, state, token, signal, onServerTool));
       log.debug(() => `DesktopAgent: round ${round} answered in ${elapsed(started)}`);
       if (result.kind === "reply") {
-        if (held !== undefined) return finish(held.call, held.written, held.round);
+        if (held !== undefined) return finish(held.call, held.round);
         const text = trimWhitespace(privacy.restoredReply(result.text));
         if (text === "") throw new AgentError("noText");
         const reply = await tools.respond(text, round, privacy.recorder());
@@ -153,9 +148,9 @@ export const DesktopAgent = {
       });
       const terminal = prepared.find(({ call }) => isTerminal(call));
       if (terminal !== undefined && "call" in terminal.ready) {
-        if (prepared.every(({ call }) => isTerminal(call))) return finish(terminal.ready.call, terminal.call, called);
+        if (prepared.every(({ call }) => isTerminal(call))) return finish(terminal.ready.call, called);
         tools.get(terminal.call.function.name)?.check?.(terminal.ready.call);
-        held = { call: terminal.ready.call, written: terminal.call, round: called };
+        held = { call: terminal.ready.call, round: called };
       }
       // The state is JSON the round checked is there; its history must be a list to add to.
       const fields = result.state as Record<string, unknown>;

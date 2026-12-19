@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import { type PrivacyKeys, privacyKeyMessageType } from "../privacyFilter/privacyKey.js";
 import type { AccountModel } from "../backend/account.js";
 import { BackendLog, type HTTPRequest, type HTTPResponse, type HTTPTransport } from "../backend/http.js";
 import * as config from "../config.js";
@@ -27,6 +28,8 @@ export type OpenSyncSocket = (url: string, events: SyncSocketEvents) => SyncSock
 export interface DeviceSyncOptions {
   prompts: UserPrompts;
   account: Pick<AccountModel, "session" | "validToken">;
+  /** The account's privacy key, sent on connect and adopted or answered as received (`privacy_key`). */
+  privacyKeys: Pick<PrivacyKeys, "message" | "receive">;
   /** Whether the user's settings let Device Sync run: read, consent given, and its switch on. */
   allowed: () => boolean;
   /** The relay's socket address (`wss://<host>/ws`), without the pass. */
@@ -284,6 +287,10 @@ export class DeviceSync extends Observable {
         this.pingTimer = setInterval(() => this.sendText(ping), config.deviceSyncPingInterval);
         // DS-SEND: each field's state on connect; a device that holds other labels answers.
         for (const field of promptFields) this.send(field);
+        this.sendPrivacyKey();
+        break;
+      case privacyKeyMessageType:
+        this.receivePrivacyKey(message);
         break;
       case "bullet_state":
         this.receiveBullets(message);
@@ -300,6 +307,42 @@ export class DeviceSync extends Observable {
       default:
         break;
     }
+  }
+
+  /** The account the connection is for: its key goes only to that account's devices. Null when another account signed in
+   * meanwhile (`update` then ends this connection). */
+  private keyAccount(): string | null {
+    const userID = this.options.account.session?.userID;
+    return userID !== undefined && userID === this.userID ? userID : null;
+  }
+
+  /** The connected account's privacy key, made when it has none. */
+  private sendPrivacyKey(): void {
+    const accountID = this.keyAccount();
+    if (accountID === null) return;
+    let message;
+    try {
+      message = this.options.privacyKeys.message(accountID);
+    } catch (error) {
+      log.debug(`DeviceSync: no privacy key to send (${errorName(error)})`);
+      return;
+    }
+    this.sendText(JSON.stringify(message));
+  }
+
+  /** A received key for the connected account: adopted, or answered once with this computer's key when it wins. */
+  private receivePrivacyKey(message: Record<string, unknown>): void {
+    const accountID = this.keyAccount();
+    if (accountID === null) return;
+    let received;
+    try {
+      received = this.options.privacyKeys.receive(accountID, message);
+    } catch (error) {
+      log.debug(`DeviceSync: a privacy key could not be kept (${errorName(error)})`);
+      return;
+    }
+    log.debug(`DeviceSync: privacy key received (${received.outcome})`);
+    if (received.answer !== null) this.sendText(JSON.stringify(received.answer));
   }
 
   private receiveBullets(message: Record<string, unknown>): void {

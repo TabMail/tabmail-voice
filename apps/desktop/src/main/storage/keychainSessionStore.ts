@@ -4,6 +4,7 @@
 
 import { Entry } from "@napi-rs/keyring";
 import { type SessionStore, sessionFromWire, sessionToWire, type TabMailSession } from "../../core/backend/account.js";
+import type { PrivacyKeyRecord, PrivacyKeyStore } from "../../core/privacyFilter/privacyKey.js";
 import * as config from "../../core/config.js";
 import { errorName, log } from "../../core/log.js";
 import { WindowsSessionCredential } from "./windows/sessionCredential.js";
@@ -52,6 +53,33 @@ export class KeychainSessionStore implements SessionStore {
     } catch (error) {
       log.error(`KeychainSessionStore: clear failed: ${errorName(error)}`);
       throw new Error(savedSignInKeptMessage, { cause: error });
+    }
+  }
+}
+
+/** Each account's privacy key (`PrivacyKeys`) in the system's credential store, one item per account id beside the
+ * sign-in, as `{ key, created }` JSON (under 100 bytes, so Windows' 2560-byte blob holds it as it is). Tests use
+ * `InMemoryPrivacyKeyStore` and never touch it. Never logged. */
+export class KeychainPrivacyKeyStore implements PrivacyKeyStore {
+  constructor(private readonly entry: (accountID: string) => Pick<Entry, "getPassword" | "setPassword"> = (accountID) => new Entry(config.privacyKeyKeychainService, accountID)) {}
+
+  load(accountID: string): unknown {
+    try {
+      const stored = this.entry(accountID).getPassword();
+      return stored ? JSON.parse(stored) : null;
+    } catch (error) {
+      log.error(`KeychainPrivacyKeyStore: load failed: ${errorName(error)}`);
+      return null;
+    }
+  }
+
+  /** Throws when the store refuses it. */
+  save(accountID: string, record: PrivacyKeyRecord): void {
+    try {
+      this.entry(accountID).setPassword(JSON.stringify({ key: record.key, created: record.created }));
+    } catch (error) {
+      log.error(`KeychainPrivacyKeyStore: save failed: ${errorName(error)}`);
+      throw error;
     }
   }
 }

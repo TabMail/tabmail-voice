@@ -107,22 +107,11 @@ export function agentPart(text: string, caption: string | null, appName: string 
   return `${caption}${appName ? ` in ${appName}` : ""}:\n${text}`;
 }
 
-/** The id prefix of every row written from masked forms (each value its bare kind), whose text the memory tools may
- * send to any request: Thunderbird's chat writes its rows the same way. A row without it (`turn:`, kept by an earlier
- * version) may hold a value only the filter context that showed it could see, so the tools send its time but not its
- * text; Settings still lists it. */
-export const maskedMemoryPrefix = "masked:";
-
-/** Whether `row` was written from masked forms (`maskedMemoryPrefix`). */
-export function isMaskedMemory(row: { memId: string }): boolean {
-  return row.memId.startsWith(maskedMemoryPrefix);
-}
-
-/** The row for one agent-mode request: what the user asked (`request`) and what the agent did (`agent`, from
- * `agentPart`), both in their masked forms, at `dateMs`, under `memID` (unique). */
+/** The row for one agent-mode request: what the user asked (`request`, as transcribed) and what the
+ * agent did (`agent`, from `agentPart`), at `dateMs`, under `memID` (unique). */
 export function memoryRow(request: string, agent: string, dateMs: number, memID: string): MemoryRow {
   return {
-    memId: `${maskedMemoryPrefix}${memID}`,
+    memId: `turn:${memID}`,
     role: "session",
     content: `[USER]: ${request}\n\n[AGENT]: ${agent}`,
     sessionId: memorySessionID,

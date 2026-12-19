@@ -161,6 +161,7 @@ export class BulletDevice {
     this.sync = new DeviceSync({
       prompts: this.prompts,
       account: { session: Fixtures.session(), validToken: () => Promise.resolve("token") },
+      privacyKeys: { message: () => { throw new Error("no key here"); }, receive: () => ({ outcome: "ignored", answer: null }) },
       allowed: () => true,
       url: () => "wss://sync.example.com",
       transport: async () => ({ status: 200, headers: {}, body: JSON.stringify({ pass: "pass" }) }),

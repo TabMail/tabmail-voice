@@ -17,7 +17,9 @@ and devices can be offline for weeks, copied, restored from a backup or reset.
 - **What is synced.** `kb` and `composition` (DS-VOICE). Thunderbird's action rules use the same
   format there; Voice ignores them, and every other relay field. Opt Out of AI and the Device Sync
   switch are this computer's and never sent. `ai_cache_probe` is answered at once with an empty
-  `ai_cache_response` under the same `probeId`.
+  `ai_cache_response` under the same `probeId`. The account's privacy key, which the privacy filter
+  makes its ids with, goes as its own `privacy_key` message: sent on connect, and the oldest key wins
+  on every device (`src/core/privacyFilter/privacyKey.ts`).
 - **Labelled bullets.** A field is its own skeleton (the lines around the sections, never synced), its
   live bullets in order, each `(section, text, label)`, and a seen map: per writer name, the highest
   counter this device has seen. A label is a writer name and a counter. A writer name is 16 lowercase

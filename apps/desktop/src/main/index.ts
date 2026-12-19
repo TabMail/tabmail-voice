@@ -73,7 +73,8 @@ import { FieldReader } from "./native/fieldReader.js";
 import { TargetWindows } from "./native/targetWindow.js";
 import { ScreenReader } from "./native/screenReader.js";
 import { NativeMicrophone } from "./native/microphone.js";
-import { KeychainSessionStore } from "./storage/keychainSessionStore.js";
+import { PrivacyKeys } from "../core/privacyFilter/privacyKey.js";
+import { KeychainPrivacyKeyStore, KeychainSessionStore } from "./storage/keychainSessionStore.js";
 import { LastRecording } from "./storage/lastRecording.js";
 import { LogFile } from "./storage/logFile.js";
 import { type EmailAppInfo, MacSystem } from "./native/macos/system.js";
@@ -327,9 +328,13 @@ function launch(): void {
   // Device Sync of the writing style and the knowledge base with the user's Thunderbird and iOS apps
   // (root ADR-021), for the account signed in, while the settings let it run; the development relay
   // in debug mode.
+  // The account's privacy key, which every filtered request issues its ids with, kept beside the sign-in and shared with
+  // the account's other devices over Device Sync.
+  const privacyKeys = new PrivacyKeys(new KeychainPrivacyKeyStore(), account);
   const deviceSync = new DeviceSync({
     prompts,
     account,
+    privacyKeys,
     allowed: () => settings.deviceSyncAllowed,
     url: () => (settings.isDebugMode(account.email) ? config.deviceSyncDevelopmentURL : config.deviceSyncURL),
     transport: liveTransport,
@@ -426,6 +431,7 @@ function launch(): void {
     permissions,
     settings: () => settings.dictation(account.email),
     account,
+    privacyKeys,
     tips,
     paste: (text, signal, target) => targetWindows.paste(text, signal, target),
     copy: (text) => copyText(text),

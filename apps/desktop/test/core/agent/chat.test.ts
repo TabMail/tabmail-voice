@@ -7,9 +7,6 @@ import { type AgentChat, appendTurn, type ChatQuestion, chatTranscript, emptyCha
 
 const empty: AgentChat = emptyChat;
 
-/** A turn's masked form on filter context 1, the generation the transcripts below are read on. */
-const shown = (request: string, reply: string) => ({ request, reply, generation: 1 });
-
 /** A run of `text` in the plain style, with `style` on top. */
 function run(text: string, style: Partial<Omit<ReplyRun, "text">> = {}): ReplyRun {
   return { text, strong: false, emphasis: false, code: false, strikethrough: false, link: null, ...style };
@@ -19,12 +16,12 @@ describe("AgentChat", () => {
   /** The conversation as the prompts read it: each request and its reply, oldest first, with what a
    * tool other than Answer did with its text. */
   test("the transcript lists each turn with what its tool did", () => {
-    let chat = appendTurn(empty, "what does this error mean", "answer", "The function is not defined yet.", shown("what does this error mean", "The function is not defined yet."));
-    chat = appendTurn(chat, "fix it", "edit", "defineIt()", shown("fix it", "defineIt()"));
-    chat = appendTurn(chat, "write that I fixed it", "compose", "Fixed.", shown("write that I fixed it", "Fixed."));
-    chat = appendTurn(chat, "tell sam", "thunderbird", "Tell Sam it is fixed.", shown("tell sam", "Tell Sam it is fixed."));
+    let chat = appendTurn(empty, "what does this error mean", "answer", "The function is not defined yet.");
+    chat = appendTurn(chat, "fix it", "edit", "defineIt()");
+    chat = appendTurn(chat, "write that I fixed it", "compose", "Fixed.");
+    chat = appendTurn(chat, "tell sam", "thunderbird", "Tell Sam it is fixed.");
 
-    expect(chatTranscript(chat, 1)).toBe(
+    expect(chatTranscript(chat)).toBe(
       [
         "User: what does this error mean",
         "TabMail: The function is not defined yet.",
@@ -39,35 +36,24 @@ describe("AgentChat", () => {
     expect(chat.turns.map((turn) => turn.id)).toEqual([0, 1, 2, 3]);
   });
 
-  /** A turn filtered on another context than the request's goes in its masked form, its request and its reply: their
-   * real values are ones only that context hid, and a fresh one could not see a bare code among them. No generation
-   * masks every turn. */
-  test("the transcript sends a turn from another filter context in its masked form", () => {
-    let chat = appendTurn(empty, "is 482193 the code", "answer", "It is 482193.", { request: "is [CODE] the code", reply: "It is [CODE].", generation: 1 });
-    chat = appendTurn(chat, "and the card 4111 1111 1111 1111", "answer", "Card 4111 1111 1111 1111.", { request: "and the card [CARD]", reply: "Card [CARD].", generation: 2 });
-
-    expect(chatTranscript(chat, 2)).toBe("User: is [CODE] the code\nTabMail: It is [CODE].\nUser: and the card 4111 1111 1111 1111\nTabMail: Card 4111 1111 1111 1111.");
-    expect(chatTranscript(chat, null)).toBe("User: is [CODE] the code\nTabMail: It is [CODE].\nUser: and the card [CARD]\nTabMail: Card [CARD].");
-  });
-
   test("an empty chat has an empty transcript", () => {
-    expect(chatTranscript(empty, 1)).toBe("");
+    expect(chatTranscript(empty)).toBe("");
   });
 
   /** The follow-up under way is shown until its turn is added; the window's timeout stays as it was. */
   test("adding a turn ends the pending request", () => {
-    const chat = appendTurn({ ...empty, pendingRequest: "and tomorrow?", closesAt: 42 }, "and tomorrow?", "answer", "Tomorrow too.", shown("and tomorrow?", "Tomorrow too."));
+    const chat = appendTurn({ ...empty, pendingRequest: "and tomorrow?", closesAt: 42 }, "and tomorrow?", "answer", "Tomorrow too.");
 
     expect(chat.pendingRequest).toBeNull();
     expect(chat.closesAt).toBe(42);
-    expect(chat.turns).toEqual([{ id: 0, request: "and tomorrow?", tool: "answer", reply: "Tomorrow too.", masked: shown("and tomorrow?", "Tomorrow too."), questions: [] }]);
+    expect(chat.turns).toEqual([{ id: 0, request: "and tomorrow?", tool: "answer", reply: "Tomorrow too.", questions: [] }]);
   });
 
   /** The questions a request asked join its turn with it, and the next request starts with none. */
   test("adding a turn takes the questions asked on the way", () => {
     const asked: ChatQuestion = { id: 1, text: "Add this event?", event: null, spoken: "Yes.", answer: "confirmed" };
-    let chat = appendTurn({ ...empty, questions: [asked] }, "add the review", "answer", "Added.", shown("add the review", "Added."));
-    chat = appendTurn(chat, "thanks", "answer", "You're welcome.", shown("thanks", "You're welcome."));
+    let chat = appendTurn({ ...empty, questions: [asked] }, "add the review", "answer", "Added.");
+    chat = appendTurn(chat, "thanks", "answer", "You're welcome.");
 
     expect(chat.turns.map((turn) => turn.questions)).toEqual([[asked], []]);
     expect(chat.questions).toEqual([]);
@@ -76,7 +62,7 @@ describe("AgentChat", () => {
   /** An answer is ticked once on its question, wherever it is by then; a settled one keeps its own. */
   test("settling a question ticks it once, under the request or in its turn", () => {
     const reading = (id: number): ChatQuestion => ({ id, text: "Add this event?", event: null, spoken: "Yes.", answer: null });
-    const inTurn = appendTurn({ ...empty, questions: [reading(1)] }, "add the review", "answer", "Added.", shown("add the review", "Added."));
+    const inTurn = appendTurn({ ...empty, questions: [reading(1)] }, "add the review", "answer", "Added.");
     let chat = { ...inTurn, questions: [reading(2), reading(3)] };
 
     chat = settleQuestion(chat, 1, "confirmed");
