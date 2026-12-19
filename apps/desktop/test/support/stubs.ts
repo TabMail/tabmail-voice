@@ -19,6 +19,13 @@ import type { PrivacyEngine } from "../../src/core/privacyFilter/module/privacyF
 
 /** Scripted HTTP transport: records every request, answers from a queue. With nothing queued it
  * fails as an unreachable server does. */
+/** A request body as sent, less its clock (`client_timestamp_ms`), for checks that no user value reaches the wire: the
+ * time's digits are not user text, and a value's digits can turn up in them. */
+export function withoutClock(body: string): string {
+  const { client_timestamp_ms: _clock, ...rest } = JSON.parse(body) as Record<string, unknown>;
+  return JSON.stringify(rest);
+}
+
 export class StubTransport {
   readonly requests: HTTPRequest[] = [];
   private readonly replies: { status: number; body: string }[] = [];

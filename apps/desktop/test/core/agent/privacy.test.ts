@@ -10,7 +10,7 @@ import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../..
 import * as config from "../../../src/core/config.js";
 import { bundledEngine, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
 import { screen } from "../../support/screens.js";
-import { Fixtures, keyedEngine, loggedContent, signedIn, StubTransport } from "../../support/stubs.js";
+import { Fixtures, keyedEngine, loggedContent, signedIn, StubTransport, withoutClock } from "../../support/stubs.js";
 
 // The agent's privacy filter end to end over a stubbed backend: what reaches the wire, what the tools run
 // with, and what is shown. Synthetic values only.
@@ -30,7 +30,8 @@ function setup(auth = new StubTransport()) {
 const chatLoop = (session = new PrivacySessionContext(keyedEngine())) => new PrivacyToolLoop(PrivacyLoopScope.session(session));
 
 /** Every request body as sent, as text. */
-const wire = (completions: StubTransport) => completions.requests.map((request) => request.body).join("\n");
+/** Every request body as sent, less its clock. */
+const wire = (completions: StubTransport) => completions.requests.map((request) => withoutClock(request.body)).join("\n");
 
 async function run(
   client: CompletionsClient, account: ReturnType<typeof signedIn>, tools: RegisteredTool[],
@@ -364,7 +365,7 @@ describe("CompletionsClient and the privacy filter", () => {
     await client.complete(message("Plain words."), prepared("Plain words.", "Plain words.", false), "t");
 
     expect(completions.body(0).redacted_placeholders).toBe(true);
-    expect(completions.requests[0]?.body).not.toContain(CODE);
+    expect(withoutClock(completions.requests[0]?.body ?? "{}")).not.toContain(CODE);
     expect(completions.body(1).redacted_placeholders).toBeUndefined();
     expect(completions.message(1)).toEqual({ role: "system", content: "system_prompt_example", dictation: "Plain words.", app_name: "Example Notes" });
   });
