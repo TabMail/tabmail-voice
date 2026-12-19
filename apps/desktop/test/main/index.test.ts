@@ -21,6 +21,8 @@ import type { Rect } from "../../src/core/ui/overlayGeometry.js";
 import type { MemoryPageState } from "../../src/core/memory/page.js";
 import type { PersonalizationState } from "../../src/core/personalization/page.js";
 import { memoryRow, type MemorySearch } from "../../src/core/memory/store.js";
+import { bundledEngine } from "../../src/core/privacyFilter/loop.js";
+import { keyedId } from "../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
 import { memoryFolders } from "../../src/main/native/memoryHelper.js";
 import { channels, type SettingsState } from "../../src/shared/ipc.js";
 import { deferred, eventually, plainRequest, toolSettings, testRecorder } from "../support/stubs.js";
@@ -45,6 +47,8 @@ const app = vi.hoisted(() => ({
   /** The app's own events (`before-quit`), by name. */
   appEvents: new Map<string, (...args: unknown[]) => void>(),
   credential: null as string | null,
+  /** The privacy-key service's items, by account: apart from the sign-in item `credential` holds. */
+  privacyKeys: new Map<string, string>(),
   refusesDelete: false,
   helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; timeouts: Map<string, number | undefined>; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
   capture: null as AudioCapture | null,
@@ -314,7 +318,15 @@ vi.mock("electron-updater", async () => {
 });
 vi.mock("@napi-rs/keyring", () => ({
   Entry: class {
+    /** The privacy-key service's account, or null for the sign-in item. */
+    private readonly keyAccount: string | null;
+
+    constructor(service: string, account: string) {
+      this.keyAccount = service === "ai.tabmail.voice.privacy-key" ? account : null;
+    }
+
     getPassword(): string | null {
+      if (this.keyAccount !== null) return app.privacyKeys.get(this.keyAccount) ?? null;
       return app.credential;
     }
     getSecret(): number[] | null {
@@ -327,7 +339,8 @@ vi.mock("@napi-rs/keyring", () => ({
       app.credential = `binary:${Buffer.from(value).toString("base64")}`;
     }
     setPassword(value: string): void {
-      app.credential = value;
+      if (this.keyAccount !== null) app.privacyKeys.set(this.keyAccount, value);
+      else app.credential = value;
     }
     deletePassword(): boolean {
       if (app.refusesDelete) throw new Error("denied");
@@ -793,6 +806,7 @@ afterEach(() => {
   app.packaged = false;
   app.version = "0.0.0";
   app.credential = null;
+  app.privacyKeys.clear();
   app.autoUpdater = null;
   app.squirrel = null;
   app.trayUpdates = 0;
@@ -3123,6 +3137,36 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(memory.rows).toEqual([]);
     expect(page().status).toBe("Memory cleared.");
     expect(pushed.at(-1)?.status).toBe("Memory cleared.");
+  });
+
+  /** A search in Settings › Memory also sends the keyed ids its words stand under, under the signed-in account's key,
+   * so it finds an exchange that keeps the value as its id; signed out, it sends none (ADR-DESK-061, 2026-12-19). */
+  test.each([true, false])("Settings › Memory's search sends the ids of what is typed when signed in (%s)", async (signedIn) => {
+    const key = Uint8Array.from({ length: 32 }, (_, i) => i + 7);
+    if (signedIn) {
+      signInStored("user");
+      app.privacyKeys.set("user", JSON.stringify({ key: Buffer.from(key).toString("base64"), created: 1_000 }));
+    }
+    app.userData = mkdtempSync(join(tmpdir(), "voice-user-data-"));
+    await launch("darwin");
+    const memory = app.memory;
+    if (memory === null) throw new Error("no memory");
+    const database = memoryFolders(join(app.userData, "memory")).databaseFile;
+    mkdirSync(dirname(database), { recursive: true });
+    writeFileSync(database, "");
+    const id = keyedId(key, "CODE", "482193", bundledEngine().config.id) as string;
+    memory.rows.push(memoryRow("what was it?", `It was [CODE_${id}].`, Date.now(), "coded", [{ kind: "CODE", id, value: "482193" }]));
+    const page = () => (app.handlers.get(channels.getState)?.({}, "settings") as { memory: MemoryPageState }).memory;
+
+    await send({ type: "searchMemory", query: "482193" });
+    expect(memory.searches.at(-1)?.query).toBe("482193");
+    if (signedIn) {
+      expect(memory.searches.at(-1)?.ids).toContain(id);
+      expect(page().entries.map((entry) => entry.content)).toEqual(["[USER]: what was it?\n\n[AGENT]: It was 482193."]);
+    } else {
+      expect(memory.searches.at(-1)?.ids ?? []).toEqual([]);
+      expect(page().entries).toEqual([]);
+    }
   });
 
   /** The default event duration (owner, 2026-10-18): Settings shows it, and both its menu and agent

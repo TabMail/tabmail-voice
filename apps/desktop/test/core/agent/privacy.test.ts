@@ -167,10 +167,12 @@ describe("the agent's privacy filter", () => {
     const ran: string[] = [];
     const tools: RegisteredTool[] = [
       { name: "kb_add", terminal: false, run: async (call) => { ran.push(argument(call, "fact")); return "added"; } },
-      { name: "compose", terminal: true, check: (call) => { ran.push(`checked ${argument(call, "text")}`); }, run: async (call) => { ran.push(argument(call, "text")); return argument(call, "text"); } },
+      { name: "compose", terminal: true, writtenArgument: "text", check: (call) => { ran.push(`checked ${argument(call, "text")}`); }, run: async (call) => { ran.push(argument(call, "text")); return argument(call, "text"); } },
     ];
 
-    expect(await run(client, account, tools, { privacy: chatLoop(session) })).toMatchObject({ tool: "compose", text: `Use ${CODE}` });
+    // Delivered restored once the round's other tools ran; kept for memory as the model wrote it, its id with the
+    // value's entry, never the restored call held meanwhile.
+    expect(await run(client, account, tools, { privacy: chatLoop(session) })).toEqual({ tool: "compose", text: `Use ${CODE}`, stored: { text: `Use ${tag}`, values: [entryOf(tag, CODE)] } });
     expect(ran).toEqual([`checked Use ${CODE}`, `Code is ${CODE}`, `Use ${CODE}`]);
     // The model's form is what the backend replays; the tool result it reads holds no value.
     expect(wire(completions)).not.toContain(CODE);

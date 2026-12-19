@@ -13,7 +13,7 @@ import vitestConfig from "../../../vitest.config.mts";
 
 /**
  * src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter
- * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at f87c928d),
+ * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at 3eea39c2),
  * in the same relative layout. Voice never edits it: a change is made in the add-on first and copied
  * again with these hashes. The public CI has no Thunderbird checkout, so the hashes are written here.
  */
