@@ -748,6 +748,22 @@ describe("UserPrompts", () => {
       expect(new UserPrompts(store).personalization.knowledgeBase).toBeTypeOf("string");
     });
 
+    test("a stale Settings edit leaving a deleted bullet's line as shown never brings it back; its twin keeps its entries", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      const twin = `Gate code is ${token}.`;
+      prompts.addKnowledge(stored, [entry]);
+      prompts.addKnowledge(twin, [entry]);
+      const stale = prompts.shown("kb", "");
+      expect(stale.map((bullet) => bullet.text)).toEqual(["alpha", decoded, "Gate code is 482913."]);
+      // Deleted meanwhile (another Settings page, kb_del, another device).
+      expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", "Gate code is 482913."])).toBe(true);
+      expect(prompts.knowledgeBase).toBe(`- alpha\n- ${twin}`);
+      // The older page saves with every line left as it showed them.
+      expect(prompts.editKnowledgeBase(stale, ["alpha", decoded, "Gate code is 482913."])).toBe(true);
+      expect(prompts.knowledgeBase, "the newer deletion stands").toBe(`- alpha\n- ${twin}`);
+      expect(prompts.personalization.knowledgeBase).toMatchObject({ text: `- alpha\n- ${twin}`, values: [entry] });
+    });
+
     test("Settings shows a bullet decoded; a line left as shown keeps its stored text and entries, a typed one is plain", () => {
       const { prompts } = setup({ [kbKey]: "- alpha" });
       prompts.addKnowledge(stored, [entry]);

@@ -327,7 +327,11 @@ describe("KBTools", () => {
       const said = tools.run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy);
       expect(JSON.parse(said)).toBe("Added to knowledge base.");
       expect(prompts.knowledgeBase).toContain(`[Pinned] Door code is ${token}`);
-      expect(JSON.stringify(store.get(kbKey) ?? "")).not.toContain(code);
+      // The stored bullets hold the id; only the entries beside them hold the value.
+      const kept = store.get("bullet_state:kb") as { bullets: unknown[][]; values?: unknown };
+      expect(JSON.stringify(kept.bullets)).toContain(token);
+      expect(JSON.stringify(kept.bullets)).not.toContain(code);
+      expect(JSON.stringify(kept.values)).toContain(code);
       expect(prompts.shown("kb", "").map((bullet) => bullet.text)).toContain(`[Pinned] Door code is ${code}.`);
       // The same statement again is a duplicate of the stored text.
       expect(JSON.parse(new KBTools(prompts, prompts.captureKnowledgeBase()).run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy))).toBe("No change (duplicate or unchanged).");
