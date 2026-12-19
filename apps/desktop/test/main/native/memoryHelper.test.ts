@@ -167,6 +167,44 @@ describe("MemoryHelper", () => {
     expect((await memory.search({ query: "", from: "", to: "", limit: 5 })).map((hit) => hit.content)).toEqual(["[USER]: a long request\n\n[AGENT]: a long reply"]);
   });
 
+  /** A row's entries (stored AI text) are kept by the helper beside it and come back with it on every read and search
+   * (native-fts ADR-NF-029); a preview keeps only the entries whose id it still shows. Malformed entries read as none. */
+  test("keeps a row's entries and returns them on every read and search", async () => {
+    const memory = make();
+    const now = Date.now();
+    const values = [{ kind: "CODE", id: "a1b2c3d4e5", value: "482193" }];
+    await memory.index([memoryRow("what was it?", "It is [CODE_a1b2c3d4e5].", now, "kept", values), memoryRow("hi", "hello", now - day, "plain")], 1 << 30);
+    const [kept, plain] = await rowsOf(memory);
+    expect(kept?.privacyValues).toEqual(values);
+    expect(plain && "privacyValues" in plain).toBe(false);
+    expect((await memory.search({ query: "what", from: "", to: "", limit: 5 }))[0]?.privacyValues).toEqual(values);
+    expect((await memory.read(now, day / 2)).map((hit) => hit.privacyValues)).toEqual([values]);
+    // A preview that cuts the id off keeps none of its entries.
+    const cut = await memory.search({ query: "", from: "", to: "", limit: 5, previewChars: 10 });
+    expect(cut.every((hit) => hit.privacyValues === undefined)).toBe(true);
+  });
+
+  test("reads a malformed entry list as none", async () => {
+    const memory = make();
+    const now = Date.now();
+    const row = { ...memoryRow("q", "It is [CODE_a1b2c3d4e5].", now, "bad"), privacyValues: [{ kind: "CODE", id: "a1b2c3d4e5", value: "1" }, { kind: "CODE", id: "a1b2c3d4e5", value: "2" }] };
+    await memory.index([row], 1 << 30);
+    expect((await rowsOf(memory))[0]?.privacyValues).toBeUndefined();
+  });
+
+  /** `ids` goes on the wire only when there are some (native-fts ORs them into its keyword search, ADR-NF-030). */
+  test("a search sends the ids it is given, and none when it has none", async () => {
+    const memory = make();
+    const asked = () => JSON.parse(readFileSync(join(record, "search.json"), "utf8")) as Record<string, unknown>;
+    await memory.index([memoryRow("what was it?", "It is [CODE_a1b2c3d4e5].", Date.now(), "kept", [{ kind: "CODE", id: "a1b2c3d4e5", value: "482193" }])], 1 << 30);
+    expect((await memory.search({ query: "482193", from: "", to: "", limit: 5, ids: ["a1b2c3d4e5"] })).map((hit) => hit.memId)).toEqual(["turn:kept"]);
+    expect(asked().ids).toEqual(["a1b2c3d4e5"]);
+    await memory.search({ query: "482193", from: "", to: "", limit: 5, ids: [] });
+    expect("ids" in asked()).toBe(false);
+    await memory.search({ query: "482193", from: "", to: "", limit: 5 });
+    expect("ids" in asked()).toBe(false);
+  });
+
   /** `marks` goes on the wire only when asked (native-fts marks matches with brackets without it). */
   test("a search asks for match marks only when given marks", async () => {
     const memory = make();
@@ -253,7 +291,7 @@ describe("MemoryHelper", () => {
     test("a Clear All cut short is finished by the next, from Settings", async () => {
       const memory = make([], { idleTimeout: 50 });
       const folders = memoryFolders(directory);
-      const page = new MemoryPage(memory, () => existsSync(folders.databaseFile), { memorySizeLimit: 1 << 30, setMemorySizeLimit: () => true });
+      const page = new MemoryPage(memory, () => existsSync(folders.databaseFile), { memorySizeLimit: 1 << 30, setMemorySizeLimit: () => true }, () => []);
       await memory.index(rows, 1 << 30);
       await vi.waitFor(() => expect(ends()).toBe(1));
       // What the cut-short clear left.

@@ -7,6 +7,7 @@ import { DesktopAgent } from "../../../src/core/agent/requests.js";
 import { ToolRegistry, type RegisteredTool } from "../../../src/core/agent/toolRegistry.js";
 import { CompletionsClient, type ToolCall } from "../../../src/core/backend/completions.js";
 import { PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+import { decodedText } from "../../../src/core/privacyFilter/storedText.js";
 import { leaks, placeholderOf, ROUND_TRIP_KINDS, type RoundTripKind } from "../../support/privacyRoundTripKinds.js";
 import { Fixtures, keyedEngine, passesLuhn, signedIn, StubTransport } from "../../support/stubs.js";
 
@@ -94,7 +95,11 @@ describe.each(ROUND_TRIP_KINDS)("a $kind value", (row) => {
     answering(completions, kind, (p) => Fixtures.reply(`Yes, ${p}.`));
     const shown: string[] = [];
 
-    expect(await run(client, account, [answerTool(shown)], text)).toEqual({ tool: "answer", text: `Yes, ${original}.` });
+    const outcome = await run(client, account, [answerTool(shown)], text);
+    expect(outcome).toMatchObject({ tool: "answer", text: `Yes, ${original}.` });
+    // Kept for memory with the value as its id, and decoded back from its own entries.
+    expect(outcome.stored.text).not.toContain(original);
+    expect(decodedText(outcome.stored.text, outcome.stored.values)).toBe(`Yes, ${original}.`);
     expectHidden(completions, row);
     expect(shown).toEqual([`Yes, ${original}.`]);
   });

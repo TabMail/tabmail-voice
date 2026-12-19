@@ -65,7 +65,7 @@ describe("the agent's privacy filter", () => {
       { name: "answer", terminal: true, response: true, advertise: false, run: async (call) => (JSON.parse(call.function.arguments) as { text: string }).text },
     ];
 
-    expect(await run(client, account, tools)).toEqual({ tool: "answer", text: "Done." });
+    expect(await run(client, account, tools)).toMatchObject({ tool: "answer", text: "Done." });
 
     expect(completions.requests).toHaveLength(3);
     expect(wire(completions)).not.toContain(CODE);
@@ -104,7 +104,7 @@ describe("the agent's privacy filter", () => {
       const { session, tag } = seeded();
       completions.enqueue(200, Fixtures.toolCalls(modelCalls([["compose", { text: `Code: ${known ? tag : UNKNOWN}` }]])));
       const written: string[] = [];
-      const tools: RegisteredTool[] = [{ name: "compose", terminal: true, run: async (call) => {
+      const tools: RegisteredTool[] = [{ name: "compose", terminal: true, writtenArgument: "text", run: async (call) => {
         written.push(argument(call, "text"));
         return argument(call, "text");
       } }];
@@ -112,7 +112,8 @@ describe("the agent's privacy filter", () => {
       const outcome = run(client, account, tools, { privacy: chatLoop(session) });
 
       if (known) {
-        expect(await outcome).toEqual({ tool: "compose", text: `Code: ${CODE}` });
+        // Delivered restored; kept for memory as the model wrote it, its id with the value's entry.
+        expect(await outcome).toEqual({ tool: "compose", text: `Code: ${CODE}`, stored: { text: `Code: ${tag}`, values: [entryOf(tag, CODE)] } });
         expect(written).toEqual([`Code: ${CODE}`]);
       } else {
         const error = await thrown(outcome);
@@ -143,7 +144,7 @@ describe("the agent's privacy filter", () => {
     ];
 
     expect(await run(client, account, tools, { request: `Pay with ${card} please.`, privacy: chatLoop(session) }))
-      .toEqual({ tool: "compose", text: `Card on file: ${card}` });
+      .toMatchObject({ tool: "compose", text: `Card on file: ${card}` });
 
     expect(completions.requests).toHaveLength(2);
     expect(wire(completions)).not.toContain(card);
@@ -169,7 +170,7 @@ describe("the agent's privacy filter", () => {
       { name: "compose", terminal: true, check: (call) => { ran.push(`checked ${argument(call, "text")}`); }, run: async (call) => { ran.push(argument(call, "text")); return argument(call, "text"); } },
     ];
 
-    expect(await run(client, account, tools, { privacy: chatLoop(session) })).toEqual({ tool: "compose", text: `Use ${CODE}` });
+    expect(await run(client, account, tools, { privacy: chatLoop(session) })).toMatchObject({ tool: "compose", text: `Use ${CODE}` });
     expect(ran).toEqual([`checked Use ${CODE}`, `Code is ${CODE}`, `Use ${CODE}`]);
     // The model's form is what the backend replays; the tool result it reads holds no value.
     expect(wire(completions)).not.toContain(CODE);
@@ -202,7 +203,7 @@ describe("the agent's privacy filter", () => {
       { name: "compose", terminal: true, run: async (call) => argument(call, "text") },
     ];
 
-    expect(await run(client, account, tools, { privacy: chatLoop(session) })).toEqual({ tool: "compose", text: `Use ${CODE}` });
+    expect(await run(client, account, tools, { privacy: chatLoop(session) })).toMatchObject({ tool: "compose", text: `Use ${CODE}` });
   });
 
   test("the reply is restored before it is used; an unknown placeholder in it ends the request", async () => {
@@ -216,7 +217,7 @@ describe("the agent's privacy filter", () => {
       const outcome = run(client, account, tools, { privacy: chatLoop(session) });
 
       if (known) {
-        expect(await outcome).toEqual({ tool: "answer", text: `Your code is ${CODE}.` });
+        expect(await outcome).toEqual({ tool: "answer", text: `Your code is ${CODE}.`, stored: { text: `Your code is ${tag}.`, values: [entryOf(tag, CODE)] } });
       } else {
         expect(((await thrown(outcome)) as AgentError).kind).toBe("privacyStopped");
         expect(shown).toEqual([]);
@@ -252,7 +253,7 @@ describe("the agent's privacy filter", () => {
     const heard: (string | null)[] = [];
     const tools: RegisteredTool[] = [{ name: "answer", terminal: true, response: true, advertise: false, run: async (call) => argument(call, "text") }];
 
-    expect(await run(client, account, tools, { privacy: chatLoop(session), onServerTool: (event) => heard.push(event.label) })).toEqual({ tool: "answer", text: "Done." });
+    expect(await run(client, account, tools, { privacy: chatLoop(session), onServerTool: (event) => heard.push(event.label) })).toMatchObject({ tool: "answer", text: "Done." });
     expect(heard).toEqual([`Searching ${CODE}`, null]);
   });
 
@@ -329,7 +330,7 @@ describe("the agent's privacy filter", () => {
     const given: string[] = [];
     const tools: RegisteredTool[] = [{ name: "compose", terminal: true, run: async (call) => { given.push(call.function.arguments); return "pasted"; } }];
 
-    expect(await run(client, account, tools)).toEqual({ tool: "compose", text: "pasted" });
+    expect(await run(client, account, tools)).toMatchObject({ tool: "compose", text: "pasted" });
     expect(given).toEqual(["not json"]);
   });
 
@@ -388,6 +389,12 @@ function seeded(): { session: PrivacySessionContext; tag: string } {
   const tag = PLACEHOLDER.exec(sent.vars.text ?? "")?.[0];
   if (tag === undefined) throw new Error("the seed hid nothing");
   return { session, tag };
+}
+
+/** The stored entry of the placeholder `tag` (`[KIND_id]`) for `value`. */
+function entryOf(tag: string, value: string): { kind: string; id: string; value: string } {
+  const [, kind = "", id = ""] = /^\[([A-Z]+)_([0-9a-z]+)\]$/.exec(tag) ?? [];
+  return { kind, id, value };
 }
 
 function argument(call: ToolCall, key: string): string {

@@ -117,7 +117,11 @@ function answer(method, params) {
       return { ok: true, memoryDocs: rows.length, hasEmbeddings: !args.includes("--no-model") };
     }
     case "memoryIndexBatch": {
-      rows.push(...params.rows);
+      // As native-fts keeps a row's entries (ADR-NF-029): only those whose kind, id and value are strings, none as absent.
+      rows.push(...params.rows.map(({ privacyValues, ...row }) => {
+        const kept = Array.isArray(privacyValues) ? privacyValues.filter((e) => typeof e?.kind === "string" && typeof e?.id === "string" && typeof e?.value === "string").map(({ kind, id, value }) => ({ kind, id, value })) : [];
+        return kept.length > 0 ? { ...row, privacyValues: kept } : row;
+      }));
       const trim = params.maxBytes ? trimTo(params.maxBytes, trimStep?.rows) : {};
       save();
       return { ok: true, count: params.rows.length, skippedDuplicates: 0, ...trim };
@@ -128,20 +132,28 @@ function answer(method, params) {
       logLine(`Memory search params: "${params.q}"`);
       if (refused(params.q)) throw new Error(`fts5: syntax error near "${params.q}"`);
       const words = params.q.toLowerCase().split(/\s+/).filter((word) => word !== "");
+      // The keyed ids of a searched value, ORed in as whole words; ignored by an empty query (ADR-NF-030).
+      const ids = Array.isArray(params.ids) && words.length > 0 ? params.ids.filter((id) => typeof id === "string" && /^[0-9a-z]{10}$/.test(id)) : [];
+      const holdsId = (content) => ids.some((id) => new RegExp(`(^|[^0-9A-Za-z])${id}([^0-9A-Za-z]|$)`, "i").test(content));
       const bound = (date) => (params.ignoreDate || !date ? null : Date.parse(date));
       const [from, to] = [bound(params.from), bound(params.to)];
       return rows
-        .filter((row) => words.every((word) => row.content.toLowerCase().includes(word)))
+        .filter((row) => words.every((word) => row.content.toLowerCase().includes(word)) || holdsId(row.content))
         .filter((row) => (from === null || row.dateMs >= from) && (to === null || row.dateMs <= to))
         .sort((a, b) => b.dateMs - a.dateMs)
         .slice(0, params.limit)
-        .map(({ memId, content, dateMs }) => ({ memId, content: params.previewChars === undefined ? content : content.slice(0, params.previewChars), dateMs }));
+        .map(({ memId, content, dateMs, privacyValues }) => {
+          const shown = params.previewChars === undefined ? content : content.slice(0, params.previewChars);
+          // A preview keeps only the entries whose id it still shows.
+          const kept = (privacyValues ?? []).filter((entry) => shown.toLowerCase().includes(entry.id.toLowerCase()));
+          return { memId, content: shown, dateMs, ...(kept.length > 0 ? { privacyValues: kept } : {}) };
+        });
     }
     case "memoryRead":
       return rows
         .filter((row) => Math.abs(row.dateMs - params.timestampMs) <= params.toleranceMs)
         .sort((a, b) => a.dateMs - b.dateMs)
-        .map(({ memId, content, dateMs }) => ({ memId, content, dateMs, snippet: "" }));
+        .map(({ memId, content, dateMs, privacyValues }) => ({ memId, content, dateMs, snippet: "", ...(privacyValues ? { privacyValues } : {}) }));
     case "memoryStats":
       return { ok: true, docs: rows.length, vecDocs: 0, dbBytes: used(), usedBytes: used() };
     case "memoryTrim": {

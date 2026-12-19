@@ -13,6 +13,7 @@ import { scanText, screenTextWithoutCutEdges } from "../dictation/cleanupPrivacy
 import { trimWhitespace } from "../util/text.js";
 import { AgentError, type AgentToolID, agentToolIDs, agentTools, screenVariables } from "./tools.js";
 import { PrivacyFilterError, type PrivacyToolLoop } from "../privacyFilter/loop.js";
+import type { StoredText } from "../privacyFilter/storedText.js";
 
 /** The user's knowledge base and writing style (`UserPrompts`), as they were when the request
  * started: a change meanwhile applies to the next one (ADR-DESK-063). */
@@ -25,6 +26,9 @@ export interface Personalization {
 export interface AgentOutcome {
   tool: string;
   text: string;
+  /** What the agent wrote in the form memory stores: the model's own text, its ids in place, with the entries of those
+   * ids. `text` is what was delivered, every value restored. */
+  stored: StoredText;
 }
 
 /**
@@ -111,13 +115,15 @@ export const DesktopAgent = {
     privacy.prepare(message, scanOnly, ["screen_text"], kept);
     let state: unknown;
     let round = 0;
-    let held: { call: ToolCall; round: number } | undefined;
+    let held: { call: ToolCall; written: ToolCall; round: number } | undefined;
     // A terminal call and the reply go to the user, not to the model: their recorder is never split, and no tool that
-    // records runs there.
-    const finish = async (call: ToolCall, called: number): Promise<AgentOutcome> => {
+    // records runs there. `call` is restored; `written`, the call as the model wrote it, gives the form stored.
+    const finish = async (call: ToolCall, written: ToolCall, called: number): Promise<AgentOutcome> => {
       const execution = await tools.execute(call, called, privacy.recorder());
       signal?.throwIfAborted();
-      return { tool: execution.tool, text: execution.text };
+      const argument = tools.get(written.function.name)?.writtenArgument;
+      const stored = argument === undefined ? { text: execution.text, values: [] } : DesktopAgent.writtenText(written, argument, privacy);
+      return { tool: execution.tool, text: execution.text, stored };
     };
     for (;;) {
       // A request canceled while a tool ran (the chat window closed as it asked) asks nothing more.
@@ -126,12 +132,13 @@ export const DesktopAgent = {
       const result = await withFreshToken(account, userID, (token) => client.round(message, privacy, tools.names, state, token, signal, onServerTool));
       log.debug(() => `DesktopAgent: round ${round} answered in ${elapsed(started)}`);
       if (result.kind === "reply") {
-        if (held !== undefined) return finish(held.call, held.round);
+        if (held !== undefined) return finish(held.call, held.written, held.round);
         const text = trimWhitespace(privacy.restoredReply(result.text));
         if (text === "") throw new AgentError("noText");
         const reply = await tools.respond(text, round, privacy.recorder());
         signal?.throwIfAborted();
-        return { tool: reply.tool, text: reply.text };
+        const encoded = privacy.encodedReply(result.text);
+        return { tool: reply.tool, text: reply.text, stored: { text: trimWhitespace(encoded.text), values: encoded.values } };
       }
       const called = round;
       round += 1;
@@ -148,9 +155,9 @@ export const DesktopAgent = {
       });
       const terminal = prepared.find(({ call }) => isTerminal(call));
       if (terminal !== undefined && "call" in terminal.ready) {
-        if (prepared.every(({ call }) => isTerminal(call))) return finish(terminal.ready.call, called);
+        if (prepared.every(({ call }) => isTerminal(call))) return finish(terminal.ready.call, terminal.call, called);
         tools.get(terminal.call.function.name)?.check?.(terminal.ready.call);
-        held = { call: terminal.ready.call, round: called };
+        held = { call: terminal.ready.call, written: terminal.call, round: called };
       }
       // The state is JSON the round checked is there; its history must be a list to add to.
       const fields = result.state as Record<string, unknown>;
@@ -175,6 +182,17 @@ export const DesktopAgent = {
       prepared.forEach(({ call }, index) => added.push({ role: "tool", content: filtered[index], tool_call_id: call.id }));
       state = { ...fields, harmony_messages: added, current_round: round };
     }
+  },
+
+  /** A writing call's text in the form memory stores: its `argument` as the model wrote it, its ids in
+   * place, with the entries the chain's context holds for them. Its tool has delivered that argument restored, so it
+   * is a nonempty string. */
+  writtenText(written: ToolCall, argument: string, privacy: PrivacyToolLoop): StoredText {
+    const args: unknown = JSON.parse(written.function.arguments);
+    const value = args !== null && typeof args === "object" ? (args as Record<string, unknown>)[argument] : undefined;
+    const text = typeof value === "string" ? trimWhitespace(value) : "";
+    if (text === "") throw new AgentError("noText");
+    return { text, values: privacy.values([text]) };
   },
 
   /** `message` with its screen text without the text near where the helper cut the read short (ADR-DESK-008), each

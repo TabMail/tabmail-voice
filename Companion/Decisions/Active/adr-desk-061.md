@@ -361,3 +361,30 @@ schema version is unchanged, so nothing is indexed again.
 > digits, and about one in ten passes the Luhn check, so the privacy filter hides it as a card number: the model sees a
 > placeholder, and its call gets the digits back as a string. `memory_read` reads the timestamp with the same
 > number-or-text helper as its other arguments, as iOS's `MemoryReadTool` does; the add-on takes the same change.
+
+**Amendment 2026-12-19: rows keep what the agent did encoded, with its values; the helper keeps them.**
+What the agent did is stored AI text, kept as the model wrote it, each hidden value as its keyed id,
+never the delivered text with the values restored (ADR-DESK-066's keyed ids). The row's agent part is
+the model's reply (the chain's answer before restore), or a writing tool's text argument as the model
+wrote it (`RegisteredTool.writtenArgument`); a terminal tool that names no such argument keeps its
+result as fresh text. The entries of the ids in it (`{kind, id, value}`) go on the row as
+`privacyValues`. The user's request stays as transcribed, as Thunderbird's user turn does.
+- The pin moves to native-fts `a78d49d` (main, after 0.12.6) for TabMail/tabmail-native-fts#97 (its
+  ADR-NF-029: `memory_meta.privacyValues`, kept beside each row, returned on every read and search,
+  a preview keeping only the entries whose id it shows) and #96 (ADR-NF-030: `memorySearch` takes
+  `ids`, ORed into its keyword search). A row an older helper kept has no entries: its ids show as
+  ids, visible, never a value.
+- `memory_read` writes each row, and `memory_search` each preview, through the round's recorder with
+  the row's entries, so its own ids are carried: the model reads the id and an answer naming it
+  decodes. A listing's preview of a row with entries goes as an excerpt of the row (a cut carries no
+  entries), as Thunderbird sends the helper's cut. `memory_read`'s answer, text, now goes as text, as
+  Thunderbird's does, not as a JSON string.
+- `memory_search` searches the restored query and, on a restored call, the ids its model-form query
+  holds (the shared config's `modelFormArguments`), as Thunderbird's tool does: a row keeps a value as
+  its id, or plain where the user said it.
+- Settings › Memory shows each exchange decoded from its own entries (the entries stay in the main
+  process), and a search also sends the ids its words stand under for the signed-in account's key
+  (none signed out).
+Tests: `memory/tools.test.ts` (a stored row), `memory/page.test.ts`, `memoryHelper.test.ts`,
+`privacyFilter/storedText.test.ts`, `agent/privacy.test.ts`, `agent/privacyRoundTrip.test.ts` and
+`dictation/controller.test.ts` (memory).

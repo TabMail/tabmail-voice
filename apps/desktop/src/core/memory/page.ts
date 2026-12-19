@@ -5,9 +5,11 @@
 import * as config from "../config.js";
 import { errorName, log } from "../log.js";
 import { Observable } from "../util/observable.js";
-import { type AgentMemory, MemoryError, type MemoryStats } from "./store.js";
+import { type AgentMemory, MemoryError, type MemoryHit, type MemoryStats } from "./store.js";
+import { decodedText } from "../privacyFilter/storedText.js";
 
-/** An exchange Settings › Memory lists. */
+/** An exchange Settings › Memory lists, decoded: what the agent did with its values, never their ids. Its entries stay in
+ * the main process. */
 export interface MemoryEntry {
   memId: string;
   dateMs: number;
@@ -86,6 +88,9 @@ export class MemoryPage extends Observable {
     /** Whether memory's database exists on this computer (the helper has ever run). */
     private readonly exists: () => boolean,
     private readonly settings: { readonly memorySizeLimit: number | null; setMemorySizeLimit(value: number): boolean },
+    /** The keyed ids a search may stand under in stored AI text (`searchIds`), so a search of a value finds the
+     * exchanges that keep it as an id. */
+    private readonly ids: (query: string) => string[],
   ) {
     super();
     this.current = { sizeLimit: settings.memorySizeLimit, usage: null, unavailable: false, query: "", entries: [], searchFailed: null, status: null };
@@ -105,14 +110,18 @@ export class MemoryPage extends Observable {
       this.update({ usage: { docs: 0, usedBytes: 0 }, unavailable: false, entries: [], searchFailed: null });
       return;
     }
-    const [usage, hits] = await Promise.allSettled([this.store.stats(), this.store.search({ query: query.trim(), from: "", to: "", limit: config.memoryListLimit })]);
+    const search = async (): Promise<MemoryHit[]> => {
+      const words = query.trim();
+      return this.store.search({ query: words, from: "", to: "", limit: config.memoryListLimit, ...(words === "" ? {} : { ids: this.ids(words) }) });
+    };
+    const [usage, hits] = await Promise.allSettled([this.store.stats(), search()]);
     if (read !== this.reads) return;
     if (usage.status === "rejected") log.error(`MemoryPage: memory couldn't be read: ${errorName(usage.reason)}`);
     if (hits.status === "rejected") log.error(`MemoryPage: memory couldn't be searched: ${errorName(hits.reason)}`);
     this.update({
       usage: usage.status === "fulfilled" ? usage.value : null,
       unavailable: usage.status === "rejected",
-      entries: hits.status === "fulfilled" ? hits.value.map(({ memId, dateMs, content }) => ({ memId, dateMs, content })) : [],
+      entries: hits.status === "fulfilled" ? hits.value.map(({ memId, dateMs, content, privacyValues }) => ({ memId, dateMs, content: decodedText(content, privacyValues ?? []) })) : [],
       searchFailed: hits.status === "fulfilled" ? null : hits.reason instanceof MemoryError ? "refused" : "failed",
     });
   }

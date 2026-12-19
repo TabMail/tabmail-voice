@@ -74,6 +74,7 @@ import { TargetWindows } from "./native/targetWindow.js";
 import { ScreenReader } from "./native/screenReader.js";
 import { NativeMicrophone } from "./native/microphone.js";
 import { PrivacyKeys } from "../core/privacyFilter/privacyKey.js";
+import { searchIds } from "../core/privacyFilter/storedText.js";
 import { KeychainPrivacyKeyStore, KeychainSessionStore } from "./storage/keychainSessionStore.js";
 import { LastRecording } from "./storage/lastRecording.js";
 import { LogFile } from "./storage/logFile.js";
@@ -319,7 +320,7 @@ function launch(): void {
   if (store.isNew && existsSync(memoryFolders(memoryDirectory).databaseFile)) settings.unsetMemorySizeLimit();
   // Settings › Memory reads nothing until memory's database exists: the helper creates it at its
   // first start, when agent mode is first chosen.
-  const memoryPage = new MemoryPage(memory, () => existsSync(memoryFolders(memoryDirectory).databaseFile), settings);
+  const memoryPage = new MemoryPage(memory, () => existsSync(memoryFolders(memoryDirectory).databaseFile), settings, (query) => searchIds(privacyKeys, query));
   // The writing style and knowledge base, in a file of their own: per user of this computer, as
   // memory is (ADR-DESK-063), whoever is signed in, and while signed out (root ADR-035: the account
   // picks the Device Sync group and the subscription, never whose texts they are).

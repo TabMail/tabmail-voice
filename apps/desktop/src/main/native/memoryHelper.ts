@@ -9,6 +9,7 @@ import { isJSONObject } from "../../core/agent/connectors/contract.js";
 import * as config from "../../core/config.js";
 import { errorName, log } from "../../core/log.js";
 import { type AgentMemory, type MemoryHit, MemoryError, type MemoryRow, type MemorySearch, type MemoryStats, type MemoryTrim } from "../../core/memory/store.js";
+import { storedValues } from "../../core/privacyFilter/storedText.js";
 import { HelperError, onLines } from "./helperClient.js";
 
 export interface MemoryHelperOptions {
@@ -90,10 +91,11 @@ export class MemoryHelper implements AgentMemory {
     await this.request("memoryIndexBatch", { rows, maxBytes });
   }
 
-  async search({ query, from, to, limit, previewChars, marks }: MemorySearch): Promise<MemoryHit[]> {
+  async search({ query, from, to, limit, previewChars, marks, ids }: MemorySearch): Promise<MemoryHit[]> {
     const preview = previewChars === undefined ? {} : { previewChars };
     const marked = marks === true ? { marks } : {};
-    return hits(await this.request("memorySearch", { q: query, from, to, limit, ignoreDate: from === "" && to === "", ...preview, ...marked }), "memorySearch");
+    const searched = ids !== undefined && ids.length > 0 ? { ids } : {};
+    return hits(await this.request("memorySearch", { q: query, from, to, limit, ignoreDate: from === "" && to === "", ...preview, ...marked, ...searched }), "memorySearch");
   }
 
   async read(timestampMs: number, toleranceMs: number): Promise<MemoryHit[]> {
@@ -357,9 +359,11 @@ export class MemoryHelper implements AgentMemory {
 /** The exchanges a search or a read answered. */
 function hits(result: unknown, method: string): MemoryHit[] {
   if (!Array.isArray(result)) throw new HelperError("failed", method, "unexpected reply");
-  return result.flatMap((item: unknown) =>
-    isJSONObject(item) && typeof item.content === "string"
-      ? [{ memId: typeof item.memId === "string" ? item.memId : "", content: item.content, snippet: typeof item.snippet === "string" ? item.snippet : null, dateMs: typeof item.dateMs === "number" ? item.dateMs : 0 }]
-      : [],
-  );
+  return result.flatMap((item: unknown) => {
+    if (!isJSONObject(item) || typeof item.content !== "string") return [];
+    // A row's entries (stored AI text); malformed ones read as none, so its ids show as ids.
+    const values = storedValues(item.privacyValues);
+    const hit: MemoryHit = { memId: typeof item.memId === "string" ? item.memId : "", content: item.content, snippet: typeof item.snippet === "string" ? item.snippet : null, dateMs: typeof item.dateMs === "number" ? item.dateMs : 0 };
+    return [values.length > 0 ? { ...hit, privacyValues: values } : hit];
+  });
 }
