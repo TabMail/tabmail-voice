@@ -14,7 +14,7 @@ import * as config from "../../../src/core/config.js";
 import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../../src/core/backend/completions.js";
 import { screen } from "../../support/screens.js";
 import type { PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
-import { chatLoop, Fixtures, signedIn, StubTransport } from "../../support/stubs.js";
+import { chatLoop, Fixtures, signedIn, StubTransport, withoutClock } from "../../support/stubs.js";
 
 const request = "make this friendlier";
 const all = agentToolIDs;
@@ -435,12 +435,12 @@ describe("the agent's tool loop", () => {
     const records = sent.harmony_messages.filter((message) => message.role === "tool");
     expect(records.map((record) => record.tool_call_id)).toEqual(["call_a", "call_b"]);
     expect(records[0]?.content).toMatch(/^Page:\nWords before\. /);
-    expect(JSON.stringify(completions.body(1))).not.toContain("482");
+    expect(withoutClock(completions.requests[1]?.body ?? "{}")).not.toContain("482");
     expect(records[1]?.content).toBe("plain result");
     // The two calls of round one shared its recorder; round two had its own.
     expect(recorders[0]).toBe(recorders[1]);
     expect(recorders[2]).not.toBe(recorders[0]);
-    expect(JSON.stringify(completions.body(2))).not.toContain("482");
+    expect(withoutClock(completions.requests[2]?.body ?? "{}")).not.toContain("482");
   });
 
   /** A round refused for an expired session is sent once more, the same, with a refreshed one: the

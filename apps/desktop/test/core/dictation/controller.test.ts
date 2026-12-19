@@ -42,7 +42,7 @@ import { FakeMemory } from "../../support/fakeMemory.js";
 import { screen as blankScreen } from "../../support/screens.js";
 import { decodeFLAC } from "../../support/flacDecoder.js";
 import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
-import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, testPrivacyKey, tone } from "../../support/stubs.js";
+import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, testPrivacyKey, tone, withoutClock } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
 import { bundledEngine, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 import { leaks, placeholderOf, ROUND_TRIP_KINDS } from "../../support/privacyRoundTripKinds.js";
@@ -1101,7 +1101,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
     expect(completions.requests).toHaveLength(1);
     expect(completions.requests[0]?.body).not.toContain("QpLzwRtYv");
-    expect(completions.requests[0]?.body).not.toContain("482193");
+    expect(withoutClock(completions.requests[0]?.body ?? "{}")).not.toContain("482193");
     // The band is still left out, and only the band: an uncued word in it is not sent, the text past it is.
     const sent = completionsVars(0)?.screen_text ?? "";
     expect(sent).toContain("ask Xyvora");
@@ -3868,7 +3868,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         const told = (completions.body(1).conversation_state as { harmony_messages: { role: string; content: string }[] }).harmony_messages.filter((m) => m.role === "tool").map((m) => m.content);
         expect(JSON.parse(told[0] ?? "{}")).toMatchObject({ totalItems: 1 });
         expect(told[0]).toContain(`It was [CODE_${id}].`);
-        expect(completions.requests[1]?.body).not.toContain("482193");
+        expect(withoutClock(completions.requests[1]?.body ?? "{}")).not.toContain("482193");
       });
 
       /** The knowledge base is stored AI text too: `kb_add` keeps the model's form, a hidden value as its id with its
@@ -3889,7 +3889,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         await holdAndRelease(controller, "agent");
         expect(await eventually(() => completions.requests.length === 3)).toBe(true);
         expect(String(completionsVars(2)?.user_kb_content)).toContain(`Verification code is ${tag}.`);
-        expect(completions.requests[2]?.body).not.toContain("482193");
+        expect(withoutClock(completions.requests[2]?.body ?? "{}")).not.toContain("482193");
       });
 
       test("keeps two requests as two rows", async () => {
@@ -5169,7 +5169,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           const tag = tagOf(0);
           expect(tag).toBeDefined();
           expect(completionsVars(1)?.user_request).toBe(`Is ${tag} right`);
-          expect(completions.requests[1]?.body).not.toContain("482193");
+          expect(withoutClock(completions.requests[1]?.body ?? "{}")).not.toContain("482193");
         });
 
         /** A follow-up's screen bands are widened with the chat's context: a value an earlier turn's screen hid, standing bare
@@ -5179,7 +5179,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           queue("check this", "answer", answer);
           const { controller } = await carryOut(blankScreen({ appName: "Example Chat", renderedText: "Your verification code is 482193.\n» ‸" }));
           opened.push(controller);
-          expect(completions.requests[0]?.body).not.toContain("482193");
+          expect(withoutClock(completions.requests[0]?.body ?? "{}")).not.toContain("482193");
           controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\n» ‸`, cuts: [{ at: 0, side: "start", kind: "window" }] });
           queue("check it", "answer", answer);
           await followUp(controller);
@@ -10092,7 +10092,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
       expect(await eventually(() => settled(controller))).toBe(true);
       expect(completions.requests).toHaveLength(1);
-      expect(completions.requests[0]?.body).not.toContain("482193");
+      expect(withoutClock(completions.requests[0]?.body ?? "{}")).not.toContain("482193");
       expect(placeholder).not.toBe("");
       expect(completions.body(0).redacted_placeholders).toBe(true);
       expect(pastes).toEqual([pasted]);
