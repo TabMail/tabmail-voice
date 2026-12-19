@@ -12,7 +12,7 @@ import * as config from "../../src/core/config.js";
 import type { ToolSettings } from "../../src/core/agent/connectors/contract.js";
 import { type HTTPRequest, type HTTPTransport, TransportError } from "../../src/core/backend/http.js";
 import { observeContent } from "../../src/core/log.js";
-import type { CompletionsMessage } from "../../src/core/backend/completions.js";
+import type { SentMessage } from "../../src/core/backend/completions.js";
 import { bundledEngine, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, PrivacyToolRound } from "../../src/core/privacyFilter/loop.js";
 import type { PrivacyKeyRecord, PrivacyKeyStore } from "../../src/core/privacyFilter/privacyKey.js";
 import type { PrivacyEngine } from "../../src/core/privacyFilter/module/privacyFilter/exchange.js";
@@ -312,7 +312,7 @@ export function chatLoop(): PrivacyToolLoop {
 }
 
 /** `message` sent as the polish sends a request with nothing hidden: as given, unflagged, its reply read as given. */
-export function plainRequest(message: CompletionsMessage): PrivacyPreparedRequest {
+export function plainRequest(message: SentMessage): PrivacyPreparedRequest {
   return new PrivacyPreparedRequest(message, message, { flagged: false, restored: (text) => text });
 }
 

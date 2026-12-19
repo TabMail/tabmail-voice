@@ -4,10 +4,11 @@
 
 import { keyedEngine, testPrivacyKey } from "../../support/stubs.js";
 import { describe, expect, test } from "vitest";
-import type { CompletionsMessage, ToolCall } from "../../../src/core/backend/completions.js";
+import type { SentMessage, ToolCall } from "../../../src/core/backend/completions.js";
 import configFile from "../../../src/core/privacyFilter/module/privacyFilter/privacy-filter-config.json";
 import { decodeConfig } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
+import { EncodedText } from "../../../src/core/privacyFilter/module/privacyFilter/encoded.js";
 import { PrivacyEngine } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import {
   bundledEngine,
@@ -22,7 +23,7 @@ const CODE = "482193";
 const CUED = `Your verification code is ${CODE}.`;
 const PLACEHOLDER = /\[CODE_[^\]\s]+\]/;
 
-const message = (vars: Record<string, string>): CompletionsMessage => ({ role: "system", content: "desktop_agent", vars });
+const message = (vars: Record<string, string>): SentMessage => ({ role: "system", content: "desktop_agent", vars });
 const call = (name: string, args: unknown): ToolCall => ({ id: "call-1", function: { name, arguments: JSON.stringify(args) } });
 const errorCode = (run: () => unknown): string | undefined => {
   try {
@@ -183,6 +184,21 @@ describe("PrivacyToolLoop.round", () => {
     const next = new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(later);
     expect(next.vars.conversation).not.toContain(CODE);
     expect(next.vars.conversation).toMatch(PLACEHOLDER);
+  });
+
+  test("a variable given as stored text goes with its own ids carried as written, a bare repeat of its value hidden", () => {
+    const id = keyedId(testPrivacyKey, "CODE", CODE, (bundledEngine().config as { id: unknown }).id) as string;
+    const stored = `- Door code is [CODE_${id}].`;
+    const loop = chatLoop();
+    const sent = loop.prepare({ role: "system", content: "desktop_agent", vars: { user_kb_content: new EncodedText(stored, [{ kind: "CODE", id, value: CODE }]), request: `Is ${CODE} still valid?` } });
+    expect(sent.vars.user_kb_content).toBe(stored);
+    expect(sent.vars.request).not.toContain(CODE);
+    expect(sent.vars.request).toMatch(PLACEHOLDER);
+    expect(JSON.stringify(sent)).not.toContain(CODE);
+    expect(loop.restoredReply(`It is [CODE_${id}].`)).toBe(`It is ${CODE}.`);
+    // Control: the same text given plain is a literal, its value unknown to the chain.
+    const plain = chatLoop().prepare({ role: "system", content: "desktop_agent", vars: { user_kb_content: stored, request: `Is ${CODE} still valid?` } });
+    expect(plain.vars.request).toContain(CODE);
   });
 
   test("fails a round whose output reveals a value an earlier text sent bare", () => {

@@ -7,6 +7,7 @@ import { type PromptField, promptFields, type ShownBullet, UserPrompts } from ".
 import { type Bullet, type Catalog, defaultCatalog, type FieldState, parse } from "../../src/core/sync/bullets.js";
 import { DeviceSync, type SyncSocketEvents } from "../../src/core/sync/deviceSync.js";
 import { MemoryStore } from "../../src/core/util/keyValueStore.js";
+import type { PrivacyValue } from "../../src/core/privacyFilter/storedText.js";
 import { Fixtures } from "./stubs.js";
 
 
@@ -222,8 +223,9 @@ export class BulletDevice {
     return field === "kb" ? this.prompts.editKnowledgeBase(shown, edited) : this.prompts.editCompositionSection(section, shown, edited);
   }
 
-  add(field: PromptField, section: string, text: string): void {
-    if (field === "kb") this.prompts.addKnowledge(text);
+  /** DS-ADD of `text`, with `values`, the entries of the ids in it (a knowledge-base add only, as `kb_add`). */
+  add(field: PromptField, section: string, text: string, values?: readonly PrivacyValue[]): void {
+    if (field === "kb") this.prompts.addKnowledge(text, values);
     else this.editSection(field, section, (texts) => [...texts, text]);
   }
 
@@ -235,7 +237,7 @@ export class BulletDevice {
   commit(field: PromptField, section: string, captured: readonly Bullet[] | null, result: readonly string[]): void {
     // A capture refused while an upgrade was unsaved saves nothing (R22).
     if (captured === null) return;
-    const shown: ShownBullet[] = captured.map((bullet) => ({ text: bullet.text, labels: [[bullet.name, bullet.n]] }));
+    const shown: ShownBullet[] = captured.map((bullet) => ({ text: bullet.text, stored: bullet.text, labels: [[bullet.name, bullet.n]] }));
     if (field === "kb") this.prompts.editKnowledgeBase(shown, result);
     else this.prompts.editCompositionSection(section, shown, result);
   }

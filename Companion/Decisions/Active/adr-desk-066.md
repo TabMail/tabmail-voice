@@ -150,6 +150,16 @@ and devices can be offline for weeks, copied, restored from a backup or reset.
   `test/core/personalization/prompts.test.ts`, `test/main/deviceSyncSocket.test.ts`, and the Device
   Sync cases of `test/main/index.test.ts` and the Settings page's tests.
 
+**Amendment 2026-12-19: bullet entries (DS-VALUES).** A bullet may carry `values`, the entries of the
+keyed ids standing in its text (ADR-DESK-063, amendment 2026-12-19). They are stored beside the
+4-element tuples (`[name, n, values]` rows, so a released app reads the tuples as before) and sent in the
+same part as their bullet, counted toward the budget: a bullet and its entries over it are held back as
+an oversize bullet is. Only entries for ids standing in the text are kept; on a label both sides hold,
+the entries are the union of both sides'; malformed entries read as none and never refuse their bullet;
+entries are never part of the check that a snapshot's parts agree, nor a difference that answers a
+merge. The shared vectors' `DS-VALUES` scenarios pin these, and `test/core/sync/deviceSync.test.ts`
+sweeps the budget with entries.
+
 ## History: the first design (2026-10-17 to 2026-10-28)
 
 Superseded by the revision above; kept as it was decided.

@@ -9,6 +9,7 @@ import { personalizationState } from "../../../src/core/personalization/page.js"
 import { holdsSectionMarker, type ShownBullet, UserPrompts } from "../../../src/core/personalization/prompts.js";
 import { defaultCatalog } from "../../../src/core/sync/bullets.js";
 import { MemoryStore } from "../../../src/core/util/keyValueStore.js";
+import { EncodedText } from "../../../src/core/privacyFilter/module/privacyFilter/encoded.js";
 
 /** A store whose file can't be written while `failing`: every write is refused and nothing changes,
  * as the file-backed store's. */
@@ -327,8 +328,8 @@ describe("UserPrompts", () => {
     const shown = prompts.shown("kb", "");
     expect(prompts.editKnowledgeBase(shown, ["Alpha, edited.", "Beta."])).toBe(true);
     expect(prompts.shown("kb", "")).toEqual([
-      { text: "Beta.", labels: [["0000000100000001", 2]] },
-      { text: "Alpha, edited.", labels: [["0000000100000001", 3]] },
+      { text: "Beta.", stored: "Beta.", labels: [["0000000100000001", 2]] },
+      { text: "Alpha, edited.", stored: "Alpha, edited.", labels: [["0000000100000001", 3]] },
     ]);
   });
 
@@ -537,9 +538,9 @@ describe("UserPrompts", () => {
     const message = { type: "bullet_state", v: 1, field: "kb", sender: "ffffffffffffffff", snap: "1", part: 1, parts: 1, bullets: [["", "beta", "0000000000000001", 1]], seen: { "0000000000000001": 1 } };
     prompts.sync.receive(message);
     expect(prompts.shown("kb", "")).toEqual([
-      { text: "alpha", labels: [["0000000100000001", 1]] },
-      { text: "beta", labels: [["0000000000000001", 1]] },
-      { text: "gamma", labels: [["0000000100000001", 3]] },
+      { text: "alpha", stored: "alpha", labels: [["0000000100000001", 1]] },
+      { text: "beta", stored: "beta", labels: [["0000000000000001", 1]] },
+      { text: "gamma", stored: "gamma", labels: [["0000000100000001", 3]] },
     ]);
     expect(prompts.knowledgeBase).toBe("- alpha\n- beta\n- gamma");
   });
@@ -704,5 +705,123 @@ describe("UserPrompts", () => {
     const good = { id: "a", timestamp: new Date().toISOString(), source: "reset", fields: ["kb"], composition: "", kb: "- alpha" };
     const { prompts } = setup({ prompt_history: [good, { ...good, id: 1 }, { ...good, source: "sync_send" }, { ...good, fields: ["action"] }, null, "text"] });
     expect(prompts.history).toEqual([good]);
+  });
+
+  /** A bullet is stored AI text: kept encoded with its entries, shown decoded, sent with its entries (TB
+   * `getUserKBPrompt`), and its entries kept by an edit that leaves it, by the history and by a restore. */
+  describe("stored text", () => {
+    const token = "[CODE_k3m9q2x7wd]";
+    const entry = { kind: "CODE", id: "k3m9q2x7wd", value: "482913" };
+    const stored = `Door code is ${token}.`;
+    const decoded = "Door code is 482913.";
+
+    test("the knowledge base is sent with its bullets' entries; a field with none goes as plain text", () => {
+      const { prompts, store } = setup({ [kbKey]: "- alpha" });
+      expect(prompts.addKnowledge(stored, [entry, { kind: "CODE", id: "zzzzzzzzzz", value: "1" }]).outcome).toBe("saved");
+      const sent = prompts.personalization;
+      expect(sent.knowledgeBase).toBeInstanceOf(EncodedText);
+      const kb = sent.knowledgeBase as EncodedText;
+      expect(kb.text).toBe(`- alpha\n- ${stored}`);
+      // Only the entries of ids standing in it.
+      expect(kb.values).toEqual([entry]);
+      expect(sent.writingStyle).toBeTypeOf("string");
+      // Kept with the bullet across a restart.
+      expect(new UserPrompts(store).personalization.knowledgeBase).toMatchObject({ text: `- alpha\n- ${stored}`, values: [entry] });
+      // Stored beside the 4-element tuples a released app reads, under the bullet's label.
+      const kept = store.get(kbStateKey) as { bullets: unknown[][]; values?: unknown };
+      expect(kept.bullets.map((tuple) => tuple.length)).toEqual([4, 4]);
+      expect(kept.values).toEqual([[expect.any(String), expect.any(Number), [entry]]]);
+    });
+
+    test("the writing style is sent with its own bullets' entries", () => {
+      const { prompts, store } = setup();
+      const shown = shownSection(prompts, language);
+      expect(prompts.editCompositionSection(language, shown, [...shown.map((bullet) => bullet.text), "Sign as Sam."])).toBe(true);
+      expect(prompts.personalization.writingStyle).toBeTypeOf("string");
+      // A bullet with entries, stored as Device Sync stores one it receives.
+      const field = store.get(compositionStateKey) as { bullets: unknown[][]; seen: Record<string, number> };
+      store.set(compositionStateKey, { ...field, bullets: [...field.bullets, [language, stored, "0000000100000009", 1]], seen: { ...field.seen, "0000000100000009": 1 }, values: [["0000000100000009", 1, [entry]]] });
+      const sent = new UserPrompts(store).personalization.writingStyle;
+      expect(sent).toBeInstanceOf(EncodedText);
+      expect((sent as EncodedText).text).toContain(`- ${stored}`);
+      expect((sent as EncodedText).values).toEqual([entry]);
+      expect(new UserPrompts(store).personalization.knowledgeBase).toBeTypeOf("string");
+    });
+
+    test("a stale Settings edit leaving a deleted bullet's line as shown never brings it back; its twin keeps its entries", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      const twin = `Gate code is ${token}.`;
+      prompts.addKnowledge(stored, [entry]);
+      prompts.addKnowledge(twin, [entry]);
+      const stale = prompts.shown("kb", "");
+      expect(stale.map((bullet) => bullet.text)).toEqual(["alpha", decoded, "Gate code is 482913."]);
+      // Deleted meanwhile (another Settings page, kb_del, another device).
+      expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", "Gate code is 482913."])).toBe(true);
+      expect(prompts.knowledgeBase).toBe(`- alpha\n- ${twin}`);
+      // The older page saves with every line left as it showed them.
+      expect(prompts.editKnowledgeBase(stale, ["alpha", decoded, "Gate code is 482913."])).toBe(true);
+      expect(prompts.knowledgeBase, "the newer deletion stands").toBe(`- alpha\n- ${twin}`);
+      expect(prompts.personalization.knowledgeBase).toMatchObject({ text: `- alpha\n- ${twin}`, values: [entry] });
+    });
+
+    test("Settings shows a bullet decoded; a line left as shown keeps its stored text and entries, a typed one is plain", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      prompts.addKnowledge(stored, [entry]);
+      const shown = prompts.shown("kb", "");
+      expect(shown.map((bullet) => [bullet.text, bullet.stored])).toEqual([["alpha", "alpha"], [decoded, stored]]);
+      expect(prompts.editKnowledgeBase(shown, ["alpha", decoded, "Gate code is 482913."])).toBe(true);
+      expect(prompts.knowledgeBase).toBe(`- alpha\n- ${stored}\n- Gate code is 482913.`);
+      expect((prompts.personalization.knowledgeBase as EncodedText).values).toEqual([entry]);
+      // A line edited from the shown one is the user's own text, plain.
+      expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["Door code is 482913, ring twice."])).toBe(true);
+      expect(prompts.knowledgeBase).toBe("- Door code is 482913, ring twice.");
+      expect(prompts.personalization.knowledgeBase).toBeTypeOf("string");
+    });
+
+    test("a restore gives a live bullet without entries the history's entries for it, under its own label", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      prompts.addKnowledge(stored, [entry]);
+      prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", decoded, "beta"]);
+      prompts.flushHistory();
+      const kept = prompts.history.at(-1);
+      expect(kept?.values).toEqual([entry]);
+      // The bullet goes, then comes back without its entries (as from a device that had none).
+      prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", "beta"]);
+      prompts.addKnowledge(stored);
+      const label = prompts.shown("kb", "").find((bullet) => bullet.stored === stored)?.labels;
+      expect(prompts.shown("kb", "").map((bullet) => bullet.text)).toContain(stored);
+      expect(prompts.restore(kept?.id ?? "")).toBe(true);
+      const after = prompts.shown("kb", "").find((bullet) => bullet.stored === stored);
+      expect(after?.text).toBe(decoded);
+      expect(after?.labels).toEqual(label);
+      expect((prompts.personalization.knowledgeBase as EncodedText).values).toEqual([entry]);
+    });
+
+    test("Settings lists a history entry's removals decoded", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", "beta"])).toBe(true);
+      prompts.flushHistory();
+      const before = prompts.history.at(-1);
+      expect(before).toBeDefined();
+      prompts.addKnowledge(stored, [entry]);
+      prompts.flushHistory();
+      expect(personalizationState(prompts).history.find((item) => item.id === before?.id)?.removes).toEqual([decoded]);
+    });
+
+    test("a history entry keeps its texts' entries, a restore brings the bullet back with them, and Settings lists it decoded", () => {
+      const { prompts } = setup({ [kbKey]: "- alpha" });
+      prompts.addKnowledge(stored, [entry]);
+      prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha", decoded]);
+      prompts.flushHistory();
+      const kept = prompts.history.at(-1);
+      expect(kept?.values).toEqual([entry]);
+      prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha"]);
+      prompts.flushHistory();
+      expect(personalizationState(prompts).history.find((item) => item.id === kept?.id)?.restores).toEqual([decoded]);
+      expect(prompts.restore(kept?.id ?? "")).toBe(true);
+      expect(prompts.knowledgeBase).toBe(`- alpha\n- ${stored}`);
+      expect(prompts.shown("kb", "").map((bullet) => bullet.text)).toEqual(["alpha", decoded]);
+      expect((prompts.personalization.knowledgeBase as EncodedText).values).toEqual([entry]);
+    });
   });
 });

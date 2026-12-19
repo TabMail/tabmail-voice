@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { displayedSections, parse, sectionHeaders } from "../sync/bullets.js";
+import { decodedText, storedValues } from "../privacyFilter/storedText.js";
 import type { PromptField, PromptHistorySource, ShownBullet, UserPrompts } from "./prompts.js";
 
 /** One history entry as Settings lists it: when and how it came about, the texts it changed, and what
@@ -36,19 +37,22 @@ function editableBullets(composition: string, knowledgeBase: string): string[] {
 
 export function personalizationState(prompts: UserPrompts): PersonalizationState {
   const now = new Set(editableBullets(prompts.composition, prompts.knowledgeBase));
+  const current = prompts.storedValues;
   return {
     writingStyle: sectionHeaders.composition.map(([section, title]) => ({ section, title, bullets: prompts.shown("composition", section) })),
     knowledgeBase: prompts.shown("kb", ""),
     history: prompts.history
       .map((entry) => {
         const then = new Set(editableBullets(entry.composition, entry.kb));
+        // Compared stored, shown decoded: from the entry's own entries or the texts' as they are now.
+        const entries = [...storedValues(entry.values), ...current];
         return {
           id: entry.id,
           timestamp: entry.timestamp,
           source: entry.source,
           fields: entry.fields,
-          restores: [...then].filter((bullet) => !now.has(bullet)),
-          removes: [...now].filter((bullet) => !then.has(bullet)),
+          restores: [...then].filter((bullet) => !now.has(bullet)).map((bullet) => decodedText(bullet, entries)),
+          removes: [...now].filter((bullet) => !then.has(bullet)).map((bullet) => decodedText(bullet, current)),
         };
       })
       .reverse(),

@@ -9,14 +9,20 @@ import { BackendLog, type HTTPRequest, type HTTPTransport, joinURL, requestHeade
 import { elapsed, log } from "../log.js";
 import { charCount } from "../util/text.js";
 import { FLAG_KEY, type PrivacyToolLoop, type RequestPrivacy } from "../privacyFilter/loop.js";
+import { type EncodedText, plainText } from "../privacyFilter/module/privacyFilter/encoded.js";
 
 /** A message naming a backend prompt: `content` is the prompt's name and `vars` its template
- * variables, flattened into top-level JSON keys beside `role` and `content` (as on iOS). */
+ * variables, flattened into top-level JSON keys beside `role` and `content` (as on iOS). A variable holding stored AI
+ * text is an `EncodedText` (its ids with their entries): the privacy filter sends it with its ids carried, and the
+ * filtered message holds strings only. */
 export interface CompletionsMessage {
   role: string;
   content: string;
-  vars: Record<string, string>;
+  vars: Record<string, string | EncodedText>;
 }
+
+/** A message as it is sent: filtered, every variable a string. */
+export type SentMessage = CompletionsMessage & { vars: Record<string, string> };
 
 /** A tool the model called that the app runs (the backend runs its own server tools). */
 export interface ToolCall {
@@ -199,7 +205,10 @@ export class CompletionsClient {
       `prompt ${message.content} (role ${message.role})`,
       ...Object.keys(message.vars)
         .sort()
-        .map((key) => `--- ${key} (${charCount(message.vars[key] ?? "")} chars) ---\n${message.vars[key] ?? ""}`),
+        .map((key) => {
+          const text = plainText(message.vars[key] ?? "");
+          return `--- ${key} (${charCount(text)} chars) ---\n${text}`;
+        }),
     ].join("\n");
   }
 

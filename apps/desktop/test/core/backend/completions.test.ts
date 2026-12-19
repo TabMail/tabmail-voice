@@ -4,14 +4,14 @@
 
 import { describe, expect, onTestFinished, test } from "vitest";
 import { BackendError } from "../../../src/core/backend/errors.js";
-import { CompletionsClient, type CompletionsMessage, type ServerToolEvent, SSEParser } from "../../../src/core/backend/completions.js";
+import { CompletionsClient, type SentMessage, type ServerToolEvent, SSEParser } from "../../../src/core/backend/completions.js";
 import { liveTransport, TransportError } from "../../../src/core/backend/http.js";
 import * as config from "../../../src/core/config.js";
 import { redirectServers } from "../../support/redirectServers.js";
 import { chatLoop, Fixtures, plainRequest, StubTransport } from "../../support/stubs.js";
 
 const baseURL = "https://api.example.com";
-const message: CompletionsMessage = { role: "system", content: "system_prompt_example", vars: { dictation: "hello world", app_name: "Example" } };
+const message: SentMessage = { role: "system", content: "system_prompt_example", vars: { dictation: "hello world", app_name: "Example" } };
 
 function makeClient(stub: StubTransport): CompletionsClient {
   return new CompletionsClient(baseURL, "test-version", stub.transport, () => "Europe/Example");

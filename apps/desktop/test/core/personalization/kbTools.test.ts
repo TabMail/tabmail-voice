@@ -8,6 +8,7 @@ import { KBTools } from "../../../src/core/personalization/kbTools.js";
 import { UserPrompts } from "../../../src/core/personalization/prompts.js";
 import { unsavedBecauseOf } from "../../../src/core/ui/fileProblems.js";
 import { MemoryStore, type StoreProblem } from "../../../src/core/util/keyValueStore.js";
+import { chatLoop } from "../../support/stubs.js";
 
 const kbKey = "user_prompts:user_kb.md";
 
@@ -304,6 +305,63 @@ describe("KBTools", () => {
       const request = new KBTools(prompts, prompts.captureKnowledgeBase());
       change(prompts, store);
       expect(JSON.parse(request.run(tool, { statement: tool === "kb_add" ? "Prefers tea" : "alpha" }))).toBe(tool === "kb_add" ? "Added to knowledge base." : "Removed from knowledge base.");
+    });
+  });
+
+  /** A bullet is stored AI text (TB's kb_add and kb_del): the model's own form with its entries, matched decoded. */
+  describe("stored text", () => {
+    const code = "482193";
+    /** A chain whose context holds `code` under its keyed id, and that id as the model writes it. */
+    function chain() {
+      const privacy = chatLoop();
+      const sent = privacy.prepare({ role: "system", content: "desktop_agent", vars: { request: `Your verification code is ${code}.` } });
+      const token = /\[CODE_[0-9a-z]{10}\]/.exec(sent.vars.request ?? "")?.[0];
+      if (token === undefined) throw new Error("the code was not hidden");
+      return { privacy, token };
+    }
+
+    test("kb_add of a restored call stores the model's form, its ids in place, with their entries", () => {
+      const { prompts, store } = setup();
+      const { privacy, token } = chain();
+      const tools = new KBTools(prompts, prompts.captureKnowledgeBase());
+      const said = tools.run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy);
+      expect(JSON.parse(said)).toBe("Added to knowledge base.");
+      expect(prompts.knowledgeBase).toContain(`[Pinned] Door code is ${token}`);
+      // The stored bullets hold the id; only the entries beside them hold the value.
+      const kept = store.get("bullet_state:kb") as { bullets: unknown[][]; values?: unknown };
+      expect(JSON.stringify(kept.bullets)).toContain(token);
+      expect(JSON.stringify(kept.bullets)).not.toContain(code);
+      expect(JSON.stringify(kept.values)).toContain(code);
+      expect(prompts.shown("kb", "").map((bullet) => bullet.text)).toContain(`[Pinned] Door code is ${code}.`);
+      // The same statement again is a duplicate of the stored text.
+      expect(JSON.parse(new KBTools(prompts, prompts.captureKnowledgeBase()).run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy))).toBe("No change (duplicate or unchanged).");
+    });
+
+    test("kb_add of an unrestored call stores it as written, with no entries", () => {
+      const { prompts } = setup();
+      const tools = new KBTools(prompts, prompts.captureKnowledgeBase());
+      expect(JSON.parse(tools.run("kb_add", { statement: "Prefers tea" }))).toBe("Added to knowledge base.");
+      expect(prompts.shown("kb", "").find((bullet) => bullet.text === "[Pinned] Prefers tea.")?.stored).toBe("[Pinned] Prefers tea.");
+      expect(prompts.personalization.knowledgeBase).toBeTypeOf("string");
+    });
+
+    test("a restored kb_add without its model form or its chain fails closed, and saves nothing", () => {
+      const { prompts } = setup();
+      const { privacy, token } = chain();
+      const before = prompts.knowledgeBase;
+      const tools = new KBTools(prompts, prompts.captureKnowledgeBase());
+      expect(() => tools.run("kb_add", { statement: `Door code is ${code}` }, {}, privacy)).toThrow("noModelForm");
+      expect(() => tools.run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` })).toThrow("noRecorder");
+      expect(prompts.knowledgeBase).toBe(before);
+    });
+
+    test("kb_del matches a stored bullet by its decoded text", () => {
+      const { prompts } = setup();
+      const { privacy, token } = chain();
+      new KBTools(prompts, prompts.captureKnowledgeBase()).run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy);
+      const said = new KBTools(prompts, prompts.captureKnowledgeBase()).run("kb_del", { statement: `[Pinned] Door code is ${code}` });
+      expect(JSON.parse(said)).toBe("Removed from knowledge base.");
+      expect(prompts.knowledgeBase).not.toContain(token);
     });
   });
 });

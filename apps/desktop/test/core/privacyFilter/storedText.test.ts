@@ -5,7 +5,7 @@
 import { describe, expect, test } from "vitest";
 import { bundledEngine, PrivacyFilterError } from "../../../src/core/privacyFilter/loop.js";
 import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
-import { decodedText, searchIds, storedPiece, storedValues } from "../../../src/core/privacyFilter/storedText.js";
+import { decodedText, searchIds, storedArgument, storedPiece, storedValues } from "../../../src/core/privacyFilter/storedText.js";
 import { testPrivacyKey, testRecorder } from "../../support/stubs.js";
 
 const config = bundledEngine().config as { kinds: string[]; id: unknown };
@@ -42,6 +42,18 @@ describe("stored text", () => {
     expect(recorder.registrationCount).toBe(0);
     expect(storedPiece(recorder, "Code [CODE_a1b2c3d4e5].", values)).not.toContain("CODE_");
     expect(recorder.registrationCount).toBe(1);
+  });
+
+  test("a tool's argument is stored in the model's form with the chain's entries; an unrestored call as written", () => {
+    const values = [{ kind: "CODE", id: "a1b2c3d4e5", value: "482193" }];
+    const asked: string[][] = [];
+    const privacy = { values: (texts: readonly string[]) => (asked.push([...texts]), values) };
+    expect(storedArgument({ statement: "Code [CODE_a1b2c3d4e5]" }, privacy, "statement", "Code 482193")).toEqual({ text: "Code [CODE_a1b2c3d4e5]", values });
+    expect(asked).toEqual([["Code [CODE_a1b2c3d4e5]"]]);
+    expect(storedArgument(undefined, privacy, "statement", "Code 482193")).toEqual({ text: "Code 482193", values: [] });
+    expect(() => storedArgument({ other: "x" }, privacy, "statement", "Code 482193")).toThrow("noModelForm");
+    expect(() => storedArgument({ statement: 1 }, privacy, "statement", "Code 482193")).toThrow("noModelForm");
+    expect(() => storedArgument({ statement: "Code [CODE_a1b2c3d4e5]" }, undefined, "statement", "Code 482193")).toThrow("noRecorder");
   });
 
   test("reads malformed entries as none", () => {

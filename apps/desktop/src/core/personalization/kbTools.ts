@@ -7,6 +7,19 @@ import { log } from "../log.js";
 import { unsavedBecauseOf } from "../ui/fileProblems.js";
 import { normalizeUnicode } from "./patchApplier.js";
 import type { KnowledgeCapture, UserPrompts } from "./prompts.js";
+import type { PrivacyToolLoop } from "../privacyFilter/loop.js";
+import { decodedText, type PrivacyValue, storedArgument } from "../privacyFilter/storedText.js";
+
+type StoredValues = readonly PrivacyValue[];
+
+/** A statement as one line: a statement is one bullet, so a line break in it never becomes another edit. */
+function oneLine(text: string): string {
+  return normalizeUnicode(text)
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(" ");
+}
 
 /** A statement as a bullet's text, as Thunderbird's `patchApplier.js` writes it: without a leading
  * "- ", with a period after it if it has none. */
@@ -29,6 +42,8 @@ function deletionKey(text: string): string {
  * `kb_del` removes only a bullet the request saw (`captured`, taken at key-down, DS-CAPTURE) or one
  * its own `kb_add` made, never one that arrived since. Neither writes once something was saved from
  * Settings, or the account changed, since key-down (root ADR-035): the model is told it wasn't saved.
+ * A bullet is stored AI text: `kb_add` stores the model's own form of the statement, its ids in place, with their
+ * entries (`storedArgument`); `kb_del` matches each bullet decoded, as the user and the model read it (TB's tools).
  */
 export class KBTools {
   /** The tools' names, as the loop offers them. */
@@ -39,14 +54,10 @@ export class KBTools {
     private readonly captured: KnowledgeCapture,
   ) {}
 
-  /** Runs the tool `name` with `args` (the call's parsed arguments), and returns what the model reads. */
-  run(name: string, args: Record<string, unknown>): string {
-    // One line: a statement is one bullet, so a line break in it never becomes another edit.
-    const statement = normalizeUnicode(typeof args.statement === "string" ? args.statement : "")
-      .split(/[\r\n]+/)
-      .map((line) => line.trim())
-      .filter((line) => line !== "")
-      .join(" ");
+  /** Runs the tool `name` with `args` (the call's parsed arguments, restored), and returns what the model reads.
+   * `forwarded` is the call's model-form arguments when the privacy filter restored it, and `privacy` its chain. */
+  run(name: string, args: Record<string, unknown>, forwarded?: Record<string, unknown>, privacy?: Pick<PrivacyToolLoop, "values">): string {
+    const statement = oneLine(typeof args.statement === "string" ? args.statement : "");
     if (statement === "") {
       log.error(`KBTools: ${name} called without a statement`);
       return JSON.stringify({ error: "missing statement" });
@@ -55,10 +66,12 @@ export class KBTools {
       log.debug(`KBTools: ${name} not saved: the knowledge base or the account changed since key-down`);
       return JSON.stringify({ error: config.kbChangedSinceRequest });
     }
-    return JSON.stringify(name === config.kbAddTool ? this.add(statement) : this.remove(statement));
+    if (name !== config.kbAddTool) return JSON.stringify(this.remove(statement));
+    const stored = storedArgument(forwarded, privacy, "statement", statement);
+    return JSON.stringify(this.add(oneLine(stored.text), stored.values));
   }
 
-  private add(statement: string): unknown {
+  private add(statement: string, values: StoredValues): unknown {
     // Pinned: the user asked for it, so the knowledge-base refine Thunderbird and iOS run never edits or removes it.
     const text = bulletText(statement.startsWith("[Pinned]") ? statement : `[Pinned] ${statement}`);
     // A statement the knowledge base shows already, whatever its case, is not added again, as
@@ -66,11 +79,11 @@ export class KBTools {
     // what it shows: a bullet in a section this version doesn't show never blocks an add.
     const wanted = `- ${text}`.toLowerCase();
     const shown = this.prompts.shown("kb", "");
-    if (shown.some((bullet) => normalizeUnicode(`- ${bullet.text}`).toLowerCase() === wanted)) {
+    if (shown.some((bullet) => normalizeUnicode(`- ${bullet.stored}`).toLowerCase() === wanted)) {
       log.debug(`KBTools: ${config.kbAddTool} unchanged`);
       return "No change (duplicate or unchanged).";
     }
-    const { outcome } = this.prompts.addKnowledge(text);
+    const { outcome } = this.prompts.addKnowledge(text, values);
     log.debug(`KBTools: ${config.kbAddTool} ${outcome}`);
     if (outcome === "unsaved") return { error: this.unsaved() };
     // What it added is the request's own, for a `kb_del` after it.
@@ -86,7 +99,8 @@ export class KBTools {
     // R22: the request's read was refused while the knowledge base's upgrade was unsaved.
     if (this.captured.bullets === null) return { error: this.unsaved() };
     const wanted = deletionKey(bulletText(statement));
-    const match = this.captured.bullets.find((bullet) => bullet.section === "" && deletionKey(bullet.text) === wanted);
+    // Matched decoded: `statement` is the model's words restored, and a bullet keeps its ids.
+    const match = this.captured.bullets.find((bullet) => bullet.section === "" && deletionKey(decodedText(bullet.text, bullet.values ?? [])) === wanted);
     if (match === undefined) {
       log.debug(`KBTools: ${config.kbDelTool} found nothing`);
       return { error: "failed to delete from knowledge base (statement not found)" };

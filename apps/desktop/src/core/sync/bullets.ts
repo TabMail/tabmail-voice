@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import { readValues } from "../privacyFilter/module/privacyFilter/encoded.js";
+import type { PrivacyValue } from "../privacyFilter/storedText.js";
 import catalogFile from "./device-sync-default-catalog.json";
 
 /**
@@ -10,6 +12,10 @@ import catalogFile from "./device-sync-default-catalog.json";
  * The same rules run in Thunderbird and iOS, pinned by the shared conformance vectors; each rule's ID
  * is named where it is implemented. Pure functions: storage, writer names and messages are the
  * engine's (`bulletSync.ts`).
+ *
+ * A bullet may carry `values`: the privacy entries of the keyed ids standing in its text (stored AI
+ * text is kept encoded). They travel and are stored with their bullet, never count as a difference
+ * (DS-SEND), and are the union of both sides' on a label both hold.
  */
 
 export type SyncField = "kb" | "composition" | "action";
@@ -23,12 +29,15 @@ export interface Bullet {
   text: string;
   name: string;
   n: number;
+  /** The entries of the ids standing in `text`; absent when there are none. */
+  values?: readonly PrivacyValue[];
 }
 
-/** A bullet as text only, before it has a label. */
+/** A bullet as text only, before it has a label, with the entries of the ids in it. */
 export interface BulletText {
   section: string;
   text: string;
+  values?: readonly PrivacyValue[];
 }
 
 /** One field as a device keeps it: its own skeleton lines (DS-SKELETON), its live bullets in local
@@ -186,6 +195,73 @@ function textKey(bullet: BulletText): string {
   return `${bullet.section}\u0000${bullet.text}`;
 }
 
+// MARK: Entries
+
+/** The ids standing in `text`, as `KIND\u0000id` keys (ids read in any case). */
+function idsIn(text: string): Set<string> {
+  return new Set([...text.matchAll(/\[([A-Z]+)_([0-9A-Za-z]{10})[\] ]/g)].map(([, kind, id]) => `${kind}\u0000${(id as string).toLowerCase()}`));
+}
+
+function entryKey(entry: PrivacyValue): string {
+  return `${entry.kind}\u0000${entry.id.toLowerCase()}`;
+}
+
+/** The entries of `lists` for ids standing in `text`, each id once, the first list's entry first;
+ * undefined when there is none. */
+export function valuesFor(text: string, ...lists: (readonly PrivacyValue[] | undefined)[]): PrivacyValue[] | undefined {
+  const standing = idsIn(text);
+  const kept = new Map<string, PrivacyValue>();
+  for (const list of lists) {
+    for (const entry of list ?? []) {
+      const key = entryKey(entry);
+      if (standing.has(key) && !kept.has(key)) kept.set(key, entry);
+    }
+  }
+  return kept.size === 0 ? undefined : [...kept.values()];
+}
+
+/** One bullet's entries as a message part or the stored state carries them, beside the bullet
+ * tuples (a released app refuses a tuple of another length). */
+export type LabelValues = [name: string, n: number, values: PrivacyValue[]];
+
+/** The entries of `bullets`, `[name, n, values]` for each bullet that has any, or undefined. */
+export function labelValues(bullets: readonly Bullet[]): LabelValues[] | undefined {
+  const list = bullets.filter((bullet) => bullet.values !== undefined).map((bullet): LabelValues => [bullet.name, bullet.n, bullet.values as PrivacyValue[]]);
+  return list.length === 0 ? undefined : list;
+}
+
+/** `bullets` each with the entries `raw` (a `labelValues` field) gives its label, kept to the ids
+ * standing in its text. A malformed field or row reads as none and never refuses its bullets. */
+export function withLabelValues(bullets: readonly Bullet[], raw: unknown): Bullet[] {
+  if (!Array.isArray(raw)) return [...bullets];
+  const byLabel = new Map<string, PrivacyValue[]>();
+  for (const row of raw as unknown[]) {
+    if (!Array.isArray(row) || row.length !== 3 || typeof row[0] !== "string" || typeof row[1] !== "number") continue;
+    byLabel.set(labelKey({ name: row[0], n: row[1] }), readValues(row[2]) as PrivacyValue[]);
+  }
+  return bullets.map((bullet) => {
+    const values = byLabel.get(labelKey(bullet));
+    return values === undefined ? bullet : withValues(bullet, valuesFor(bullet.text, bullet.values, values));
+  });
+}
+
+/** Every entry of `bullets`, each id once: what a reader of the field's whole text decodes it with. */
+export function fieldValues(bullets: readonly Pick<Bullet, "values">[]): PrivacyValue[] {
+  const kept = new Map<string, PrivacyValue>();
+  for (const bullet of bullets) for (const entry of bullet.values ?? []) kept.set(entryKey(entry), entry);
+  return [...kept.values()];
+}
+
+function withValues(bullet: Bullet, values: PrivacyValue[] | undefined): Bullet {
+  const { values: _old, ...rest } = bullet;
+  return values === undefined ? rest : { ...rest, values };
+}
+
+function sameValues(a: readonly PrivacyValue[] | undefined, b: readonly PrivacyValue[] | undefined): boolean {
+  const key = (list: readonly PrivacyValue[] | undefined) => JSON.stringify((list ?? []).map((entry) => [entry.kind, entry.id.toLowerCase(), entry.value]).sort());
+  return key(a) === key(b);
+}
+
 export function isLive(state: Pick<FieldState, "bullets">, item: BulletText): boolean {
   return state.bullets.some((bullet) => bullet.section === item.section && bullet.text === item.text);
 }
@@ -208,7 +284,11 @@ export function dedup(bullets: readonly Bullet[]): Bullet[] {
     if (at === undefined) {
       kept.set(key, result.length);
       result.push(bullet);
-    } else if (compareLabels(bullet, result[at] as Bullet) < 0) result[at] = bullet;
+    } else {
+      // The same text holds the same ids: the kept label keeps both labels' entries.
+      const held = result[at] as Bullet;
+      result[at] = withValues(compareLabels(bullet, held) < 0 ? bullet : held, valuesFor(bullet.text, held.values, bullet.values));
+    }
   }
   return result;
 }
@@ -264,16 +344,24 @@ function cloneState(state: FieldState): FieldState {
 
 function withLabel(state: FieldState, item: BulletText, labels: LabelSource): void {
   const { name, n } = labels.next();
-  state.bullets.push({ section: item.section, text: item.text, name, n });
+  state.bullets.push(withValues({ section: item.section, text: item.text, name, n }, valuesFor(item.text, item.values)));
   // DS-ORDER: seen in the same commit.
   state.seen.set(name, Math.max(state.seen.get(name) ?? 0, n));
 }
 
 /** DS-ADD: `items` added, each not already live, under fresh labels (a fresh label is the only one of
- * its text, so nothing is left for DS-DEDUP). */
+ * its text, so nothing is left for DS-DEDUP). An item already live adds its entries to the live
+ * bullet's, under its label. */
 export function add(state: FieldState, items: readonly BulletText[], labels: LabelSource): FieldState {
   const next = cloneState(state);
-  for (const item of items) if (!isLive(next, item)) withLabel(next, item, labels);
+  for (const item of items) {
+    const at = next.bullets.findIndex((bullet) => bullet.section === item.section && bullet.text === item.text);
+    if (at === -1) withLabel(next, item, labels);
+    else if (item.values !== undefined) {
+      const live = next.bullets[at] as Bullet;
+      next.bullets[at] = withValues(live, valuesFor(item.text, live.values, item.values));
+    }
+  }
   return next;
 }
 
@@ -286,7 +374,8 @@ export function commitCapture(state: FieldState, captured: readonly Bullet[], re
   const capturedTexts = new Set(captured.map(textKey));
   const deleted = new Set(captured.filter((bullet) => !kept.has(textKey(bullet))).map(labelKey));
   const next = { ...cloneState(state), bullets: state.bullets.filter((bullet) => !deleted.has(labelKey(bullet))) };
-  return add(next, result.filter((item) => !capturedTexts.has(textKey(item))), labels);
+  // A kept text keeps its label and gains the result's entries for it.
+  return add(next, result.filter((item) => !capturedTexts.has(textKey(item)) || item.values !== undefined), labels);
 }
 
 /** DS-UPGRADE steps 1-4: `text` parsed; a catalog default under its label, every other bullet under a
@@ -302,7 +391,7 @@ export function upgrade(field: SyncField, text: string, labels: LabelSource, cat
       continue;
     }
     const name = defaultName(entry);
-    state.bullets.push({ ...item, name, n: 1 });
+    state.bullets.push({ section: item.section, text: item.text, name, n: 1 });
     state.seen.set(name, 1);
   }
   return { ...state, bullets: dedup(state.bullets) };
@@ -323,7 +412,7 @@ export function importLegacy(field: SyncField, state: FieldState, text: string, 
     const name = defaultName(entry);
     // DS-MERGE-1 for the default's label.
     if ((next.seen.get(name) ?? 0) >= 1) continue;
-    next.bullets.push({ ...item, name, n: 1 });
+    next.bullets.push({ section: item.section, text: item.text, name, n: 1 });
     next.seen.set(name, 1);
   }
   return { ...next, bullets: dedup(next.bullets) };
@@ -352,11 +441,17 @@ export function merge(local: FieldState, incoming: Incoming): MergeResult {
     if (!incomingByLabel.has(key)) incomingByLabel.set(key, bullet);
   }
   const before = local.seen;
-  // DS-MERGE-2 and -3: a local label the message lacks is dropped when the sender has seen it.
-  const bullets = local.bullets.filter((bullet) => incomingByLabel.has(labelKey(bullet)) || (incoming.seen.get(bullet.name) ?? 0) < bullet.n);
+  // DS-MERGE-2 and -3: a local label the message lacks is dropped when the sender has seen it. A
+  // label both hold (same text) keeps the union of both sides' entries.
+  const bullets = local.bullets
+    .filter((bullet) => incomingByLabel.has(labelKey(bullet)) || (incoming.seen.get(bullet.name) ?? 0) < bullet.n)
+    .map((bullet) => {
+      const other = incomingByLabel.get(labelKey(bullet));
+      return other === undefined ? bullet : withValues(bullet, valuesFor(bullet.text, bullet.values, other.values));
+    });
   // DS-MERGE-1: an incoming label new here is rejected when the map BEFORE this merge has seen it.
   for (const [key, bullet] of incomingByLabel) {
-    if (!localByLabel.has(key) && (before.get(bullet.name) ?? 0) < bullet.n) bullets.push(bullet);
+    if (!localByLabel.has(key) && (before.get(bullet.name) ?? 0) < bullet.n) bullets.push(withValues(bullet, valuesFor(bullet.text, bullet.values)));
   }
   // DS-MERGE-4.
   const seen = new Map(before);
@@ -373,7 +468,7 @@ export function sameState(a: FieldState, b: FieldState): boolean {
     a.bullets.length === b.bullets.length &&
     a.bullets.every((bullet, index) => {
       const other = b.bullets[index] as Bullet;
-      return bullet.section === other.section && bullet.text === other.text && sameLabel(bullet, other);
+      return bullet.section === other.section && bullet.text === other.text && sameLabel(bullet, other) && sameValues(bullet.values, other.values);
     }) &&
     a.seen.size === b.seen.size &&
     [...a.seen].every(([name, n]) => b.seen.get(name) === n) &&
