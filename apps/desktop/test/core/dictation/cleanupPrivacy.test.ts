@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import { keyedEngine, testPrivacyKey } from "../../support/stubs.js";
 import { describe, expect, test } from "vitest";
 import { DictationCleanup } from "../../../src/core/dictation/cleanup.js";
 import { type DictationInputs, filteredDictation, filteredFitting, holds, scanText, screenTextWithoutCutEdges } from "../../../src/core/dictation/cleanupPrivacy.js";
@@ -21,7 +22,7 @@ const PLACEHOLDER = /\[CODE_[^\]\s]+\]/g;
 /** The filter's look-ahead: how far past the cleanup's limits its former window read, where the edge tests below put
  * their values (the filter now reads the whole screen). */
 const LOOK_AHEAD = unheldEndLookAhead(bundledEngine().config);
-const exchange = (scanOnly: string[] = []) => new PrivacyExchange(TEXT_READER, bundledEngine(), scanOnly);
+const exchange = (scanOnly: string[] = []) => new PrivacyExchange(TEXT_READER, keyedEngine(), scanOnly);
 const inputs = (context: ScreenContext | null, dictionary: string[] = [], vocabulary: string[] = []): DictationInputs => ({ cleanup: { context, dictionary }, vocabulary });
 const placeholders = (text: string) => text.match(PLACEHOLDER) ?? [];
 /** A placeholder shaped as the filter writes them that `issued` is not. */
@@ -585,7 +586,7 @@ describe("screenTextWithoutCutEdges", () => {
   const VALUE = "K7#X".repeat(10).slice(0, 39) + "Q";
   const REACH = config.cleanupCutEdgeLookAheads * LOOK_AHEAD;
   const pad = "v".repeat(REACH);
-  const known = (scanOnly: readonly string[] = [], context = new PrivacyFilterContext(bundledEngine().config)) => ({ engine: bundledEngine(), context, scanOnly });
+  const known = (scanOnly: readonly string[] = [], context = new PrivacyFilterContext(bundledEngine().config, testPrivacyKey)) => ({ engine: bundledEngine(), context, scanOnly });
   const banded = (context: ScreenContext) => screenTextWithoutCutEdges(context, known());
 
   /** A read with no cut goes as the helper rendered it, markers and all. */
@@ -619,7 +620,7 @@ describe("screenTextWithoutCutEdges", () => {
   test.each<[string, () => ReturnType<typeof known>]>([
     ["cued in a scan-only text", () => known([`Your verification code is ${CODE}.`])],
     ["held in the context", () => {
-      const context = new PrivacyFilterContext(bundledEngine().config);
+      const context = new PrivacyFilterContext(bundledEngine().config, testPrivacyKey);
       bundledEngine().filter.filterTexts([`Your verification code is ${CODE}.`], context, { scanOnly: [] });
       return known([], context);
     }],
@@ -657,7 +658,7 @@ describe("filteredFitting", () => {
     const shown = scanText(screen({ renderedText: "ask Xyvora" }));
     const whole = scanText(screen({ renderedText: "Password: KxmQpLzwRtYv" }));
     const withoutScreen: DictationInputs = { cleanup: null, vocabulary: [] };
-    const sent = filteredFitting({ cleanup: null, vocabulary: ["KxmQpLzwRtYv", "Xyvora"] }, bundledEngine(), [shown, whole], withoutScreen);
+    const sent = filteredFitting({ cleanup: null, vocabulary: ["KxmQpLzwRtYv", "Xyvora"] }, keyedEngine(), [shown, whole], withoutScreen);
     expect(sent.scanOnly).toEqual([shown, whole]);
     expect(sent.vocabulary).toEqual(["Xyvora"]);
     expect(sent.inputs).not.toBe(withoutScreen);
@@ -670,7 +671,7 @@ describe("filteredFitting", () => {
       return original.call(this, texts);
     };
     try {
-      expect(() => filteredFitting({ cleanup: null, vocabulary: ["Xyvora"] }, bundledEngine(), ["the read"], { cleanup: null, vocabulary: [] })).toThrow(/tagDrawExhausted/);
+      expect(() => filteredFitting({ cleanup: null, vocabulary: ["Xyvora"] }, keyedEngine(), ["the read"], { cleanup: null, vocabulary: [] })).toThrow(/tagDrawExhausted/);
     } finally {
       PrivacyExchange.prototype.filtered = original;
     }
@@ -685,7 +686,7 @@ describe("filteredFitting", () => {
     const context = screen({ appName: "Mail", windowTitle: "Codes", renderedText: shownText });
     const reads = [scanText(context), ...windowTexts.map((renderedText) => scanText(screen({ renderedText })))];
     const withoutScreen: DictationInputs = { cleanup: { context: null, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora"] };
-    const sent = filteredFitting(inputs(context, ["Xyvora"], ["Xyvora", "KxmQpLzwRtYv"]), bundledEngine(), reads, withoutScreen);
+    const sent = filteredFitting(inputs(context, ["Xyvora"], ["Xyvora", "KxmQpLzwRtYv"]), keyedEngine(), reads, withoutScreen);
     expect(sent.cleanup).toEqual(DictationCleanup.variables(null, ["Xyvora"]));
     expect(sent.inputs).toBe(withoutScreen);
     expect(sent.vocabulary).toEqual(["Xyvora"]);

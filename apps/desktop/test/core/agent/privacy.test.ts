@@ -10,7 +10,7 @@ import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../..
 import * as config from "../../../src/core/config.js";
 import { bundledEngine, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
 import { screen } from "../../support/screens.js";
-import { Fixtures, loggedContent, signedIn, StubTransport } from "../../support/stubs.js";
+import { Fixtures, keyedEngine, loggedContent, signedIn, StubTransport } from "../../support/stubs.js";
 
 // The agent's privacy filter end to end over a stubbed backend: what reaches the wire, what the tools run
 // with, and what is shown. Synthetic values only.
@@ -27,7 +27,7 @@ function setup(auth = new StubTransport()) {
 }
 
 /** A chat's request: flagged on every request, as the controller runs one. */
-const chatLoop = (session = new PrivacySessionContext(bundledEngine())) => new PrivacyToolLoop(PrivacyLoopScope.session(session));
+const chatLoop = (session = new PrivacySessionContext(keyedEngine())) => new PrivacyToolLoop(PrivacyLoopScope.session(session));
 
 /** Every request body as sent, as text. */
 const wire = (completions: StubTransport) => completions.requests.map((request) => request.body).join("\n");
@@ -126,7 +126,7 @@ describe("the agent's privacy filter", () => {
   test("a full card number with no cue reaches the wire only as its placeholder and is written back restored", async () => {
     const card = "4111 1111 1111 1111";
     // The chat already hid the card, so the model can name its placeholder; the same card again gets the same one.
-    const session = new PrivacySessionContext(bundledEngine());
+    const session = new PrivacySessionContext(keyedEngine());
     const seed = chatLoop(session).prepare({ role: "system", content: "seed", vars: { text: `Card ${card}` } });
     const tag = /\[CARD_[^\]\s]+\]/.exec(seed.vars.text ?? "")?.[0];
     expect(tag).toBeDefined();
@@ -383,7 +383,7 @@ describe("CompletionsClient and the privacy filter", () => {
 /** A chat context that already hid the request's code, and the placeholder it gave it: a request on it sends that
  * placeholder, so a test can script the model echoing it. */
 function seeded(): { session: PrivacySessionContext; tag: string } {
-  const session = new PrivacySessionContext(bundledEngine());
+  const session = new PrivacySessionContext(keyedEngine());
   const sent = chatLoop(session).prepare({ role: "system", content: "seed", vars: { text: REQUEST } });
   const tag = PLACEHOLDER.exec(sent.vars.text ?? "")?.[0];
   if (tag === undefined) throw new Error("the seed hid nothing");

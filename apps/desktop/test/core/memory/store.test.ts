@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { describe, expect, test } from "vitest";
-import { agentPart, isMaskedMemory, memoryDate, memoryExchange, memoryRow, memorySessionID } from "../../../src/core/memory/store.js";
+import { agentPart, memoryDate, memoryExchange, memoryRow, memorySessionID } from "../../../src/core/memory/store.js";
 
 /** The rows memory keeps, shaped as Thunderbird's chat memory rows, so its search helper and its
  * memory tools read them as their own. */
@@ -16,12 +16,10 @@ describe("memory rows", () => {
     expect(agentPart("Draft", null, "Mail")).toBe("Draft");
   });
 
-  test("a row holds the request and the agent's part, filed under Voice's one session, its id marking masked forms", () => {
+  test("a row holds the request and the agent's part, filed under Voice's one session", () => {
     const dateMs = Date.now();
-    expect(isMaskedMemory({ memId: "turn:abc" })).toBe(false);
-    expect(isMaskedMemory(memoryRow("what's the weather", "It is sunny.", dateMs, "abc"))).toBe(true);
     expect(memoryRow("what's the weather", "It is sunny.", dateMs, "abc")).toEqual({
-      memId: "masked:abc",
+      memId: "turn:abc",
       role: "session",
       content: "[USER]: what's the weather\n\n[AGENT]: It is sunny.",
       sessionId: memorySessionID,

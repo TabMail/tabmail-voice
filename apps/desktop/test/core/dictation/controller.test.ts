@@ -4,7 +4,6 @@
 
 import { createServer } from "node:http";
 import { PrivacyExchange } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
-import { PrivacyRequestFilter } from "../../../src/core/privacyFilter/module/privacyFilter/requestFilter.js";
 import { PrivacyFilterError } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -42,7 +41,8 @@ import { memoryDate, memoryRow } from "../../../src/core/memory/store.js";
 import { FakeMemory } from "../../support/fakeMemory.js";
 import { screen as blankScreen } from "../../support/screens.js";
 import { decodeFLAC } from "../../support/flacDecoder.js";
-import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, tone } from "../../support/stubs.js";
+import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
+import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, testPrivacyKey, tone } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
 import { bundledEngine, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 import { leaks, placeholderOf, ROUND_TRIP_KINDS } from "../../support/privacyRoundTripKinds.js";
@@ -198,7 +198,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
   /** A controller with both grants and the user's consent, signed in to `account`, on the stub
    * backend. Thunderbird is not installed unless a test passes one. */
   function makeController(
-    options: { account?: AccountModel; capture?: CountingCapture; thunderbird?: FakeThunderbird; microphone?: MicrophoneStatus; accessibility?: boolean; transcriptionTransport?: HTTPTransport; frontmostApp?: () => Promise<number | null>; paste?: DictationDependencies["paste"]; copy?: DictationDependencies["copy"]; connectorTools?: ConnectorTool[]; corrections?: DictationDependencies["corrections"]; keepRecording?: DictationDependencies["keepRecording"]; wordFrequencies?: DictationDependencies["wordFrequencies"]; aiSettings?: { readonly aiOffLine: string | null } } = {},
+    options: { account?: AccountModel; capture?: CountingCapture; thunderbird?: FakeThunderbird; microphone?: MicrophoneStatus; accessibility?: boolean; transcriptionTransport?: HTTPTransport; frontmostApp?: () => Promise<number | null>; paste?: DictationDependencies["paste"]; copy?: DictationDependencies["copy"]; connectorTools?: ConnectorTool[]; corrections?: DictationDependencies["corrections"]; keepRecording?: DictationDependencies["keepRecording"]; wordFrequencies?: DictationDependencies["wordFrequencies"]; aiSettings?: { readonly aiOffLine: string | null }; privacyKeys?: DictationDependencies["privacyKeys"] } = {},
   ): { controller: DictationController; pastes: string[]; copies: string[]; history: PasteHistory; clipboardSaves: () => number } {
     // With `aiSettings`, the AI requests go through the app's transport that refuses them while AI
     // features are off (`aiGatedTransport`), as the app wires them.
@@ -209,6 +209,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     const history = new PasteHistory();
     const thunderbird = options.thunderbird ?? Object.assign(new FakeThunderbird(), { installed: false });
     const controller = new DictationController({
+      privacyKeys: options.privacyKeys ?? { key: () => testPrivacyKey },
       permissions: new PermissionsModel({
         readMicrophone: () => options.microphone ?? "granted",
         readAccessibility: () => options.accessibility ?? true,
@@ -628,6 +629,38 @@ describe("DictationController", { timeout: 20_000 }, () => {
     }
   });
 
+  /** No privacy key (the credential store refused it, at the hold's first read or a later one): the request ends
+   * with the plain failed line, never the filter's code, nothing more is sent and nothing is pasted. */
+  test.each([
+    ["a dictation's upload", "dictation", 1],
+    ["an agent request's chat, after its upload", "agent", 2],
+  ] as const)("no privacy key at %s fails with the plain line and sends nothing more", async (_path, mode, failingRead) => {
+    let reads = 0;
+    const privacyKeys = {
+      key: () => {
+        reads += 1;
+        if (reads >= failingRead) throw new PrivacyFilterError("noKey");
+        return testPrivacyKey;
+      },
+    };
+    if (mode === "agent") transcription.enqueue(200, { text: request });
+    const log = errorLog();
+    try {
+      const { controller, pastes } = makeController({ capture: new CountingCapture(true), privacyKeys });
+      controller.captureContext = () => Promise.resolve(selectionScreen(""));
+      await holdAndRelease(controller, mode);
+      expect(await eventually(() => settled(controller))).toBe(true);
+      expect(controller.phase).toEqual(failed("Dictation failed. Please try again."));
+      expect(reads).toBe(failingRead);
+      expect(transcription.requests).toHaveLength(failingRead - 1);
+      expect(completions.requests).toHaveLength(0);
+      expect(pastes).toEqual([]);
+      expect(log.errors.filter((line) => line.startsWith("DictationController: no privacy key (noKey)"))).toHaveLength(1);
+    } finally {
+      log.stop();
+    }
+  });
+
   test("sends the screen's names and terms after the dictionary", async () => {
     prefs.value = { ...defaultSettings(), dictionary: { typed: ["Xyvora"], learned: [] } };
     transcription.enqueue(200, cleanedReply);
@@ -794,8 +827,9 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
   });
 
-  /** Each dictation filters with a context of its own: the next one hides the same value under a new placeholder. */
-  test("the next dictation hides the same value with a new placeholder", async () => {
+  /** Each dictation filters with a context of its own, and a value's id is keyed to the account, not drawn per context:
+   * the next dictation hides the same value under the same id, the account key's id for it. */
+  test("the next dictation hides the same value under the same keyed id", async () => {
     prefs.value = { ...defaultSettings(), smartDictation: true };
     transcription.enqueue(200, cleanedReply);
     transcription.enqueue(200, cleanedReply);
@@ -812,7 +846,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(found).toHaveLength(1);
       return found[0];
     };
-    expect(placeholderOf(1)).not.toBe(placeholderOf(0));
+    expect(placeholderOf(1)).toBe(placeholderOf(0));
+    expect(placeholderOf(0)).toBe(`[CODE_${keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id)}]`);
   });
 
   /** A value right beside an edge where the helper's own limits cut a read may have lost its cue to the cut, so the
@@ -3625,7 +3660,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       context: ScreenRead | null,
       thunderbird?: FakeThunderbird,
       prepare: (controller: DictationController) => void = () => {},
-      options: { account?: AccountModel; paste?: DictationDependencies["paste"]; frontmostApp?: () => Promise<number | null>; connectorTools?: ConnectorTool[]; aiSettings?: { readonly aiOffLine: string | null } } = {},
+      options: { account?: AccountModel; paste?: DictationDependencies["paste"]; frontmostApp?: () => Promise<number | null>; connectorTools?: ConnectorTool[]; aiSettings?: { readonly aiOffLine: string | null }; privacyKeys?: DictationDependencies["privacyKeys"] } = {},
     ): Promise<{ controller: DictationController; pastes: string[]; phases: Phase[] }> {
       const { controller, pastes } = makeController({ capture: new CountingCapture(true), thunderbird, ...options });
       const phases: Phase[] = [];
@@ -3742,7 +3777,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(keptContent()).toEqual([`[USER]: ${request}\n\n[AGENT]: ${agent}`]);
         const [row] = memory.rows;
         expect(row?.sessionId).toBe("voice_agent");
-        expect(row?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
+        expect(row?.memId).toMatch(/^turn:[0-9a-f-]{36}$/);
         expect(row?.dateMs).toBeGreaterThanOrEqual(before);
         expect(memory.limits).toEqual([config.memorySizeLimitDefault]);
       });
@@ -3758,19 +3793,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(memory.rows).toEqual([]);
         expect(memory.limits).toEqual([]);
-      });
-
-      /** A request an app's own tool ended has no masked form (no writing tool wrote its text, no reply was given), so it
-       * is not kept: memory would give later requests its words as spoken, on contexts that cannot see what this one hid. */
-      test("a request an app's tool ended is not kept", async () => {
-        let runs = 0;
-        const saved: ConnectorTool = { name: "notes_save", connector: "notes", terminal: true, progressLabel: "", confirmation: () => null, run: async () => { runs += 1; return "Saved."; } };
-        transcription.enqueue(200, { text: "save my code 482193 in notes" });
-        completions.enqueue(200, Fixtures.toolCalls([{ id: "save", name: "notes_save", arguments: JSON.stringify({ text: "Code" }) }]));
-        await carryOut(selectionScreen(""), undefined, () => {}, { connectorTools: [saved] });
-        expect(runs).toBe(1);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(memory.rows).toEqual([]);
       });
 
       /** Compose and Edit look up memory too: what they write can reuse an earlier exchange. */
@@ -3805,85 +3827,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
         controller.closeChat();
         expect(await eventually(() => memory.rows.length === 1)).toBe(true);
         expect(keptContent()).toEqual(["[USER]: what does this error mean\n\n[AGENT]: It means the function is not defined yet."]);
-        expect(memory.rows[0]?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
-      });
-
-      /** A request that ends in a reply is kept in its masked form (each value its bare kind) under a masked id: memory
-       * gives it to later requests, on filter contexts that cannot see a value this one knew. */
-      test("keeps an answer and its request in their masked form when they carried a value", async () => {
-        const code = "482193";
-        let tag = "";
-        completions.gate = async (request) => {
-          if (completions.requests.length !== 1) return;
-          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
-          completions.enqueue(200, reply(`It is ${tag}.`));
-        };
-        transcription.enqueue(200, { text: `is ${code} the one` });
-        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
-        const { controller } = await carryOut(screen);
-        completions.gate = undefined;
-        controller.closeChat();
-        expect(tag).not.toBe("");
-        expect(await eventually(() => memory.rows.length === 1)).toBe(true);
-        expect(keptContent()).toEqual(["[USER]: is [CODE] the one\n\n[AGENT]: It is [CODE]."]);
-        expect(memory.rows[0]?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
-      });
-
-      /** What a writing tool wrote is kept from its call as the model wrote it, each value its bare kind, under a masked
-       * id: pasted with the real value, remembered without it. Also when the call was held while other tools ran. */
-      test.each<[string, "compose" | "edit", string, boolean]>([
-        ["compose", "compose", "", false],
-        ["edit", "edit", "Old note.", false],
-        ["compose held beside another tool", "compose", "", true],
-      ])("keeps what %s wrote in its masked form when it carried a value", async (_name, tool, selected, held) => {
-        const code = "482193";
-        let tag = "";
-        completions.gate = async (request) => {
-          if (completions.requests.length !== 1) return;
-          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
-          const write = { id: "call_write", name: tool, arguments: JSON.stringify({ text: `Your code: ${tag}` }) };
-          completions.enqueue(200, Fixtures.toolCalls(held ? [{ id: "call_day", name: "date_to_day", arguments: JSON.stringify({ date: "2026-01-05" }) }, write] : [write]));
-          if (held) completions.enqueue(200, reply("Done."));
-        };
-        transcription.enqueue(200, { text: `write ${code} down` });
-        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: selected, renderedText: `Your verification code is ${code}.\nNote: ${selected === "" ? "‸" : selected}` });
-        const { pastes } = await carryOut(screen);
-        completions.gate = undefined;
-        expect(tag).not.toBe("");
-        expect(pastes).toEqual([`Your code: ${code}`]);
-        expect(await eventually(() => memory.rows.length === 1)).toBe(true);
-        expect(keptContent()).toEqual([`[USER]: write [CODE] down\n\n[AGENT]: ${tool === "edit" ? "Replaced the selection" : "Pasted at the cursor"} in Example Notes:\nYour code: [CODE]`]);
-        expect(memory.rows[0]?.memId).toMatch(/^masked:[0-9a-f-]{36}$/);
-      });
-
-      /** What memory kept from a Compose is what a later request reads: the code the screen cued is its bare kind there,
-       * and a plain request reads as it was written (the control). */
-      test.each([true, false])("a later request reads what a compose wrote, in its masked form (a value: %s)", async (value) => {
-        const code = "482193";
-        let tag = "";
-        completions.gate = async (request) => {
-          if (completions.requests.length !== 1) return;
-          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
-          completions.enqueue(200, writes("compose", value ? `Your code: ${tag}` : "Lunch at noon."));
-        };
-        transcription.enqueue(200, { text: value ? `write ${code} down` : "write lunch at noon" });
-        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
-        const { controller } = await carryOut(screen);
-        completions.gate = undefined;
-        expect(value ? tag : "none").not.toBe("");
-        expect(await eventually(() => memory.rows.length === 1)).toBe(true);
-        const at = memory.rows[0]?.dateMs;
-
-        controller.captureContext = async () => selectionScreen("");
-        transcription.enqueue(200, { text: "what did I write earlier" });
-        completions.enqueue(200, Fixtures.toolCalls([{ id: "read", name: "memory_read", arguments: JSON.stringify({ timestamp: at }) }]));
-        completions.enqueue(200, writes("compose", "Noted."));
-        await holdAndRelease(controller, "agent");
-        expect(await eventually(() => completions.requests.length === 3)).toBe(true);
-        const read = (completions.body(2).conversation_state as { harmony_messages: { role: string; content: string }[] }).harmony_messages.filter((m) => m.role === "tool").map((m) => m.content).join("\n");
-        expect(completions.requests[2]?.body).not.toContain(code);
-        expect(read).toContain(value ? "[USER]: write [CODE] down" : "[USER]: write lunch at noon");
-        expect(read).toContain(value ? "Your code: [CODE]" : "Lunch at noon.");
       });
 
       test("keeps two requests as two rows", async () => {
@@ -4723,7 +4666,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
         expect(pastes).toEqual([]);
         expect(controller.phase).toEqual(idle);
-        expect(controller.chat?.turns).toEqual([{ id: 0, request: question, tool: "answer", reply: answer, masked: { request: question, reply: answer, generation: expect.any(Number) }, questions: [] }]);
+        expect(controller.chat?.turns).toEqual([{ id: 0, request: question, tool: "answer", reply: answer, questions: [] }]);
         expect(controller.chat?.closesAt).not.toBeNull();
         expect(chatChanges).toEqual([true]);
         expect(completions.requests).toHaveLength(1);
@@ -4772,104 +4715,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(completionsVars(1)?.user_request).toBe("and how do I fix it");
         expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([answer, "Define it before the call."]);
         expect(controller.chat?.closesAt).toBeNull();
-      });
-
-      /** A reply restored with a value only the chat's filter context knew (a code, its cue on the screen of the request
-       * it answered) is sent to a renewed context in its masked form: the new context cannot see the bare code, and would
-       * send it. The context is renewed by an earlier request past its bound ("before"), or by the follow-up's own
-       * filter ("as filtered"); on the same context the reply goes as shown, its value hidden by the tag it had. */
-      test.each(["same", "before", "as filtered"] as const)("a follow-up sends an earlier reply masked to a renewed filter context (%s)", async (renewal) => {
-        const code = "482193";
-        let tag = "";
-        completions.gate = async (request) => {
-          if (completions.requests.length !== 1) return;
-          tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
-          completions.enqueue(200, reply(`It is ${tag}.`));
-        };
-        transcription.enqueue(200, { text: question });
-        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
-        const { controller } = await carryOut(screen);
-        opened.push(controller);
-        completions.gate = undefined;
-        expect(tag).not.toBe("");
-        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([`It is ${code}.`]);
-
-        // What an earlier request's round past the bound does (`PrivacyToolLoop.round`).
-        if (renewal === "before") (controller as unknown as { chatPrivacy: { renew(): void } }).chatPrivacy.renew();
-        const original = PrivacyRequestFilter.prototype.prepare;
-        let bound = false;
-        if (renewal === "as filtered") {
-          PrivacyRequestFilter.prototype.prepare = function (this: PrivacyRequestFilter, texts: string[], ...rest: unknown[]) {
-            // The agent request's own filter, once: its variables, the follow-up's words beside the transcript.
-            if (!bound && texts.includes("and again") && texts.some((text) => text.includes(`It is ${code}.`))) {
-              bound = true;
-              throw new PrivacyFilterError("contextBound");
-            }
-            return (original as (...args: unknown[]) => unknown).call(this, texts, ...rest);
-          } as typeof original;
-        }
-        try {
-          controller.captureContext = async () => selectionScreen("");
-          queue("and again", "answer", "Sure.");
-          await followUp(controller);
-        } finally {
-          PrivacyRequestFilter.prototype.prepare = original;
-        }
-
-        expect(bound).toBe(renewal === "as filtered");
-        expect(controller.chat?.turns).toHaveLength(2);
-        expect(completionsVars(1)?.conversation).toBe(`User: ${question}\nTabMail: It is ${renewal === "same" ? tag : "[CODE]"}.`);
-        expect(completions.requests[1]?.body).not.toContain(code);
-      });
-
-      /** An answer the model gives as a call to the Answer tool (registered, never advertised) is restored from the call's
-       * arguments, with no masked form: a renewed context is never sent its real value. */
-      test("an answer given as a tool call never reaches a renewed filter context with its value", async () => {
-        const code = "482193";
-        completions.gate = async (request) => {
-          if (completions.requests.length !== 1) return;
-          const tag = /\[CODE_[^\]\s]+\]/.exec(request.body)?.[0] ?? "";
-          completions.enqueue(200, Fixtures.toolCalls([{ id: "call_answer", name: "answer", arguments: JSON.stringify({ text: `It is ${tag}.` }) }]));
-        };
-        transcription.enqueue(200, { text: question });
-        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
-        const { controller } = await carryOut(screen);
-        opened.push(controller);
-        completions.gate = undefined;
-        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([`It is ${code}.`]);
-
-        (controller as unknown as { chatPrivacy: { renew(): void } }).chatPrivacy.renew();
-        controller.captureContext = async () => selectionScreen("");
-        queue("and again", "answer", "Sure.");
-        await followUp(controller);
-
-        expect(controller.chat?.turns).toHaveLength(2);
-        expect(completions.requests[1]?.body).not.toContain(code);
-      });
-
-      /** The user's own words hold the code its screen cued: the request hid it there too, and a renewed context is sent
-       * the request in its masked form; the same context gets the tag it had. */
-      test.each([false, true])("a follow-up sends an earlier request masked to a renewed filter context (renewed: %s)", async (renewed) => {
-        const code = "482193";
-        const words = `is ${code} the one`;
-        transcription.enqueue(200, { text: words });
-        completions.enqueue(200, reply("Yes."));
-        const screen = blankScreen({ appName: "Example Notes", windowTitle: "Weekly sync", textBeforeCaret: "Note: ", selectedText: "", renderedText: `Your verification code is ${code}.\nNote: ‸` });
-        const { controller } = await carryOut(screen);
-        opened.push(controller);
-        expect(controller.chat?.turns.map((turn) => turn.request)).toEqual([words]);
-        const tag = /\[CODE_[^\]\s]+\]/.exec(completions.requests[0]?.body ?? "")?.[0] ?? "";
-        expect(tag).not.toBe("");
-        expect(completions.requests[0]?.body).not.toContain(code);
-
-        // What an earlier request's round past the bound does (`PrivacyToolLoop.round`).
-        if (renewed) (controller as unknown as { chatPrivacy: { renew(): void } }).chatPrivacy.renew();
-        controller.captureContext = async () => selectionScreen("");
-        queue("and again", "answer", "Sure.");
-        await followUp(controller);
-
-        expect(completionsVars(1)?.conversation).toBe(`User: is ${renewed ? "[CODE]" : tag} the one\nTabMail: Yes.`);
-        expect(completions.requests[1]?.body).not.toContain(code);
       });
 
       /** A follow-up the agent writes into the app with Compose ends the conversation: the chat window
@@ -6347,7 +6192,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "example_create", "memory_search", "memory_read", "kb_add", "kb_del"]);
           expect(completions.body(0).disable_tools).toBe(false);
           expect(told(1)).toEqual(["Added."]);
-          expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, masked: { request: toolRequest, reply: answer, generation: expect.any(Number) }, questions: [] }]);
+          expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, questions: [] }]);
           expect(controller.chat?.activity).toBeNull();
           expect(controller.chat?.pendingRequest).toBeNull();
           expect(controller.chat?.closesAt).not.toBeNull();
@@ -6837,6 +6682,42 @@ describe("DictationController", { timeout: 20_000 }, () => {
           /** Opt Out of AI switched on while the question shows: the spoken answer's transcription is
            * refused as it goes out, and the request it answers ends there saying AI features are off,
            * its call never run and nothing more sent (ADR-DESK-010, amended 2026-11-18). */
+          /** No privacy key for the spoken answer (the credential store refused it after the request went): the
+           * answer is not sent and the question asks on, as for an answer not transcribed. */
+          test("with no privacy key for the spoken answer, sends nothing and leaves the question asking", async () => {
+            let refuses = false;
+            const privacyKeys = {
+              key: () => {
+                if (refuses) throw new PrivacyFilterError("noKey");
+                return testPrivacyKey;
+              },
+            };
+            const log = errorLog();
+            try {
+              const tool = Object.assign(new FakeLoopTool(), { question: confirmationQuestion });
+              const { controller, done } = await ask([tool], [calling(sameCall), reply(answer)], () => {}, { privacyKeys });
+              expect(await eventually(() => controller.chat?.confirmation === confirmationQuestion)).toBe(true);
+              const sent: [number, number] = [transcription.requests.length, completions.requests.length];
+
+              refuses = true;
+              await sayAloud(controller, "Yes, go ahead.");
+              expect(await eventually(() => controller.phase.kind === "running")).toBe(true);
+              await sleep(50);
+              expect([transcription.requests.length, completions.requests.length]).toEqual(sent);
+              expect(controller.chat?.confirmation).toBe(confirmationQuestion);
+              expect(tool.runs).toEqual([]);
+              expect(log.errors.filter((line) => line.startsWith("DictationController: no privacy key (noKey)"))).toHaveLength(1);
+
+              // The question still answers: clicked, the request goes on.
+              refuses = false;
+              controller.answerConfirmation(true);
+              await done;
+              expect(tool.runs).toHaveLength(1);
+            } finally {
+              log.stop();
+            }
+          });
+
           test("Opt Out of AI switched on while a question shows refuses the spoken answer and ends the request", async () => {
             const { settings } = switchableAI();
             const gate = countingGate(settings);
@@ -7996,7 +7877,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           finish.resolve();
           await sleep(100);
 
-          expect(controller.chat).toEqual({ ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, masked: { request: question, reply: answer, generation: expect.any(Number) }, questions: [] }], touched: true });
+          expect(controller.chat).toEqual({ ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, questions: [] }], touched: true });
           expect(controller.phase).toEqual(idle);
           expect(tool.runs).toHaveLength(when === "asks" ? 0 : 1);
           expect(completions.requests).toHaveLength(2);
@@ -8187,7 +8068,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
           expect(pending).toContain(toolRequest);
           if (then === "answers") {
-            expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, masked: { request: toolRequest, reply: answer, generation: expect.any(Number) }, questions: [] }]);
+            expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, questions: [] }]);
             expect(controller.chat?.pendingRequest).toBeNull();
             expect(chatChanges).toEqual([true]);
             expect(pastes).toEqual([]);
@@ -8254,7 +8135,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           await followUp(controller);
 
           expect(whileRunning).toEqual([
-            { ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, masked: { request: question, reply: answer, generation: expect.any(Number) }, questions: [] }], pendingRequest: toolRequest, touched: true, activity: "Adding it to your calendar" },
+            { ...emptyChat, turns: [{ id: 0, request: question, tool: "answer", reply: answer, questions: [] }], pendingRequest: toolRequest, touched: true, activity: "Adding it to your calendar" },
           ]);
           expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual([answer, "Added it."]);
           expect(controller.chat?.closesAt).toBeNull();
@@ -9611,9 +9492,9 @@ describe("DictationController", { timeout: 20_000 }, () => {
       return concat(...seconds.flatMap((length, index) => (index === seconds.length - 1 ? [speech(length, rand)] : [speech(length, rand), room(1.5, rand)])));
     }
 
-    function makeLong(backend: ChunkBackend, options: { chunkRetryDelays?: number[]; paste?: DictationDependencies["paste"]; account?: AccountModel; wordFrequencies?: DictationDependencies["wordFrequencies"]; aiSettings?: { readonly aiOffLine: string | null } } = {}): ReturnType<typeof makeController> & { capture: CountingCapture; phases: Phase[] } {
+    function makeLong(backend: ChunkBackend, options: { chunkRetryDelays?: number[]; paste?: DictationDependencies["paste"]; account?: AccountModel; wordFrequencies?: DictationDependencies["wordFrequencies"]; aiSettings?: { readonly aiOffLine: string | null }; privacyKeys?: DictationDependencies["privacyKeys"] } = {}): ReturnType<typeof makeController> & { capture: CountingCapture; phases: Phase[] } {
       const capture = new CountingCapture();
-      const made = makeController({ capture, transcriptionTransport: backend.transport, paste: options.paste, account: options.account, wordFrequencies: options.wordFrequencies, aiSettings: options.aiSettings });
+      const made = makeController({ capture, transcriptionTransport: backend.transport, paste: options.paste, account: options.account, wordFrequencies: options.wordFrequencies, aiSettings: options.aiSettings, privacyKeys: options.privacyKeys });
       made.controller.chunkRetryDelays = options.chunkRetryDelays ?? [1];
       made.controller.transcriptionRetryDelays = [1, 1];
       made.controller.transcriptionRetryNoticeDelay = 0;
@@ -10053,6 +9934,34 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(variables).toEqual(backend.sent[0]?.body.cleanup);
       expect(variables.dictionary).toBe("Xyvora");
       expect(completions.body(0).disable_tools).toBe(true);
+    });
+
+    /** No privacy key when the polish is filtered (the credential store refused it after the chunks went): no
+     * polish is sent, and the chunks' cleanups are pasted, as for any failed polish. */
+    test("with no privacy key for the polish, pastes the chunks' cleanups and sends no polish", async () => {
+      let refuses = false;
+      const privacyKeys = {
+        key: () => {
+          if (refuses) throw new PrivacyFilterError("noKey");
+          return testPrivacyKey;
+        },
+      };
+      const backend = new ChunkBackend(part);
+      const log = errorLog();
+      try {
+        const { controller, capture, pastes } = makeLong(backend, { privacyKeys });
+        await startHearing(controller, capture, pausedSpeech(1, 12, 12, 5));
+        expect(await eventually(() => backend.chunks === 2)).toBe(true);
+        refuses = true;
+        controller.handle("finish");
+        expect(await eventually(() => settled(controller))).toBe(true);
+        expect(pastes).toEqual(["Part 0. Part 1. Part 2."]);
+        expect(controller.phase).toEqual(idle);
+        expect(completions.requests).toHaveLength(0);
+        expect(log.errors.filter((line) => line.startsWith("DictationController: no privacy key (noKey)"))).toHaveLength(1);
+      } finally {
+        log.stop();
+      }
     });
 
     /** A long dictation's chunks, a failed try and the polish are timed in the debug log, and no debug

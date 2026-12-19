@@ -11,13 +11,14 @@ import { DesktopAgent, type Personalization } from "../agent/requests.js";
 import { EmailClient } from "../agent/connectors/thunderbird/emailClient.js";
 import { isJSONObject, parsedJSON, type ConnectorTool, type ToolQuestion, type ToolSettings } from "../agent/connectors/contract.js";
 import type { ThunderbirdRelay } from "../agent/connectors/thunderbird/relay.js";
-import { AgentError, type AgentToolID, agentTools, screenHiddenNote, userRequestVariable } from "../agent/tools.js";
+import { AgentError, type AgentToolID, agentTools, screenHiddenNote } from "../agent/tools.js";
 import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration } from "../audio/recorder.js";
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
 import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound } from "../privacyFilter/loop.js";
-import { PrivacyExchange, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
+import { PrivacyExchange, type PrivacyEngine, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
+import type { PrivacyKeys } from "../privacyFilter/privacyKey.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
 import { joinChunkTexts } from "./chunkJoin.js";
 import { DictationCleanup, spacedFromCaret, withoutCutEdges } from "./cleanup.js";
@@ -128,6 +129,8 @@ export interface DictationDependencies {
   /** The user's knowledge base and writing style (ADR-DESK-063): sent with agent mode's requests,
    * edited by its `kb_add` and `kb_del`. */
   prompts: UserPrompts;
+  /** The signed-in account's privacy key, which every filtered request issues its ids with. */
+  privacyKeys: Pick<PrivacyKeys, "key">;
   /** Keeps the latest recording for "Play Last Recording"; called only for a dictation that started
    * in debug mode (`DictationSettings.keepsRecording`). */
   keepRecording?: (wav: Uint8Array) => void;
@@ -818,7 +821,7 @@ export class DictationController extends Observable {
     // upload with the plain failed line, and nothing goes out unfiltered.
     // A screen past the filter's bound: the dictation goes as one whose read was not done in time, with no screen terms.
     const withoutScreen: DictationInputs = { cleanup: cleans ? { context: null, dictionary: cleanupDictionary(settings.dictionary) } : null, vocabulary: dictationVocabulary(settings.dictionary, [], [], cleans) };
-    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, bundledEngine(), [...shown, ...whole], withoutScreen));
+    const sent = DictationController.filteredUpload(() => filteredFitting(inputs, this.keyedEngine(), [...shown, ...whole], withoutScreen));
     // What was filtered: without the screen when it passed the filter's bound.
     const used = sent.inputs;
     const real = { vocabulary: used.vocabulary, ...(used.cleanup ? { cleanup: DictationCleanup.variables(used.cleanup.context, used.cleanup.dictionary) } : {}) };
@@ -827,13 +830,30 @@ export class DictationController extends Observable {
       polish: cleans ? (text, signal) => {
         // Its own context, with the scan-only reads the upload's filter took: a retry after a refreshed token resends
         // the filtered message, and the reply is restored with it.
-        const polish = filteredDictation(used, new PrivacyExchange(TEXT_READER, bundledEngine(), [...sent.scanOnly]), text);
+        const polish = filteredDictation(used, new PrivacyExchange(TEXT_READER, this.keyedEngine(), [...sent.scanOnly]), text);
         const message = { role: "system", content: DictationCleanup.prompt, vars: { ...real.cleanup, dictation: text } };
         const filtered = { ...message, vars: { ...polish.cleanup, dictation: polish.dictation ?? "" } };
         const privacy = new PrivacyPreparedRequest(message, filtered, polish.privacy);
         return sendForHold(release, account, userID, (token) => completions.complete(message, privacy, token, signal));
       } : null,
     };
+  }
+
+  /** The bundled engine with the signed-in account's privacy key, read now: every context it makes issues that
+   * account's ids. With no key (signed out, or the credential store refused it) it throws the plain failed line on
+   * every path, never the filter's own code: nothing is sent. */
+  private keyedEngine(): PrivacyEngine {
+    let key: Uint8Array;
+    try {
+      key = this.deps.privacyKeys.key();
+    } catch (error) {
+      if (error instanceof PrivacyFilterError) {
+        log.error(`DictationController: no privacy key (${error.code}); nothing sent`);
+        throw new Error(dictationFailedMessage, { cause: error });
+      }
+      throw error;
+    }
+    return bundledEngine().withKey(key);
   }
 
   /** `filter`'s result; a privacy filter failure becomes the plain failed line, never the filter's own code. */
@@ -945,11 +965,7 @@ export class DictationController extends Observable {
         const client = this.deps.makeCompletionsClient(settings.backendURL);
         // The tools the bubbles show: the same read and settings.
         const offered = DesktopAgent.tools(context, settings.enabledTools);
-        // Each turn answered on the chat's current filter context goes as shown; one answered on an earlier context, and
-        // every turn if this request's filter renews the context, in its masked form (`chatTranscript`).
-        this.chatPrivacy ??= new PrivacySessionContext(bundledEngine());
-        const conversation = chat ? chatTranscript(chat, this.chatPrivacy.generation) : "";
-        const renewedConversation = chat ? chatTranscript(chat, null) : "";
+        const conversation = chat ? chatTranscript(chat) : "";
         // The loop thinks under no tool's bubble: only an app whose tool runs, until the agent answers
         // or writes.
         this.setPhase({ kind: "running", tool: null });
@@ -961,30 +977,19 @@ export class DictationController extends Observable {
         const personalization = this.dictationPersonalization;
         // What the tools work with, from the settings read at key-down: a change meanwhile applies next time.
         const toolSettings: ToolSettings = { eventDuration: settings.eventDuration };
+        this.chatPrivacy ??= new PrivacySessionContext(this.keyedEngine());
         const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
         const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal, privacy);
         // The whole-window read, when it has finished, is scanned beside the shown screen (never sent).
         const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)] : [];
         // The screen the agent is sent leaves out the text near where the helper cut the read short (ADR-DESK-008,
         // `DesktopAgent.withoutCutEdges`).
-        const { tool } = await DesktopAgent.run(
+        const { tool, text } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
-          client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole, renewedConversation,
+          client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
         );
         if (!isCurrent()) return;
-        if (settings.memorySizeLimit !== null) {
-          const caption = registry.get(tool)?.chatCaption ?? null;
-          const appName = context?.appName ?? null;
-          // Kept in its masked form: the memory tools give a row to later requests, on contexts that cannot see a value
-          // this one knew. The text a writing tool wrote is read from its call as the model wrote it, the reply from the
-          // reply as the chain restored it. A request with no masked form (an app's tool ended it) is not kept.
-          const written = privacy.maskedWritten;
-          const writer = offered.find((name) => name === tool);
-          const maskedAgent = written === null ? (privacy.maskedReply?.masked ?? null) : writer === undefined ? null : agentTools[writer].text(parsedJSON(written), context);
-          const maskedRequest = privacy.maskedVariable(userRequestVariable);
-          const masked = maskedAgent === null || maskedRequest === null ? null : { request: maskedRequest, agent: agentPart(maskedAgent, caption, appName) };
-          if (masked !== null) this.remember(masked, settings.memorySizeLimit);
-        }
+        if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), settings.memorySizeLimit);
       }
       if (this.generation !== generation) return;
       this.teardown();
@@ -1290,7 +1295,7 @@ export class DictationController extends Observable {
             if (!isCurrent()) { signal.throwIfAborted(); throw new AgentError("noText"); }
             if (definition.closesChat) this.dropChat();
             this.setPhase({ kind: "running", tool: name });
-            await definition.deliver(text, { emailApp, paste: (text) => this.paste(text, targetApp, signal, context), thunderbird: this.deps.thunderbird, showAnswer: (answer) => { if (isCurrent()) this.showInChat(transcript, name, answer, privacy.maskedReply, privacy.maskedVariable(userRequestVariable)); }, signal });
+            await definition.deliver(text, { emailApp, paste: (text) => this.paste(text, targetApp, signal, context), thunderbird: this.deps.thunderbird, showAnswer: (answer) => { if (isCurrent()) this.showInChat(transcript, name, answer); }, signal });
             return text;
           },
         };
@@ -1431,8 +1436,8 @@ export class DictationController extends Observable {
   }
 
   /** Keeps an agent-mode request and what came of it (`agent`) in memory, within `maxBytes`, the size
-   * limit at key-down; both are their masked forms. Best effort: nothing waits for it, and a failure is only logged. */
-  private remember({ request, agent }: { request: string; agent: string }, maxBytes: number): void {
+   * limit at key-down. Best effort: nothing waits for it, and a failure is only logged. */
+  private remember(request: string, agent: string, maxBytes: number): void {
     const row = memoryRow(request, agent, Date.now(), globalThis.crypto.randomUUID());
     this.deps.memory.index([row], maxBytes).catch((error: unknown) => log.error(`DictationController: memory not kept: ${errorName(error)}`));
   }
@@ -1619,7 +1624,7 @@ export class DictationController extends Observable {
       if (!isCurrent()) return;
       const client = this.deps.makeTranscriptionClient(settings.backendURL);
       const vocabulary = dictationVocabulary(settings.dictionary, [], [], false);
-      const sent = DictationController.filteredUpload(() => filteredDictation({ cleanup: null, vocabulary }, new PrivacyExchange(TEXT_READER, bundledEngine())));
+      const sent = DictationController.filteredUpload(() => filteredDictation({ cleanup: null, vocabulary }, new PrivacyExchange(TEXT_READER, this.keyedEngine())));
       // Past the deadline the answer is abandoned below, which calls off its request and waits.
       const transcription = await this.withinDeadline(deadline, () =>
         this.transcribeRetrying(() => withFreshToken(account, userID, (token) => client.transcribe(recording.flac, language, sent.vocabulary, token, signal, undefined, { flagged: sent.privacy.flagged, holdsPlaceholder: (cleaned) => sent.privacy.holdsPlaceholder(cleaned), real: { vocabulary } })), isCurrent, signal),
@@ -1944,14 +1949,8 @@ export class DictationController extends Observable {
 
   /** Adds a turn to the chat window, opening it if it is closed: then, unless the user has touched
    * it, it closes after `chatTimeout` (`keepChatOpen()`). */
-  private showInChat(request: string, tool: AgentToolID, reply: string, answered: { masked: string; generation: number } | null, maskedRequest: string | null): void {
-    // A turn the chain did not filter and restore as a reply (an answer the model gave as an Answer tool call) has no
-    // masked form: no context, its own included, is sent text for it, so its real values never reach one that cannot
-    // hide them.
-    const masked = answered === null || maskedRequest === null
-      ? { request: "", reply: "", generation: 0 }
-      : { request: maskedRequest, reply: answered.masked, generation: answered.generation };
-    const chat = appendTurn(this.currentChat ?? this.newChat(), request, tool, reply, masked);
+  private showInChat(request: string, tool: AgentToolID, reply: string): void {
+    const chat = appendTurn(this.currentChat ?? this.newChat(), request, tool, reply);
     // Only the first answer finds it untouched: a follow-up touches it.
     if (chat.touched) return this.setChat(chat);
     this.chatCloseTimer = after(this.chatTimeout, () => {

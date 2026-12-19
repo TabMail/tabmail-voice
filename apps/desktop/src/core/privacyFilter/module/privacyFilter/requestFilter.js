@@ -11,11 +11,12 @@
 import { PrivacyFilterError } from "./config.js";
 import { makeDetection } from "./detection.js";
 import { PrivacyDetector } from "./detector.js";
+import { EncodedText, entryMap, plainText } from "./encoded.js";
 import { PrivacyOccurrenceIndex } from "./occurrenceIndex.js";
 import { PrivacyOffsetMap } from "./offsetMap.js";
-import { makePlaceholder, placeholderKey, placeholderText } from "./placeholder.js";
+import { keyedId } from "./keyedId.js";
+import { idKey, makePlaceholder, placeholderKey, placeholderText, PrivacyPlaceholderPatterns } from "./placeholder.js";
 import { PrivacyReadingView } from "./readingView.js";
-import { drawTag } from "./tagDrawer.js";
 import { deleteFrom } from "./textDeletion.js";
 import { parseURL, percentDecodedLeniently } from "./urlParts.js";
 
@@ -44,8 +45,7 @@ export class PrivacyRequestFilter {
   constructor(config) {
     this.config = config;
     this.detector = new PrivacyDetector(config);
-    /** Issues a tag not in the given set (the scope's tags); tests pass their own `draw` to a call instead. */
-    this.defaultDraw = (used) => drawTag(config.tag, used);
+    this.patterns = new PrivacyPlaceholderPatterns(config);
   }
 
   /** Whether a value the context holds is searched for again in every text. A link is not: wherever it appears it is a
@@ -75,23 +75,33 @@ export class PrivacyRequestFilter {
 
   /** Filters a request's texts in one call: `{ texts, written, offsets }`, the sent texts filtered in the order given,
    * the placeholders written into them (each once, in first-written order: the tokens this request carries), and per
-   * text a `PrivacyOffsetMap` from the caller's text to the filtered one. `draw` issues a tag not in the given set. */
-  filterTexts(texts, context, { scanOnly = [], draw = this.defaultDraw } = {}) {
+   * text a `PrivacyOffsetMap` from the caller's text to the filtered one. A text is a string (fresh) or an `EncodedText`
+   * (read back from storage with its own entries, `rewrite`). */
+  filterTexts(texts, context, { scanOnly = [] } = {}) {
     // Detection reads no map, so it runs before the transaction; everything after it (the placeholders, the search and
     // the rewrite) runs in it.
     const prepared = this.prepare(texts, this.scanned(scanOnly));
-    return context.transaction((map) => this.rewrite(prepared, map, { draw }).filtered);
+    return context.transaction((map) => this.rewrite(prepared, map).filtered);
   }
 
   /** The detections of scan-only texts, as `prepare` reads them. */
   scanned(scanOnly) {
-    return scanOnly.flatMap((text) => this.detector.detectInSentText(deleteFrom(text, this.config.deletion)));
+    return scanOnly.flatMap((text) => this.detector.detectInSentText(deleteFrom(plainText(text), this.config.deletion)));
   }
 
   /** A request's texts read for detection, with the scan-only texts' detections already read (`scanned`): the texts, the
    * sent texts (after deletion), their reading views and detections, link extents and placeholder-shaped ranges, and
-   * the scan-only detections. Reads no map. */
-  prepare(texts, scanned) {
+   * the scan-only detections, and per text its own entries (an id key to value map) when it is encoded, else null. Reads
+   * no map. */
+  prepare(given, scanned) {
+    const texts = given.map(plainText);
+    // Each encoded text's regions, in sent units (deletion drops code points one by one, so a region's bounds are its
+    // prefix's length after deletion), with their entries.
+    const entries = given.map((text) => {
+      if (!(text instanceof EncodedText) || text.regions.length === 0) return null;
+      const sentAt = (offset) => deleteFrom(text.text.slice(0, offset), this.config.deletion).length;
+      return text.regions.map((region) => ({ start: sentAt(region.start), end: sentAt(region.end), entries: entryMap(region.values) }));
+    });
     const sent = texts.map((text) => deleteFrom(text, this.config.deletion));
     const views = sent.map((text) => new PrivacyReadingView(text, this.config.detection.readThroughRanges));
     const detected = views.map((view, i) => this.detector.detect(view, sent[i]));
@@ -103,6 +113,7 @@ export class PrivacyRequestFilter {
       extents: detected.map((d) => d.linkExtents),
       placeholders: detected.map((d) => d.placeholders),
       scanned,
+      entries,
     };
   }
 
@@ -114,7 +125,7 @@ export class PrivacyRequestFilter {
    * fails the round and a retry hides the value from its first round. The filter runs this on the context's map in a
    * transaction, which checks the bound on the map kept; a cut's dry run runs it on a copy it keeps nothing of. Either
    * way the values the call's search is built from are held to the bound (`checkWorkingMap`). */
-  rewrite(prepared, map, { sentBefore = [], draw = this.defaultDraw } = {}) {
+  rewrite(prepared, map, { sentBefore = [] } = {}) {
     const { siteKind } = this.config;
     // The originals and spread values this call adds, which stay only when a sent text carries their placeholder.
     const addedOriginals = [];
@@ -122,9 +133,13 @@ export class PrivacyRequestFilter {
     const placeholder = (detection) => {
       let issued = map.byOriginal.get(detection.original);
       if (issued === undefined) {
-        const tag = draw(map.tags);
-        map.tags.add(tag);
-        issued = makePlaceholder(detection.kind, tag, detection.kind === siteKind ? detection.site : null);
+        // The keyed id of the original as written under its kind. Another original already under that id in this scope
+        // is a collision (about N^2/2^51 for N values): the call fails closed rather than give one id two values.
+        const id = keyedId(map.key, detection.kind, detection.original, this.config.id);
+        const holder = map.ids.get(idKey(detection.kind, id));
+        if (holder !== undefined && holder !== detection.original) throw new PrivacyFilterError("idConflict");
+        map.ids.set(idKey(detection.kind, id), detection.original);
+        issued = makePlaceholder(detection.kind, id, detection.kind === siteKind ? detection.site : null);
         map.byOriginal.set(detection.original, issued);
         addedOriginals.push(detection.original);
       }
@@ -142,6 +157,28 @@ export class PrivacyRequestFilter {
     // do not; the transaction checks the bound on every entry of the map the call keeps, once its unsent originals are
     // dropped (a link the second pass hides adds an entry).
     for (const detection of [...prepared.detections.flat(), ...prepared.scanned]) placeholder(detection);
+    // An encoded text's tokens whose ids are in its own entries are carried as they stand: each id joins the call with its
+    // value (another value under that id fails the call closed), and the value is searched for like any other, so a bare
+    // repeat of it in any text is hidden under the current key's id. A link is not searched for: wherever it stands bare
+    // it is a link again, hidden by its own rules. Every other token-shaped run stays a literal (below).
+    const carried = new Map();
+    prepared.entries.forEach((entries, position) => {
+      if (entries === null) return;
+      const units = prepared.sent[position];
+      for (const range of prepared.placeholders[position]) {
+        const span = prepared.views[position].sentRange(range.start, range.end);
+        const token = this.ownToken(units.slice(span.start, span.end), span, entries);
+        if (token === null) continue;
+        const key = idKey(token.placeholder.kind, token.placeholder.id);
+        const holder = map.ids.get(key);
+        if (holder !== undefined && holder !== token.value) throw new PrivacyFilterError("idConflict");
+        map.ids.set(key, token.value);
+        carried.set(`${position}:${span.start}`, token.placeholder);
+        if (token.placeholder.kind !== siteKind) {
+          placeholder(makeDetection({ kind: token.placeholder.kind, span, evidence: span, original: token.value, spread: token.value }));
+        }
+      }
+    });
     const searchedNow = this.searchedValues(map);
     this.checkWorkingMap(searchedNow.size, map.bytes);
     const searched = PrivacyRequestFilter.withJSONForms(searchedNow);
@@ -180,11 +217,16 @@ export class PrivacyRequestFilter {
 
       // A placeholder-shaped literal no span took travels as a placeholder of its own, whose original is the literal as
       // written, so no source text reaches the model as a token. One inside a detected original or a hidden link stays in
-      // that original. Not a value: never searched again (no spread).
+      // that original. Not a value: never searched again (no spread). An encoded text's own token is carried instead.
       for (const range of prepared.placeholders[position]) {
         const span = view.sentRange(range.start, range.end);
         if (span.end <= span.start || anyMarked(taken, span)) continue;
         mark(taken, span);
+        const own = carried.get(`${position}:${span.start}`);
+        if (own !== undefined) {
+          replacements.push({ span, placeholder: own });
+          continue;
+        }
         replacements.push({ span, placeholder: placeholder(makeDetection({
           kind: this.config.literalKind, span, evidence: span, original: units.slice(span.start, span.end),
         })) });
@@ -275,7 +317,7 @@ export class PrivacyRequestFilter {
       const issued = map.byOriginal.get(original);
       if (issued === undefined || kept.has(placeholderKey(issued))) continue;
       map.byOriginal.delete(original);
-      map.tags.delete(issued.tag);
+      map.ids.delete(idKey(issued.kind, issued.id));
     }
     for (const spread of addedSpreads) {
       const issued = map.bySpread.get(spread);
@@ -284,6 +326,22 @@ export class PrivacyRequestFilter {
       if (this.searchedAgain(spread)) map.bytes -= utf8Count(spread);
     }
     return { filtered: { texts: filtered, written, offsets }, replaced };
+  }
+
+  /** `slice`, placeholder-shaped text of an encoded text at `span` (sent units), as one of its own tokens:
+   * `{ placeholder, value }` when it is exactly one token, inside one of `regions` (the text's regions with their
+   * entries), whose id is in that region's entries; else null (a literal). */
+  ownToken(slice, span, regions) {
+    const region = regions.find((r) => r.start <= span.start && span.end <= r.end);
+    if (region === undefined) return null;
+    const entries = region.entries;
+    const tokens = [...slice.matchAll(this.patterns.token)];
+    if (tokens.length !== 1 || tokens[0][0] !== slice) return null;
+    const [token] = this.patterns.tokens(slice);
+    if (token === undefined) return null;
+    const value = entries.get(idKey(token.kind, token.id));
+    if (value === undefined) return null;
+    return { placeholder: makePlaceholder(token.kind, token.id, token.site), value };
   }
 
   /** The second pass over one sent text: every kept link holding a known value (`{ link }`, a detection of the whole

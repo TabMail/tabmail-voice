@@ -2,12 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import { keyedEngine } from "../../support/stubs.js";
 import { afterAll, describe, expect, test } from "vitest";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { DesktopAgent } from "../../../src/core/agent/requests.js";
 import { filteredDictation, filteredFitting, scanText } from "../../../src/core/dictation/cleanupPrivacy.js";
-import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
+import { PrivacyFilterError, PrivacyLoopScope, PrivacySessionContext, PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
 import { PrivacyExchange, TEXT_READER } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import { screen } from "../../support/screens.js";
 
@@ -76,12 +77,12 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
 
   test.each(screens)("%s through the agent's message", (name, rendered) => {
     const message = DesktopAgent.message("Read it", screen({ appName: "Example Notes", renderedText: rendered }), false, "", "", { knowledgeBase: "", writingStyle: "" }, []);
-    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
+    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine())));
     withinBudget(`${name}, message`, () => loop.prepare(message, [], ["screen_text"]));
   }, TEST_TIMEOUT_MS);
 
   test.each(screens)("%s as a screen_read output through the round's central step", (name, rendered) => {
-    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
+    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine())));
     loop.prepare({ role: "system", content: "system_prompt_example", vars: { user_request: "Read it" } });
     withinBudget(`${name}, round`, () => loop.round([rendered], loop.recorder(), [0]));
   }, TEST_TIMEOUT_MS);
@@ -91,7 +92,7 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
   // synchronous block on the main process, so each is held to the budget on its own.
   test.each(screens)("%s through a whole tool round: message, screen_read round, resend", (name, rendered) => {
     const message = DesktopAgent.message("Read it", screen({ appName: "Example Notes", renderedText: rendered }), false, "", "", { knowledgeBase: "", writingStyle: "" }, []);
-    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(bundledEngine())));
+    const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine())));
     if (!withinBudget(`${name}, sequence message`, () => loop.prepare(message, [], ["screen_text"]))) return;
     if (!withinBudget(`${name}, sequence round`, () => loop.round([rendered], loop.recorder(), [0]))) return;
     withinBudget(`${name}, sequence resend`, () => loop.prepare(message, [], ["screen_text"]));
@@ -107,9 +108,9 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
       const inputs = { cleanup: { context: shown, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora", "Brevalle"] };
       let scanOnly: readonly string[] = [];
       if (!withinBudget(`${name}, dictation ${label}`, () => {
-        scanOnly = filteredFitting(inputs, bundledEngine(), reads, { cleanup: { context: null, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora"] }).scanOnly;
+        scanOnly = filteredFitting(inputs, keyedEngine(), reads, { cleanup: { context: null, dictionary: ["Xyvora"] }, vocabulary: ["Xyvora"] }).scanOnly;
       })) continue;
-      withinBudget(`${name}, dictation polish after the ${label}`, () => filteredDictation(inputs, new PrivacyExchange(TEXT_READER, bundledEngine(), [...scanOnly]), "Part zero. Part one."));
+      withinBudget(`${name}, dictation polish after the ${label}`, () => filteredDictation(inputs, new PrivacyExchange(TEXT_READER, keyedEngine(), [...scanOnly]), "Part zero. Part one."));
     }
   }, 2 * TEST_TIMEOUT_MS);
 });

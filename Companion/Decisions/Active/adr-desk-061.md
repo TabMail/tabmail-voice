@@ -361,13 +361,3 @@ schema version is unchanged, so nothing is indexed again.
 > digits, and about one in ten passes the Luhn check, so the privacy filter hides it as a card number: the model sees a
 > placeholder, and its call gets the digits back as a string. `memory_read` reads the timestamp with the same
 > number-or-text helper as its other arguments, as iOS's `MemoryReadTool` does; the add-on takes the same change.
-
-> **Amended (2026-12-18): rows are kept in their masked form, and earlier rows' text is not sent.** A later request
-> runs on a privacy-filter context that cannot see a value an earlier request's context knew (a code the user said
-> after the screen cued it, a value put back into a reply), so memory keeps each request from its masked form: the
-> request as its filter sent it and what came of it as the model wrote it (the reply, or a writing tool's call), each
-> value written as its bare kind (`[CODE]`), under the id `masked:<id>`, as Thunderbird's chat now keeps its rows. A
-> request with no masked form (one an app's tool ended) is not kept. A row without that id (`turn:`, kept by an earlier
-> version) stays in memory and in Settings › Memory, which lists, searches and removes it as before; `memory_search`
-> and `memory_read` give the model its time and "(an earlier message, not available)" in place of its text. Settings
-> shows new rows as kept, with `[CODE]` where a value was.

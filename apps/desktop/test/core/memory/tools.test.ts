@@ -123,7 +123,7 @@ describe("MemoryTools", () => {
       const stamp = now - day;
       for (let i = 0; i < config.memoryListFetchRows * 3 + 2; i += 1) memory.rows.push(memoryRow(`same ${i}`, `answer ${i}`, stamp, `same-${String(i).padStart(2, "0")}`));
       keep(config.memorySearchPageSize, "older", (i) => `older ${i}`);
-      for (const row of memory.rows.filter((row) => row.memId.startsWith("masked:older"))) row.dateMs -= day;
+      for (const row of memory.rows.filter((row) => row.memId.startsWith("turn:older"))) row.dateMs -= day;
       const search = memory.search.bind(memory);
       let calls = 0;
       vi.spyOn(memory, "search").mockImplementation(async (asked) => {
@@ -419,8 +419,8 @@ describe("MemoryTools", () => {
     test("shows the helper's snippet without its marks, and the exchange's start for a hit with none", async () => {
       const content = `[USER]: ${"earlier words ".repeat(60)}\n\n[AGENT]: the launch is on Friday`;
       vi.spyOn(memory, "search").mockResolvedValue([
-        { memId: "masked:matched", content, snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - day },
-        { memId: "masked:plain", content, snippet: "", dateMs: now - 2 * day },
+        { memId: "turn:matched", content, snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - day },
+        { memId: "turn:plain", content, snippet: "", dateMs: now - 2 * day },
       ]);
       const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
       expect(modelLoop.restoredReply(result.results)).toBe(
@@ -449,7 +449,7 @@ describe("MemoryTools", () => {
     ])("a snippet %j of a code whose cue is on the line before (plain exchange: %s)", async (snippet, plain) => {
       const cue = plain ? "Your lucky number is:" : "Your verification code is:";
       const content = `[USER]: ${"earlier words ".repeat(10)}\n${cue}\n482193\nthanks`;
-      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "masked:code", content, snippet, dateMs: now - day }]);
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:code", content, snippet, dateMs: now - day }]);
       const result = (await run(config.memorySearchTool, { query: "482193" })) as { results: string };
       // The text after the result's header line (its timestamp can hold any digits).
       const shown = result.results.split("\n").slice(1).join("\n");
@@ -467,7 +467,7 @@ describe("MemoryTools", () => {
       const sources = testRecorder().config.toolSources;
       const end = " the launch is on Friday";
       const content = `[USER]: ${"w".repeat(sources.excerptSourceMaximumUnits - "[USER]: ".length - end.length + extra)}${end}`;
-      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "masked:long", content, snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - day }]);
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:long", content, snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - day }]);
       const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
       const shown = result.results.split("\n").slice(1).join("\n");
       expect(shown).toBe(withheld ? sources.notes.excerptWithheld : "…the launch is on Friday");
@@ -478,7 +478,7 @@ describe("MemoryTools", () => {
     test("a snippet not found in its exchange is withheld", async () => {
       const sources = testRecorder().config.toolSources;
       const content = "[USER]: when is it?\n\n[AGENT]: the launch is on Friday";
-      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "masked:old", content, snippet: "…the [launch] is on Friday", dateMs: now - day }]);
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:old", content, snippet: "…the [launch] is on Friday", dateMs: now - day }]);
       const result = (await run(config.memorySearchTool, { query: "launch" })) as { results: string };
       expect(modelLoop.restoredReply(result.results)).toBe(`1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${sources.notes.excerptWithheld}`);
     });
@@ -519,7 +519,7 @@ describe("MemoryTools", () => {
       const before = length - "[USER]: ".length - "482193 is ".length;
       const content = `[USER]: ${"w ".repeat(before / 2)}${"w".repeat(before % 2)}482193 ${after} And more words.`;
       expect(content.indexOf("482193 is ") + "482193 is ".length).toBe(length);
-      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "masked:code", content, snippet: "", dateMs: now - day }]);
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:code", content, snippet: "", dateMs: now - day }]);
       const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
       expect(result.results.includes("482193")).toBe(shown);
       // The cut moves back out of the value's evidence (the value and its cue): no part of it is sent.
@@ -533,7 +533,7 @@ describe("MemoryTools", () => {
     ])("an exchange %i unit(s) past the filter's source limit is withheld: %s", async (extra, withheld) => {
       const sources = testRecorder().config.toolSources;
       const content = `[USER]: ${"w".repeat(sources.excerptSourceMaximumUnits - "[USER]: ".length + extra)}`;
-      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "masked:long", content, snippet: "", dateMs: now - day }]);
+      vi.spyOn(memory, "search").mockResolvedValue([{ memId: "turn:long", content, snippet: "", dateMs: now - day }]);
       const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
       expect(result.results.includes(sources.notes.excerptWithheld)).toBe(withheld);
     });
@@ -543,8 +543,8 @@ describe("MemoryTools", () => {
       const sources = testRecorder().config.toolSources;
       const long = `[USER]: ${"w ".repeat(sources.excerptSourceMaximumUnits / 2)}`;
       vi.spyOn(memory, "search").mockResolvedValue([
-        { memId: "masked:long", content: long, snippet: "", dateMs: now - day },
-        { memId: "masked:short", content: "[USER]: a short one", snippet: "", dateMs: now - 2 * day },
+        { memId: "turn:long", content: long, snippet: "", dateMs: now - day },
+        { memId: "turn:short", content: "[USER]: a short one", snippet: "", dateMs: now - 2 * day },
       ]);
       const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
       expect(modelLoop.restoredReply(result.results)).toBe(
@@ -729,43 +729,6 @@ describe("MemoryTools", () => {
       expect(await run(config.memoryReadTool, { timestamp: now })).toEqual({ error: "memory read failed: database is locked" });
       expect(error).toHaveBeenCalledWith(`MemoryTools: ${config.memoryReadTool} failed: MemoryError(memoryRead)`);
       error.mockRestore();
-    });
-  });
-
-  /** A row not written from masked forms (an earlier version's) may hold a value only the context that showed it could
-   * see: the tools give its time, never its text; a masked row beside it is shown. */
-  describe("a row not written from masked forms", () => {
-    test("is withheld from a search with its snippet, and when it is longer than the filter reads", async () => {
-      const sources = testRecorder().config.toolSources;
-      const long = `[USER]: my code is 482193 ${"w ".repeat(sources.excerptSourceMaximumUnits / 2)}`;
-      vi.spyOn(memory, "search").mockResolvedValue([
-        { memId: "turn:hit", content: "[USER]: what is my code\n\n[AGENT]: It is 482193.", snippet: "…It is \u0001482193\u0002.", dateMs: now - day },
-        { memId: "turn:long", content: long, snippet: "", dateMs: now - 2 * day },
-        { memId: "masked:kept", content: "[USER]: when\n\n[AGENT]: the launch is on Friday", snippet: "…the \u0001launch\u0002 is on Friday", dateMs: now - 3 * day },
-      ]);
-      const result = (await run(config.memorySearchTool, { query: "482193" })) as { results: string };
-      expect(modelLoop.restoredReply(result.results)).toBe(
-        [
-          `1. [timestamp: ${now - day}] ${memoryDate(now - day)}\n${config.memoryWithheldText}`,
-          `2. [timestamp: ${now - 2 * day}] ${memoryDate(now - 2 * day)}\n${config.memoryWithheldText}`,
-          `3. [timestamp: ${now - 3 * day}] ${memoryDate(now - 3 * day)}\n…the launch is on Friday`,
-        ].join("\n\n"),
-      );
-    });
-
-    test("is listed and read with its time and a note in place of its text", async () => {
-      const at = Date.now() - 60 * 60 * 1_000;
-      const raw = { ...memoryRow("what is my code", "It is 482193.", at, "raw"), memId: "turn:raw" };
-      memory.rows.push(raw, memoryRow("plan the launch", "Launch on Friday.", at + 1, "kept"));
-      const listing = await run(config.memorySearchTool, {}) as { results: string };
-      expect(listing.results).not.toContain("482193");
-      expect(listing.results).not.toContain("what is my code");
-      expect(listing.results).toContain(config.memoryWithheldText);
-      expect(listing.results).toContain("Launch on Friday.");
-      const read = await run(config.memoryReadTool, { timestamp: at }) as string;
-      expect(read).not.toContain("482193");
-      expect(read).toContain(config.memoryWithheldText);
-      expect(read).toContain("Launch on Friday.");
     });
   });
 });

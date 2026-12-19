@@ -133,9 +133,6 @@ export const screenHiddenNote =
   "[Hidden for privacy: the user keeps the app or website now in front out of screen reading, so nothing on screen was read. " +
   "The user is no longer on any screen the conversation so far was about.]";
 
-/** The prompt variable that carries what the user asked: a chat turn's request, masked from it for another context. */
-export const userRequestVariable = "user_request";
-
 /** The prompt's variables for the screen: the request, the app, and the screen read at key-down
  * (`screenHiddenNote` in its place when it was hidden: there is no `context` then). */
 export function screenVariables(request: string, context: ScreenContext | null, screenHidden: boolean): Record<string, string> {
@@ -145,7 +142,7 @@ export function screenVariables(request: string, context: ScreenContext | null, 
     window_title: context?.windowTitle ?? "",
     screen_text: screenHidden ? screenHiddenNote : (context?.renderedText ?? ""),
     selected_text: selectedTextVariable(context),
-    [userRequestVariable]: request,
+    user_request: request,
   };
 }
 

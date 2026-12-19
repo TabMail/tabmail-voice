@@ -13,42 +13,43 @@ import vitestConfig from "../../../vitest.config.mts";
 
 /**
  * src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter
- * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at 182af8ce),
+ * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at f87c928d),
  * in the same relative layout. Voice never edits it: a change is made in the add-on first and copied
  * again with these hashes. The public CI has no Thunderbird checkout, so the hashes are written here.
  */
 const MODULE = path.resolve(__dirname, "../../../src/core/privacyFilter/module");
 const COPIED: [file: string, sha256: string][] = [
   ["markdownLinks.js", "bfeff9c1cae54df532eeddcc48b707508343e6b39cae96f513434a1613594583"],
-  ["privacyFilter/answerCheck.js", "9194237399124066eb9356b66af025ac1820b1c080e36e83503d6142f71111e0"],
+  ["privacyFilter/answerCheck.js", "dbb61e47fbdacc96822e8b37fa5764bec4194198efd8f6a4647301386bb12e8b"],
   ["privacyFilter/cardDetector.js", "dcc569ac9a2815ce10095ca25e14122dfabf95dc0809a6babb0fa2936be451c1"],
   ["privacyFilter/chain.js", "f002657469bb3481c9a483392d05cbce92e9bb22260bfbd5a77745de721d2f74"],
   ["privacyFilter/codeDetector.js", "42a08ed2c347218bb9163e8267f930ff9b97b42c9a30ad6bb09cbae592e865da"],
-  ["privacyFilter/config.js", "4919c3840ff8d85ee4612b602c8fc1897f273931ed466a0267f5997484804fe8"],
-  ["privacyFilter/context.js", "c90496f6739a065b6e64f824dad4218aa9966933e9662952aee5ff733b68e9ff"],
+  ["privacyFilter/config.js", "834ce5ab2e9b3a536fb6e51a4db8d6ad62615060d7cfbfbf10ade05df309e6d7"],
+  ["privacyFilter/context.js", "3c5d109dfa7c07706430e249bc9e29f058131edd13fd2f69f75f5d41bb690f03"],
   ["privacyFilter/credentialDetector.js", "5b74dba3ab048822b697f16564d27807401028f1b26cc06b9f172bacf6c088e5"],
   ["privacyFilter/cues.js", "3f20fc9913d9c8e3218627ec01563ddc059d776ea7f24c35a0ec3003daa5bd64"],
   ["privacyFilter/cuts.js", "a8dbd744745a03c949cca5ad9c3d44185a36b2b9b23a678229f92fed6914fe3a"],
   ["privacyFilter/detection.js", "fdf7bae317f9c0a7ebda201989a198a736456bc59fdf60abaa1a4a7f853ff689"],
-  ["privacyFilter/detector.js", "c953f89e038762465d4f4fd3b8a8e3adafcf2cf7466b0928c378af14baccd189"],
+  ["privacyFilter/detector.js", "eb7efa3fbe258dffaad75657b11301e57d2d522e445db47fa831c695d83435d1"],
+  ["privacyFilter/encoded.js", "dadd508a4e12e09ed699ee3f2c438b8e1ff64cd1dd4bfb4d83718e469aa52980"],
   ["privacyFilter/excerpts.js", "b40cec677dbbe7cabbcc00784b63f850f09d957f85aa06ab457f8fde99e6863e"],
-  ["privacyFilter/exchange.js", "84236afec461bdbc8d5caecc5567add123e177612ddf28cecf4facec061254b5"],
-  ["privacyFilter/jsonValues.js", "7e9d3a0c2207f358346fa158ae3f343919571ea2fbdd3edc745f713ac29a3d08"],
+  ["privacyFilter/exchange.js", "31a393a88b37ab30f23823000681f60bec0b3b341eb72b119578c903134a0855"],
+  ["privacyFilter/jsonValues.js", "1e3af67b2c362a79b58c3dd6dcc68fa01164cef4ef2aaf6f57b8bd16e40f38ec"],
+  ["privacyFilter/keyedId.js", "a7712c546855950afe98c47eb5cc83c6b0096528cf979ca53d846ba2c4ec8661"],
   ["privacyFilter/linkDetector.js", "a7f3488a5cecd4441c95bd3e9fabd8f85d0d519f35bd5a899c4521d22bfcc42a"],
   ["privacyFilter/occurrenceIndex.js", "efa97a9cfd43b4af255def10b8a4e31f2d81135ac22088be945f484405bfe08a"],
   ["privacyFilter/offsetMap.js", "c7723095b3fed96ff33a575a3901dde8b5eedd1ea273f47966863e8fbf7d07d6"],
-  ["privacyFilter/parts.js", "1f6e293372490062d255763b7925cc31da53ccaa78acfce0999374adc464028e"],
+  ["privacyFilter/parts.js", "64dd681e31ba68ba611bee5897327dd7cabbd0d1838a3f9073aa2c46cc0f3524"],
   ["privacyFilter/passwordDetector.js", "1a5812cc3205da81da8a6e79af09fe1aaecc8dadd8ba671e4899d7f4978284f1"],
-  ["privacyFilter/placeholder.js", "17323dc6b457a5b4acc7e10c15232ac35cf840be95ffb45101ff890ed26c435d"],
-  ["privacyFilter/privacy-filter-config.json", "59f712a45ef42505f0c84d0fe42bba36753daf17926a37b2b417cac395e49b55"],
+  ["privacyFilter/placeholder.js", "f5e6b887688e04f7bf1df7901341461de43870108422855bc5827139d22d28ff"],
+  ["privacyFilter/privacy-filter-config.json", "0ac2b6d4190e28663e21d419ecebc2f0185ad7b44c3de2f59271a16a3db95582"],
   ["privacyFilter/readingView.js", "1f0815adbc6adb9b2a57062b14b0105fa99ce4a5001716b98e7916086ad9c22e"],
-  ["privacyFilter/requestFilter.js", "2d8976f21815c90ecb6f0a7174b0e20bedc691aca68757824dba31a1ff0cee2d"],
-  ["privacyFilter/restore.js", "51bf4fcfab63453cecfe1a849b9fe27f1153f60f9204f19bce838a3f8bf6a51f"],
+  ["privacyFilter/requestFilter.js", "31c691e9d96b372319ff738c99fe3cd72da24610571229e424ef7208b0e81822"],
+  ["privacyFilter/restore.js", "778b0dc6d63911d73020286e704ed1cebbcc97db1765cfef24e95ca604078456"],
   ["privacyFilter/site.js", "bd2e12c6e3b98d3524e5c9f8d6f4652e67ce1c1a819179cdd143243a95a47749"],
-  ["privacyFilter/tagDrawer.js", "7683f1a19c1fe1deb463fb39533dedf9e07d7435598eaac849498623e202196c"],
   ["privacyFilter/textDeletion.js", "79c9abe0b664d030c8cfb9a4f1c56b27e4e27a37aa2386b743c39efbc8faad63"],
-  ["privacyFilter/toolCall.js", "4c48c193d81af3426df3ddfc4546f41d02615d977d2514af942afec9528d18e8"],
-  ["privacyFilter/toolRound.js", "b1e094af6adf65d55e927b545329222e527013121428d3d3f35646c9f02dce6a"],
+  ["privacyFilter/toolCall.js", "9542bdb49d0e8111dda75c1a50e18f15ff37c4ce5d33287af65546dd3aa93f29"],
+  ["privacyFilter/toolRound.js", "8c51d4f7285c258d2d67569109571aad72e4e5b70488a45f59ea217d24e1c01e"],
   ["privacyFilter/urlParts.js", "0552d698e4e901c1d247c1f6d57dca7520d94879557a4fd815f28f1bac973bc7"],
 ];
 
@@ -121,7 +122,7 @@ describe("the main build of the module", () => {
       const decoded = decodeConfig(fs.readFileSync(path.join(out, "privacyFilter/privacy-filter-config.json"), "utf8"));
       expect(decoded.ok).toBe(true);
       const [sent] = new PrivacyRequestFilter(decoded.config)
-        .filterTexts(["Your verification code is 482193."], new PrivacyFilterContext(decoded.config)).texts;
+        .filterTexts(["Your verification code is 482193."], new PrivacyFilterContext(decoded.config, new Uint8Array(32))).texts;
       expect(sent).not.toContain("482193");
       expect(sent).toMatch(/^Your verification code is \[CODE_[^\]]+\]\.$/);
     } finally {
