@@ -609,6 +609,24 @@ describe("DictationController", { timeout: 20_000 }, () => {
     expect(transcription.body(0).redacted_placeholders).toBe(true);
   });
 
+  /** A random-looking id the helper's redactors leave on screen (no cue word, shorter than their key
+   * rule) goes in the cleanup as an ID placeholder, never as written, and the request is flagged. */
+  test("a dictation with a random-looking id on screen sends it as an ID placeholder", async () => {
+    const id = "q7Zx9Lm2Pw8Rt4Kv";
+    transcription.enqueue(200, cleanedReply);
+    const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
+    controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: `Order ref ${id} is ready.\n» Reply: ‸` });
+
+    await holdAndRelease(controller);
+
+    expect(await eventually(() => pastes.length === 1 && settled(controller))).toBe(true);
+    expect(pastes).toEqual([cleaned]);
+    expect(leaks(id, [String(transcription.requests[0]?.body)])).toBe(false);
+    expect(String(cleanupVars(0)?.screen_text)).toContain(`Order ref ${placeholderOf("ID", String(cleanupVars(0)?.screen_text))} is ready.`);
+    expect(placeholderOf("ID", String(cleanupVars(0)?.screen_text))).not.toBe("");
+    expect(transcription.body(0).redacted_placeholders).toBe(true);
+  });
+
   /** A filter failure fails the upload like any failed upload: nothing is sent. */
   test("a dictation whose upload cannot be filtered sends nothing and fails", async () => {
     const original = PrivacyExchange.prototype.filtered;
