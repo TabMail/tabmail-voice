@@ -11,6 +11,8 @@ import { HelperError } from "../../../src/main/native/helperClient.js";
 import { FakeMemory } from "../../support/fakeMemory.js";
 import type { PrivacyToolLoop } from "../../../src/core/privacyFilter/loop.js";
 import { chatLoop, passesLuhn, roundOutput, testRecorder } from "../../support/stubs.js";
+import { bundledEngine } from "../../../src/core/privacyFilter/loop.js";
+import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
 
 const minute = 60 * 1_000;
 const day = 24 * 60 * minute;
@@ -41,7 +43,9 @@ describe("MemoryTools", () => {
   async function run(name: string, args: Record<string, unknown>): Promise<unknown> {
     const recorder = testRecorder();
     modelLoop = chatLoop();
-    return JSON.parse(roundOutput(await tools.run(name, args, recorder), recorder, modelLoop)) as unknown;
+    const output = roundOutput(await tools.run(name, args, recorder), recorder, modelLoop);
+    // A text answer (the exchanges read) comes as text; any other as JSON.
+    return name === config.memoryReadTool && !output.startsWith("{") ? output : (JSON.parse(output) as unknown);
   }
 
   /** The timestamps a listing gives, read with any the filter hid put back: a timestamp that passes as a card number is
@@ -729,6 +733,79 @@ describe("MemoryTools", () => {
       expect(await run(config.memoryReadTool, { timestamp: now })).toEqual({ error: "memory read failed: database is locked" });
       expect(error).toHaveBeenCalledWith(`MemoryTools: ${config.memoryReadTool} failed: MemoryError(memoryRead)`);
       error.mockRestore();
+    });
+  });
+
+  /** A memory row is stored AI text: its hidden values stand as keyed ids, and the helper returns the row's own entries
+   * with it. Each tool writes a row (or a preview of it) through the round's recorder with those entries, so its ids
+   * are carried: the model reads the id, never the value, and an answer naming it decodes. A row with no entries (kept
+   * by an older helper) goes as fresh text. */
+  describe("a stored row", () => {
+    // An id made under another key: carried only because the row holds its entry.
+    const otherKey = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
+    const id = keyedId(otherKey, "CODE", "482193", bundledEngine().config.id) as string;
+    const entry = { kind: "CODE", id, value: "482193" };
+    const at = now - day;
+    const stored = (agent: string, values = [entry]) => memory.rows.push(memoryRow("what was it?", agent, at, "stored", values));
+
+    test(`${config.memoryReadTool} carries the row's own ids and sends no value`, async () => {
+      stored(`Your code is [CODE_${id}].`);
+      const output = String(await run(config.memoryReadTool, { timestamp: at }));
+      expect(output).toContain(`Your code is [CODE_${id}].`);
+      expect(output).not.toContain("482193");
+      expect(modelLoop.restoredReply(`It was [CODE_${id}].`)).toBe("It was 482193.");
+    });
+
+    test(`${config.memoryReadTool} sends a row with no entries as fresh text: a value in it is hidden, an id is a literal`, async () => {
+      memory.rows.push(memoryRow("Your verification code is 482193.", `It is [CODE_${id}].`, at, "plain"));
+      const output = String(await run(config.memoryReadTool, { timestamp: at }));
+      expect(output).toContain("[USER]: Your verification code is [CODE_");
+      expect(output).not.toContain("482193");
+      expect(output).not.toContain(`[CODE_${id}]`);
+      expect(output).toMatch(/It is \[TEXT_[0-9a-z]+\]\./);
+    });
+
+    test(`${config.memorySearchTool}'s listing carries a row's own ids in its preview`, async () => {
+      stored(`Your code is [CODE_${id}].`);
+      const { results } = (await run(config.memorySearchTool, {})) as { results: string };
+      expect(results).toContain(`Your code is [CODE_${id}].`);
+      expect(results).not.toContain("482193");
+      expect(modelLoop.restoredReply(results)).toContain("Your code is 482193.");
+    });
+
+    test(`${config.memorySearchTool}'s listing cuts a long row with entries only outside its ids`, async () => {
+      const lead = "x".repeat(config.memorySearchPreviewLength - "[USER]: what was it?\n\n[AGENT]: ".length - 4);
+      stored(`${lead} [CODE_${id}] and more after it.`);
+      const { results } = (await run(config.memorySearchTool, {})) as { results: string };
+      expect(results).not.toContain("482193");
+      expect(results).not.toMatch(/\[CODE_(?![0-9a-z]{10}\])/);
+      expect(results).toContain(config.memorySearchExcerptMarks.ellipsis);
+    });
+
+    /** A restored call also searches the ids its model-form query holds (the memory helper ORs them into its words),
+     * so a row keeping the value as its id is found; a call with nothing restored, and a listing, send none. */
+    test(`${config.memorySearchTool} searches the restored query and the ids of its model form`, async () => {
+      stored(`Your code is [CODE_${id}].`);
+      memory.rows.push(memoryRow("my code is 482193", "noted", at - minute, "plain"));
+      const recorder = testRecorder();
+      const answer = await tools.run(config.memorySearchTool, { query: "482193" }, recorder, { query: `[CODE_${id.toUpperCase()}] [CODE_${id}]` });
+      expect(memory.searches.at(-1)).toMatchObject({ query: "482193", ids: [id] });
+      expect((JSON.parse(roundOutput(answer, recorder)) as { totalItems: number }).totalItems).toBe(2);
+      await tools.run(config.memorySearchTool, { query: "482193" }, testRecorder());
+      expect(memory.searches.at(-1)?.query).toBe("482193");
+      expect(memory.searches.at(-1)?.ids).toBeUndefined();
+      await tools.run(config.memorySearchTool, {}, testRecorder(), { query: `[CODE_${id}]` });
+      expect(memory.searches.at(-1)?.ids).toBeUndefined();
+    });
+
+    test(`${config.memorySearchTool}'s match carries a row's own ids in its snippet`, async () => {
+      stored(`Your code is [CODE_${id}].`);
+      const search = memory.search.bind(memory);
+      memory.search = async (asked) => (await search(asked)).map((hit) => ({ ...hit, snippet: hit.content.replace("code", "\u0001code\u0002") }));
+      const { results } = (await run(config.memorySearchTool, { query: "code" })) as { results: string };
+      expect(results).toContain(`Your code is [CODE_${id}].`);
+      expect(results).not.toContain("482193");
+      expect(modelLoop.restoredReply(results)).toContain("Your code is 482193.");
     });
   });
 });

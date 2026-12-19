@@ -614,7 +614,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "other_finish", terminal: true, run: async () => { delivered.push("wrong"); return "wrong"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text", stored: { text: "final text", values: [] } });
     expect(delivered).toEqual(["delivered"]);
     expect(completions.requests).toHaveLength(1);
   });
@@ -633,7 +633,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "other_finish", terminal: true, run: async () => { delivered.push("wrong"); return "wrong"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text", stored: { text: "final text", values: [] } });
     expect(delivered).toEqual(["looked up", "delivered"]);
     expect(completions.requests).toHaveLength(2);
   });
@@ -652,7 +652,7 @@ describe("registered terminal behavior", () => {
       { name: "custom_finish", terminal: true, check: () => { delivered.push("checked"); }, run: async () => { delivered.push("delivered"); return "final text"; } },
       { name: "later", terminal: false, run: async () => { delivered.push("later"); return "later"; } },
     ]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text" });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "custom_finish", text: "final text", stored: { text: "final text", values: [] } });
     expect(delivered).toEqual(["checked", "looked up", "later", "delivered"]);
     expect(completions.requests).toHaveLength(2);
   });
@@ -666,7 +666,7 @@ describe("registered terminal behavior", () => {
       shown.push(args.text);
       return args.text;
     } }]);
-    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "show_text", text: "A response." });
+    expect(await DesktopAgent.run(request, null, false, "", "", noPersonalization, registry, client, account, Fixtures.userID, chatLoop(), () => {})).toEqual({ tool: "show_text", text: "A response.", stored: { text: "A response.", values: [] } });
     expect(shown).toEqual(["A response."]);
     expect(completions.body(0).available_tools).toEqual([]);
   });

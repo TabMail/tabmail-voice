@@ -8,7 +8,9 @@ import { HelperError } from "../../src/main/native/helperClient.js";
 /**
  * Memory held in a list, as the memory helper keeps it: a search finds the rows whose content holds
  * every word of the query, the newest first (an empty query lists them all so), from `from` to `to`
- * when given (either may be empty, unbounded on that side), each cut to `previewChars` when asked; a read gives those
+ * when given (either may be empty, unbounded on that side), each cut to `previewChars` when asked; with a query, a
+ * row that holds one of `ids` as a whole word is found too; a row's `privacyValues` come back with it (a preview keeps
+ * only the entries whose id it still shows); a read gives those
  * within the tolerance, the oldest first; a row's size is its content's length, and a limit removes
  * the oldest first. Its failures are `MemoryHelper`'s: a search its full-text query syntax can't take
  * (`re: invoice`, `50%`, `(x`, `x AND`) is refused with a `MemoryError` quoting the query, as SQLite's
@@ -40,15 +42,17 @@ export class FakeMemory implements AgentMemory {
     this.searches.push(search);
     if (/[%():]/.test(search.query) || /(^|\s)(AND|OR|NOT|NEAR)(\s|$)/.test(search.query)) throw new MemoryError("memorySearch", `fts5: syntax error near "${search.query}"`);
     const words = search.query.toLowerCase().split(/\s+/).filter((word) => word !== "");
+    const ids = words.length === 0 ? [] : (search.ids ?? []);
+    const holdsId = (content: string) => ids.some((id) => new RegExp(`(^|[^0-9A-Za-z])${id}([^0-9A-Za-z]|$)`, "i").test(content));
     const from = search.from === "" ? -Infinity : Date.parse(search.from);
     const to = search.to === "" ? Infinity : Date.parse(search.to);
     return this.rows
-      .filter((row) => words.every((word) => row.content.toLowerCase().includes(word)))
+      .filter((row) => words.every((word) => row.content.toLowerCase().includes(word)) || holdsId(row.content))
       .filter((row) => row.dateMs >= from && row.dateMs <= to)
       .sort((a, b) => b.dateMs - a.dateMs)
       .slice(0, search.limit)
       .map(hit)
-      .map((found) => (search.previewChars === undefined ? found : { ...found, content: found.content.slice(0, search.previewChars) }));
+      .map((found) => (search.previewChars === undefined ? found : preview(found, search.previewChars)));
   }
 
   async read(timestampMs: number, toleranceMs: number): Promise<MemoryHit[]> {
@@ -105,5 +109,13 @@ export class FakeMemory implements AgentMemory {
 }
 
 function hit(row: MemoryRow): MemoryHit {
-  return { memId: row.memId, content: row.content, snippet: null, dateMs: row.dateMs };
+  const found: MemoryHit = { memId: row.memId, content: row.content, snippet: null, dateMs: row.dateMs };
+  return row.privacyValues === undefined ? found : { ...found, privacyValues: row.privacyValues };
+}
+
+function preview(found: MemoryHit, previewChars: number): MemoryHit {
+  const content = found.content.slice(0, previewChars);
+  const kept = (found.privacyValues ?? []).filter((entry) => content.toLowerCase().includes(entry.id.toLowerCase()));
+  const { privacyValues: _all, ...rest } = found;
+  return kept.length > 0 ? { ...rest, content, privacyValues: kept } : { ...rest, content };
 }

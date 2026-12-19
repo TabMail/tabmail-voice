@@ -21,6 +21,7 @@ import type { PrivacyOffsetMap } from "./module/privacyFilter/offsetMap.js";
 import { partStrings } from "./module/privacyFilter/parts.js";
 import type { CompletionsMessage, ToolCall } from "../backend/completions.js";
 import { caretMarker, screenMarkerOffsets } from "../dictation/screenContext.js";
+import type { PrivacyValue, StoredText } from "./storedText.js";
 
 export { PrivacyFilterError };
 
@@ -279,6 +280,19 @@ export class PrivacyToolLoop {
    * Throws `unresolvedAnswer` when it holds a placeholder the chain did not carry. */
   restoredReply(text: string): string {
     return this.scope.engine.restore.restoreText(text, this.carried);
+  }
+
+  /** The chain's text answer in the form stored (privacyLoop.js `restored`'s `assistant_encoded`): its ids in place
+   * (the same end trim as `restoredReply`), with the entries of every carried id standing in it. `restoredReply` has
+   * checked it. */
+  encodedReply(text: string): StoredText {
+    return this.scope.engine.restore.encode(text, this.carried) as StoredText;
+  }
+
+  /** The entries the chain's context holds for the ids standing in `texts` (privacyLoop.js `values`): what is stored
+   * beside a tool's model-form argument, whose ids may be in no answer. */
+  values(texts: readonly string[]): PrivacyValue[] {
+    return this.scope.engine.contextValues(texts, this.context) as PrivacyValue[];
   }
 
   /** A text shown from the stream (a server tool's label) restored, or null when it holds an unresolved match: it is

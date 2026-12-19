@@ -5,8 +5,8 @@
 // privacyFilterVectors.test.js - the shared privacy filter vectors, run against Voice's copy of the filter module.
 // Thunderbird's test/privacyFilterVectors.test.js with its imports pointed at the copy, and without its HTML section,
 // which runs Thunderbird's own HTML converter. It stays JavaScript so it diffs line for line against that file. The
-// vectors and the config are byte-identical copies of iOS main's; their hashes are written here because the public CI
-// has no iOS checkout. A changed copy fails here first: copy the module, the config and the vectors again together.
+// vectors and the config are byte-identical copies of Thunderbird's (the files every app shares); their hashes are
+// written here so a changed copy fails here first: copy the module, the config and the vectors again together.
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -34,9 +34,9 @@ import { PrivacyToolRound } from "../../../src/core/privacyFilter/module/privacy
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = path.join(HERE, "../../../src/core/privacyFilter/module/privacyFilter/privacy-filter-config.json");
 const VECTORS_PATH = path.join(HERE, "../../fixtures/privacy-filter-vectors.json");
-// The iOS keyed-ids branch's files at the time of the copy. A changed copy fails here first: update both files from iOS together.
-const CONFIG_SHA256 = "0ac2b6d4190e28663e21d419ecebc2f0185ad7b44c3de2f59271a16a3db95582";
-const VECTORS_SHA256 = "1db5d9a6ed31fd3ba830424e7ec13da5ea3eab38973b6cf5fcf2a919be8eae0a";
+// Thunderbird main's files at the time of the copy (3eea39c2). A changed copy fails here first: update both together.
+const CONFIG_SHA256 = "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c";
+const VECTORS_SHA256 = "31eefd109b49383bdfb175a4918008832c6cca9218f31b7d8e134f5010ac14b2";
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));

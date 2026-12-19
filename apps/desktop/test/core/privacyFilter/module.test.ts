@@ -13,7 +13,7 @@ import vitestConfig from "../../../vitest.config.mts";
 
 /**
  * src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter
- * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at f87c928d),
+ * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at 3eea39c2),
  * in the same relative layout. Voice never edits it: a change is made in the add-on first and copied
  * again with these hashes. The public CI has no Thunderbird checkout, so the hashes are written here.
  */
@@ -42,13 +42,13 @@ const COPIED: [file: string, sha256: string][] = [
   ["privacyFilter/parts.js", "64dd681e31ba68ba611bee5897327dd7cabbd0d1838a3f9073aa2c46cc0f3524"],
   ["privacyFilter/passwordDetector.js", "1a5812cc3205da81da8a6e79af09fe1aaecc8dadd8ba671e4899d7f4978284f1"],
   ["privacyFilter/placeholder.js", "f5e6b887688e04f7bf1df7901341461de43870108422855bc5827139d22d28ff"],
-  ["privacyFilter/privacy-filter-config.json", "0ac2b6d4190e28663e21d419ecebc2f0185ad7b44c3de2f59271a16a3db95582"],
+  ["privacyFilter/privacy-filter-config.json", "30960a81a5c33f64dcd4b6f069d7aed6e41de103607fa3a6992eb6b6e7e5c99c"],
   ["privacyFilter/readingView.js", "1f0815adbc6adb9b2a57062b14b0105fa99ce4a5001716b98e7916086ad9c22e"],
   ["privacyFilter/requestFilter.js", "31c691e9d96b372319ff738c99fe3cd72da24610571229e424ef7208b0e81822"],
   ["privacyFilter/restore.js", "778b0dc6d63911d73020286e704ed1cebbcc97db1765cfef24e95ca604078456"],
   ["privacyFilter/site.js", "bd2e12c6e3b98d3524e5c9f8d6f4652e67ce1c1a819179cdd143243a95a47749"],
   ["privacyFilter/textDeletion.js", "79c9abe0b664d030c8cfb9a4f1c56b27e4e27a37aa2386b743c39efbc8faad63"],
-  ["privacyFilter/toolCall.js", "9542bdb49d0e8111dda75c1a50e18f15ff37c4ce5d33287af65546dd3aa93f29"],
+  ["privacyFilter/toolCall.js", "cac5d9d01aef9aea39e7b6a8b71f11dbd4353c18fac68f0cb41321e977a3b17e"],
   ["privacyFilter/toolRound.js", "8c51d4f7285c258d2d67569109571aad72e4e5b70488a45f59ea217d24e1c01e"],
   ["privacyFilter/urlParts.js", "0552d698e4e901c1d247c1f6d57dca7520d94879557a4fd815f28f1bac973bc7"],
 ];

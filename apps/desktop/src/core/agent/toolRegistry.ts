@@ -24,6 +24,9 @@ export interface RegisteredTool {
   /** Throws when a terminal call can't complete (no text to paste): checked before the call is held
    * and the round's other calls run. */
   readonly check?: (call: ToolCall) => void;
+  /** A writing tool's argument holding the text it writes, which memory keeps in the form the model wrote it (its ids
+   * in place, with their entries). Absent: memory keeps the tool's result as fresh text. */
+  readonly writtenArgument?: string;
   /** Absent for tools the backend executes itself. `recorder` is the round's privacy recorder: a tool that sends a
    * cut of a longer text records it there and writes the handle it gets in the text's place. */
   readonly run?: (call: ToolCall, round: number, recorder: PrivacyToolRound) => Promise<string>;

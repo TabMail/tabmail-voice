@@ -11,12 +11,13 @@ import { DesktopAgent, type Personalization } from "../agent/requests.js";
 import { EmailClient } from "../agent/connectors/thunderbird/emailClient.js";
 import { isJSONObject, parsedJSON, type ConnectorTool, type ToolQuestion, type ToolSettings } from "../agent/connectors/contract.js";
 import type { ThunderbirdRelay } from "../agent/connectors/thunderbird/relay.js";
-import { AgentError, type AgentToolID, agentTools, screenHiddenNote } from "../agent/tools.js";
+import { AgentError, type AgentToolID, agentTools, screenHiddenNote, writtenTextArgument } from "../agent/tools.js";
 import { type AudioCapture, AudioRecorder, type RecordedChunk, recordingDuration } from "../audio/recorder.js";
 import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
-import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PrivacyToolRound } from "../privacyFilter/loop.js";
+import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PreparedToolCall, type PrivacyToolRound } from "../privacyFilter/loop.js";
+import type { PrivacyValue } from "../privacyFilter/storedText.js";
 import { PrivacyExchange, type PrivacyEngine, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
 import type { PrivacyKeys } from "../privacyFilter/privacyKey.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
@@ -984,12 +985,13 @@ export class DictationController extends Observable {
         const whole = this.screenRead && this.windowScreen ? [scanText(this.windowScreen)] : [];
         // The screen the agent is sent leaves out the text near where the helper cut the read short (ADR-DESK-008,
         // `DesktopAgent.withoutCutEdges`).
-        const { tool, text } = await DesktopAgent.run(
+        const { tool, stored } = await DesktopAgent.run(
           transcript, context, screenHidden, conversation, settings.userName, personalization, registry,
           client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
         );
         if (!isCurrent()) return;
-        if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), settings.memorySizeLimit);
+        // Memory keeps what the agent wrote in its stored form, never the delivered text (every value restored).
+        if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(stored.text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), stored.values, settings.memorySizeLimit);
       }
       if (this.generation !== generation) return;
       this.teardown();
@@ -1287,7 +1289,7 @@ export class DictationController extends Observable {
       ...(windowRead !== null && context !== null ? [{ name: config.screenReadTool, terminal: false, bubble: screenReadBubble, progressLabel: config.screenReadProgressLabel, run: (_call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runScreenRead(windowRead, recorder, privacy) }] : []),
       ...offered.map((name) => {
         const definition = agentTools[name];
-        return { name, terminal: definition.terminal, bubble: name, chatCaption: definition.chatCaption, response: definition.response, advertise: !definition.response,
+        return { name, terminal: definition.terminal, bubble: name, chatCaption: definition.chatCaption, response: definition.response, advertise: !definition.response, writtenArgument: writtenTextArgument,
           check: (call: ToolCall) => void definition.text(parsedJSON(call.function.arguments), context),
           run: async (call: ToolCall) => {
             const text = definition.text(parsedJSON(call.function.arguments), context);
@@ -1399,7 +1401,8 @@ export class DictationController extends Observable {
       return "Error: the arguments were not a JSON object.";
     }
     log.debug(`DictationController: running ${call.function.name}`);
-    return memoryTools.run(call.function.name, args, recorder);
+    // The call as the loop prepared it: its model-form arguments when the privacy filter restored it.
+    return memoryTools.run(call.function.name, args, recorder, (call as PreparedToolCall).forwardedArguments);
   }
 
   /** Runs `screen_read`: waits for the whole window as agent mode waits for the screen
@@ -1435,10 +1438,10 @@ export class DictationController extends Observable {
     return new KBTools(this.deps.prompts, this.dictationKBCapture).run(call.function.name, args);
   }
 
-  /** Keeps an agent-mode request and what came of it (`agent`) in memory, within `maxBytes`, the size
-   * limit at key-down. Best effort: nothing waits for it, and a failure is only logged. */
-  private remember(request: string, agent: string, maxBytes: number): void {
-    const row = memoryRow(request, agent, Date.now(), globalThis.crypto.randomUUID());
+  /** Keeps an agent-mode request and what came of it (`agent`, stored AI text with the entries `values`) in memory,
+   * within `maxBytes`, the size limit at key-down. Best effort: nothing waits for it, and a failure is only logged. */
+  private remember(request: string, agent: string, values: readonly PrivacyValue[], maxBytes: number): void {
+    const row = memoryRow(request, agent, Date.now(), globalThis.crypto.randomUUID(), values);
     this.deps.memory.index([row], maxBytes).catch((error: unknown) => log.error(`DictationController: memory not kept: ${errorName(error)}`));
   }
 

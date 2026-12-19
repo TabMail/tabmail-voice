@@ -8,8 +8,12 @@
  * look back at it (`memory_search`, `memory_read`), and listed in Settings (ADR-DESK-061). Kept and
  * searched by Thunderbird's own search helper, in rows shaped as Thunderbird's add-on writes them:
  * one per exchange, `[USER]: …` then `[AGENT]: …`. Plain dictation is never kept, nor the screen,
- * the selection being edited, the tools' calls and results, or audio.
+ * the selection being edited, the tools' calls and results, or audio. What the agent did is stored AI text: kept
+ * encoded, each hidden value as its keyed id, with the entries of those ids (`privacyValues`), which the helper keeps
+ * beside the row and returns with it (`storedText.ts`).
  */
+
+import type { PrivacyValue } from "../privacyFilter/storedText.js";
 
 /** One exchange as the helper stores it (Thunderbird's chat memory row). */
 export interface MemoryRow {
@@ -19,6 +23,8 @@ export interface MemoryRow {
   sessionId: string;
   turnIndex: number;
   dateMs: number;
+  /** The entries of the ids in `content`; absent when it has none. */
+  privacyValues?: PrivacyValue[];
 }
 
 /** An exchange the helper found or read back. */
@@ -28,6 +34,9 @@ export interface MemoryHit {
   /** The words around the match, for a search; empty or absent otherwise. */
   snippet?: string | null;
   dateMs: number;
+  /** The row's entries, as the helper keeps them (only those of the ids a `previewChars` cut still shows); absent or
+   * empty when it has none (a row an older helper kept). */
+  privacyValues?: PrivacyValue[];
 }
 
 export interface MemoryStats {
@@ -47,7 +56,8 @@ export interface MemoryTrim {
 /** A search: `query` empty lists the newest first; `from` and `to` are ISO dates, both empty for
  * any date; `previewChars`, the most of each exchange's content the reply carries (whole without it);
  * `marks`, a snippet's matches marked with U+0001 and U+0002, which the privacy filter removes, in place
- * of brackets (`memorySearchExcerptMarks`). */
+ * of brackets (`memorySearchExcerptMarks`); `ids`, the keyed ids a user's search may stand under in stored text
+ * (`searchIds`), which the helper ORs into its keyword search (it ignores them for an empty query). */
 export interface MemorySearch {
   query: string;
   from: string;
@@ -55,6 +65,7 @@ export interface MemorySearch {
   limit: number;
   previewChars?: number;
   marks?: boolean;
+  ids?: readonly string[];
 }
 
 /**
@@ -108,8 +119,9 @@ export function agentPart(text: string, caption: string | null, appName: string 
 }
 
 /** The row for one agent-mode request: what the user asked (`request`, as transcribed) and what the
- * agent did (`agent`, from `agentPart`), at `dateMs`, under `memID` (unique). */
-export function memoryRow(request: string, agent: string, dateMs: number, memID: string): MemoryRow {
+ * agent did (`agent`, from `agentPart`, in its stored form), at `dateMs`, under `memID` (unique), with the entries
+ * of the ids in `agent` (`values`). */
+export function memoryRow(request: string, agent: string, dateMs: number, memID: string, values: readonly PrivacyValue[] = []): MemoryRow {
   return {
     memId: `turn:${memID}`,
     role: "session",
@@ -117,6 +129,7 @@ export function memoryRow(request: string, agent: string, dateMs: number, memID:
     sessionId: memorySessionID,
     turnIndex: 0,
     dateMs,
+    ...(values.length > 0 ? { privacyValues: [...values] } : {}),
   };
 }
 

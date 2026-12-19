@@ -12,6 +12,9 @@ import { MemoryError, type MemoryHit, type MemoryStats, memoryRow } from "../../
 import { HelperError } from "../../../src/main/native/helperClient.js";
 import { FakeMemory } from "../../support/fakeMemory.js";
 
+/** No key: a search runs on its words alone. */
+const noIds = (): string[] => [];
+
 const MB = 1_024 * 1_024;
 const GB = 1_024 * MB;
 const day = 24 * 60 * 60 * 1_000;
@@ -36,7 +39,7 @@ describe("MemoryPage", () => {
         return true;
       },
     };
-    page = new MemoryPage(memory, () => exists, settings);
+    page = new MemoryPage(memory, () => exists, settings, noIds);
     for (let i = 0; i < 3; i += 1) memory.rows.push(memoryRow(`request ${i}`, `reply ${i}`, now - (3 - i) * day, String(i)));
   });
 
@@ -69,6 +72,31 @@ describe("MemoryPage", () => {
     expect(page.state.entries.map((entry) => entry.memId)).toEqual(["turn:1"]);
     await page.load();
     expect(memory.searches.map((search) => search.query)).toEqual(["request 1", "request 1"]);
+  });
+
+  /** An exchange is stored AI text: the list shows it decoded from the row's own entries, and a search of a value also
+   * searches its ids, so it finds the exchanges that keep the value as an id. */
+  test("shows each exchange decoded, and searches a value's ids too", async () => {
+    const values = [{ kind: "CODE", id: "a1b2c3d4e5", value: "482193" }];
+    memory.rows.push(memoryRow("what was it?", "It is [CODE_a1b2c3d4e5].", now, "coded", values));
+    const asked: string[] = [];
+    page = new MemoryPage(memory, () => exists, settings, (query) => { asked.push(query); return query === "482193" ? ["a1b2c3d4e5"] : []; });
+    await page.load("482193");
+    expect(asked).toEqual(["482193"]);
+    expect(memory.searches.at(-1)?.ids).toEqual(["a1b2c3d4e5"]);
+    expect(page.state.entries).toEqual([{ memId: "turn:coded", dateMs: now, content: "[USER]: what was it?\n\n[AGENT]: It is 482193." }]);
+    await page.load("");
+    expect(asked).toEqual(["482193"]);
+    expect(memory.searches.at(-1)?.ids).toBeUndefined();
+    expect(page.state.entries[0]?.content).toBe("[USER]: what was it?\n\n[AGENT]: It is 482193.");
+  });
+
+  test("a search whose ids can't be made empties only the list", async () => {
+    const error = vi.spyOn(log, "error").mockImplementation(() => {});
+    page = new MemoryPage(memory, () => exists, settings, () => { throw new Error("keyring"); });
+    await page.load("request");
+    expect(page.state).toMatchObject({ entries: [], searchFailed: "failed", unavailable: false, usage: { docs: 3 } });
+    error.mockRestore();
   });
 
   /** Before anything was kept there is nothing to read, and starting the helper for it would
@@ -141,7 +169,7 @@ describe("MemoryPage", () => {
     const answers: Array<(hits: MemoryHit[]) => void> = [];
     memory.stats = async (): Promise<MemoryStats> => ({ docs: 1, usedBytes: 1 });
     memory.search = () => new Promise<MemoryHit[]>((resolve) => answers.push(resolve));
-    page = new MemoryPage(memory, () => true, settings);
+    page = new MemoryPage(memory, () => true, settings, noIds);
     const first = page.load("old");
     const second = page.load("new");
     await vi.waitFor(() => expect(answers).toHaveLength(2));
@@ -227,7 +255,7 @@ describe("MemoryPage", () => {
       }
       const app = new AppSettings(new UnwritableStore({ memorySizeLimit: config.memorySizeLimitDefault }), () => true);
       const smaller = config.memorySizeLimitChoices[0] ?? 0;
-      page = new MemoryPage(memory, () => true, app);
+      page = new MemoryPage(memory, () => true, app, noIds);
       const trim = vi.spyOn(memory, "trim");
 
       await expect(page.setSizeLimit(smaller)).rejects.toThrow("That size limit couldn't be saved. Try again.");

@@ -7,13 +7,14 @@ import { errorName, log } from "../log.js";
 import { type MemoryHit, type AgentMemory, MemoryError, memoryDate } from "./store.js";
 import { LocalDateTime } from "../util/localDateTime.js";
 import type { PrivacyToolRound } from "../privacyFilter/loop.js";
+import { modelFormIds, storedPiece } from "../privacyFilter/storedText.js";
 
 /**
  * The agent loop's memory tools, run on this computer: `memory_search` finds past exchanges, and
  * `memory_read` reads those around one it found (ADR-DESK-061). A port of Thunderbird's tools of the
  * same names: the same arguments, paging, result text and errors (with no query it lists the most
  * recent exchanges, as Thunderbird will once its own change lands), and, as there, each result is the
- * JSON of what the tool answers. One instance serves one request, so a search's pages last as long as
+ * JSON of what the tool answers, or its text when it answers text. One instance serves one request, so a search's pages last as long as
  * the request (Thunderbird resets them each turn).
  */
 export class MemoryTools {
@@ -26,18 +27,26 @@ export class MemoryTools {
   constructor(private readonly store: AgentMemory) {}
 
   /** Runs the tool `name` with `args` (the call's parsed arguments), and returns what the model reads; a search's
-   * previews are recorded on `recorder`, the round's privacy recorder. */
-  async run(name: string, args: Record<string, unknown>, recorder: PrivacyToolRound): Promise<string> {
-    const result = name === config.memorySearchTool ? await this.search(args, recorder) : await this.read(args);
-    return JSON.stringify(result);
+   * previews and the exchanges read are recorded on `recorder`, the round's privacy recorder. An exchange is stored AI
+   * text: it goes with its row's own entries, so its ids are carried (a row an older helper kept has none).
+   * `forwarded` holds the call's model-form arguments when the privacy filter restored it: a search also searches the
+   * ids its model-form query holds. */
+  async run(name: string, args: Record<string, unknown>, recorder: PrivacyToolRound, forwarded?: Record<string, unknown>): Promise<string> {
+    const result = name === config.memorySearchTool ? await this.search(args, recorder, forwarded) : await this.read(args, recorder);
+    // A text answer (the exchanges read) goes as text, as Thunderbird's tool answers it, so a row recorded in it sits in
+    // text the filter reads as such, never in an escaped JSON string.
+    return typeof result === "string" ? result : JSON.stringify(result);
   }
 
-  private async search(args: Record<string, unknown>, recorder: PrivacyToolRound): Promise<unknown> {
+  private async search(args: Record<string, unknown>, recorder: PrivacyToolRound, forwarded?: Record<string, unknown>): Promise<unknown> {
     // No query lists the most recent exchanges, newest first ("what have we discussed").
     const query = typeof args.query === "string" ? args.query.trim() : "";
     const fromText = typeof args.from_date === "string" ? args.from_date : "";
     const toText = typeof args.to_date === "string" ? args.to_date : "";
-    const key = JSON.stringify({ query, from_date: fromText, to_date: toText });
+    // The query is searched restored; the ids its model form holds are searched too, as Thunderbird's tool does: an
+    // exchange keeps a hidden value as its id, or plain where the user said it.
+    const ids = typeof forwarded?.query === "string" ? modelFormIds(forwarded.query) : [];
+    const key = JSON.stringify({ query, from_date: fromText, to_date: toText, ids });
     let search = this.searches.get(key);
     if (search === undefined) {
       const from = isoDate(fromText, false);
@@ -50,7 +59,7 @@ export class MemoryTools {
         const limit = config.memorySearchMaxResults;
         let hits: MemoryHit[];
         try {
-          hits = (await this.store.search({ query, from, to, limit, marks: true })).slice(0, limit);
+          hits = (await this.store.search({ query, from, to, limit, marks: true, ...(ids.length > 0 ? { ids } : {}) })).slice(0, limit);
         } catch (error) {
           return searchFailed(error);
         }
@@ -108,7 +117,7 @@ export class MemoryTools {
     log.debug(`MemoryTools: ${config.memorySearchTool} listed ${search.hits.length}`);
   }
 
-  private async read(args: Record<string, unknown>): Promise<unknown> {
+  private async read(args: Record<string, unknown>, recorder: PrivacyToolRound): Promise<unknown> {
     // Text counts too: a listed timestamp that looks like a card number reaches the model as a placeholder, and the
     // model's call gets its digits back as a string (as iOS's MemoryReadTool reads it).
     const timestamp = positive(args.timestamp);
@@ -132,7 +141,7 @@ export class MemoryTools {
     log.debug(`MemoryTools: ${config.memoryReadTool} read ${hits.length}`);
     if (hits.length === 0) return "No conversation found around this timestamp.";
     return centred(hits, timestamp, maxTurns)
-      .map((hit) => `--- Conversation from ${memoryDate(hit.dateMs)} ---\n${hit.content || "(empty)"}`)
+      .map((hit) => `--- Conversation from ${memoryDate(hit.dateMs)} ---\n${hit.content ? storedPiece(recorder, hit.content, hit.privacyValues ?? []) : "(empty)"}`)
       .join("\n\n");
   }
 }
@@ -194,10 +203,15 @@ function positive(value: unknown): number | null {
  * exchange and no value is cut in two (privacy filter, clipped text): the memory helper's snippet, as an excerpt whose
  * source is the exchange (aligned with it, or withheld when it can't be), or, for a hit with none (a listing, or an
  * empty snippet), the exchange's start cut at `memorySearchPreviewLength`. An exchange longer than the filter reads
- * as an excerpt's source is shown as withheld. */
+ * as an excerpt's source is shown as withheld. An exchange with entries is stored AI text, which a cut cannot carry:
+ * its start goes as an excerpt of it, with the row's entries, as Thunderbird's tool sends the helper's cut. */
 function preview(hit: MemoryHit, recorder: PrivacyToolRound): string {
   const sources = recorder.config.toolSources;
+  const values = hit.privacyValues ?? [];
   if (hit.content.length > sources.excerptSourceMaximumUnits) return sources.notes.excerptWithheld;
-  if (hit.snippet) return recorder.excerpt(hit.snippet, [hit.content], config.memorySearchExcerptMarks, sources.notes.excerptWithheld);
-  return recorder.cut(hit.content, config.memorySearchPreviewLength);
+  if (hit.snippet) return recorder.excerpt(hit.snippet, [hit.content], config.memorySearchExcerptMarks, sources.notes.excerptWithheld, values);
+  if (values.length === 0) return recorder.cut(hit.content, config.memorySearchPreviewLength);
+  const start = Array.from(hit.content);
+  const excerpt = start.length > config.memorySearchPreviewLength ? start.slice(0, config.memorySearchPreviewLength).join("") + config.memorySearchExcerptMarks.ellipsis : hit.content;
+  return recorder.excerpt(excerpt, [hit.content], config.memorySearchExcerptMarks, sources.notes.excerptWithheld, values);
 }

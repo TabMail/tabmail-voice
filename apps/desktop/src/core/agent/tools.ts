@@ -240,9 +240,13 @@ export const agentTools: Record<AgentToolID, AgentTool> = {
   answer: AnswerTool,
 };
 
+/** The argument every writing tool takes its text from (`outputText`). */
+export const writtenTextArgument = "text";
+
 /** Output tools accept one nonempty text argument before delivery. */
 function outputText(args: unknown): string {
-  const text = args !== null && typeof args === "object" && "text" in args && typeof args.text === "string" ? trimWhitespace(args.text) : "";
+  const value = args !== null && typeof args === "object" ? (args as Record<string, unknown>)[writtenTextArgument] : undefined;
+  const text = typeof value === "string" ? trimWhitespace(value) : "";
   if (text === "") throw new AgentError("noText");
   return text;
 }

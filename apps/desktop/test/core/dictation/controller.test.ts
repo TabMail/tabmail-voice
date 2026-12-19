@@ -3813,7 +3813,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         const searched = JSON.parse(toolResults(1)[0] ?? "{}") as Record<string, unknown>;
         expect(searched).toMatchObject({ totalItems: 1 });
         expect(searched.results).toContain("launch budget");
-        expect(JSON.parse(toolResults(2).at(-1) ?? "null")).toContain(earlier.content);
+        expect(toolResults(2).at(-1)).toContain(earlier.content);
         expect(await eventually(() => memory.rows.length === 2)).toBe(true);
         expect(memory.rows.find((row) => row.memId !== earlier.memId)?.content).toBe(
           `[USER]: reuse my earlier launch budget\n\n[AGENT]: ${tool === "edit" ? "Replaced the selection" : "Pasted at the cursor"} in Example Notes:\nThe launch budget is 500.`,
@@ -3827,6 +3827,42 @@ describe("DictationController", { timeout: 20_000 }, () => {
         controller.closeChat();
         expect(await eventually(() => memory.rows.length === 1)).toBe(true);
         expect(keptContent()).toEqual(["[USER]: what does this error mean\n\n[AGENT]: It means the function is not defined yet."]);
+      });
+
+      /** What the agent did is stored AI text: kept as the model wrote it, a hidden value as its id, with the value's
+       * entry beside it, never the delivered text with the value restored. */
+      test.each<[string, "compose" | "reply", string]>([
+        ["a writing tool's text", "compose", "Pasted at the cursor in Example Notes:\n"],
+        ["a reply", "reply", ""],
+      ])("keeps a hidden value in %s as its id, with its entry", async (_name, ending, where) => {
+        const tag = `[CODE_${keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id)}]`;
+        transcription.enqueue(200, { text: "Your verification code is 482193" });
+        completions.enqueue(200, ending === "compose" ? writes("compose", `Code: ${tag}`) : reply(`Code: ${tag}`));
+        const { controller, pastes } = await carryOut(selectionScreen(""));
+        controller.closeChat();
+        if (ending === "compose") expect(pastes).toEqual(["Code: 482193"]);
+        expect(await eventually(() => memory.rows.length === 1)).toBe(true);
+        const [row] = memory.rows;
+        expect(row?.content).toBe(`[USER]: Your verification code is 482193\n\n[AGENT]: ${where}Code: ${tag}`);
+        expect(row?.privacyValues).toEqual([{ kind: "CODE", id: tag.slice(6, -1), value: "482193" }]);
+      });
+
+      /** The model searches a value it reads hidden: the search runs on the restored value and on the id its query
+       * holds, so it finds an exchange that keeps the value as its id. */
+      test("memory_search finds an exchange that keeps a searched value as its id", async () => {
+        const id = keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id) as string;
+        const at = Date.now() - 24 * 60 * 60 * 1_000;
+        memory.rows.push(memoryRow("what was the code?", `It was [CODE_${id}].`, at, "coded", [{ kind: "CODE", id, value: "482193" }]));
+        transcription.enqueue(200, { text: "Your verification code is 482193, when did I last use it" });
+        completions.enqueue(200, Fixtures.toolCalls([{ id: "search", name: "memory_search", arguments: JSON.stringify({ query: `[CODE_${id}]` }) }]));
+        completions.enqueue(200, reply("Yesterday."));
+        const { controller } = await carryOut(selectionScreen(""));
+        controller.closeChat();
+        expect(memory.searches[0]).toMatchObject({ query: "482193", ids: [id] });
+        const told = (completions.body(1).conversation_state as { harmony_messages: { role: string; content: string }[] }).harmony_messages.filter((m) => m.role === "tool").map((m) => m.content);
+        expect(JSON.parse(told[0] ?? "{}")).toMatchObject({ totalItems: 1 });
+        expect(told[0]).toContain(`It was [CODE_${id}].`);
+        expect(completions.requests[1]?.body).not.toContain("482193");
       });
 
       test("keeps two requests as two rows", async () => {
@@ -5676,7 +5712,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(searched).toMatchObject({ page: 1, totalPages: 1, totalItems: 1 });
             expect(searched.results).toContain(`[timestamp: ${dateMs}]`);
             expect(searched.results).toContain("plan the launch review");
-            expect(JSON.parse(told(2)[0] ?? "null")).toBe(`--- Conversation from ${memoryDate(dateMs)} ---\n[USER]: plan the launch review\n\n[AGENT]: Pasted at the cursor:\nLaunch review on Friday.`);
+            expect(told(2)[0]).toBe(`--- Conversation from ${memoryDate(dateMs)} ---\n[USER]: plan the launch review\n\n[AGENT]: Pasted at the cursor:\nLaunch review on Friday.`);
             expect(seen).toContain(config.memoryToolProgressLabel);
             expect(memory.searches).toEqual([{ query: "launch review", from: "", to: "", limit: config.memorySearchMaxResults, marks: true }]);
           });
