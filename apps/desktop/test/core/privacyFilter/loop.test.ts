@@ -7,6 +7,7 @@ import { describe, expect, test } from "vitest";
 import type { CompletionsMessage, ToolCall } from "../../../src/core/backend/completions.js";
 import configFile from "../../../src/core/privacyFilter/module/privacyFilter/privacy-filter-config.json";
 import { decodeConfig } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
+import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
 import { PrivacyEngine } from "../../../src/core/privacyFilter/module/privacyFilter/exchange.js";
 import {
   bundledEngine,
@@ -162,6 +163,26 @@ describe("PrivacyToolLoop.round", () => {
     expect(decoded.count).toBe(2);
     expect(outputs[2]).toBe("42");
     expect(loop.flagged).toBe(true);
+  });
+
+  test("a value a memory row carried under another key's id stays hidden in the chat's later requests", () => {
+    // A row stored before this device took the account's key (or by a peer): its id is another key's.
+    const otherKey = new Uint8Array(32).fill(7);
+    const id = keyedId(otherKey, "CODE", CODE, (bundledEngine().config as { id: unknown }).id) as string;
+    const stored = `Your code is [CODE_${id}].`;
+    const later = message({ conversation: `Is ${CODE} still valid?` });
+    const fresh = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine()))).prepare(later);
+    expect(fresh.vars.conversation, "control: uncued, a new chat sends it as written").toBe(`Is ${CODE} still valid?`);
+
+    const session = new PrivacySessionContext(keyedEngine());
+    const first = new PrivacyToolLoop(PrivacyLoopScope.session(session));
+    first.prepare(message({ request: "What code did I save?" }));
+    const recorder = first.recorder();
+    const [output] = first.round([`Saved: ${recorder.encoded(stored, [{ kind: "CODE", id, value: CODE }])}`], recorder);
+    expect(output, "the row's own id is carried").toBe(`Saved: ${stored}`);
+    const next = new PrivacyToolLoop(PrivacyLoopScope.session(session)).prepare(later);
+    expect(next.vars.conversation).not.toContain(CODE);
+    expect(next.vars.conversation).toMatch(PLACEHOLDER);
   });
 
   test("fails a round whose output reveals a value an earlier text sent bare", () => {
