@@ -115,15 +115,14 @@ export function settleQuestion(chat: AgentChat, id: number, answer: QuestionAnsw
   return { ...chat, questions: settle(chat.questions), turns: chat.turns.map((turn) => ({ ...turn, questions: settle(turn.questions) })) };
 }
 
-/** The conversation as the backend prompts' `conversation` variable: each request and its reply,
- * oldest first, with what a tool other than Answer did with its text. */
-export function chatTranscript(chat: AgentChat): string {
-  return chat.turns
-    .map((turn) => {
-      const caption = agentTools[turn.tool].chatCaption;
-      return `User: ${turn.request}\nTabMail${caption === null ? "" : ` [${caption}]`}: ${turn.reply}`;
-    })
-    .join("\n");
+/** The conversation as the backend prompts' `conversation` variable, in parts: each request and its reply, oldest
+ * first, with what a tool other than Answer did with its text, each reply as `reply` gives it. The controller gives a
+ * reply its stored form, and the parts go as one encoded text (`EncodedText.joined`). */
+export function chatTranscript<Reply>(chat: AgentChat, reply: (turn: ChatTurn) => string | Reply): (string | Reply)[] {
+  return chat.turns.flatMap((turn, index) => {
+    const caption = agentTools[turn.tool].chatCaption;
+    return [`${index === 0 ? "" : "\n"}User: ${turn.request}\nTabMail${caption === null ? "" : ` [${caption}]`}: `, reply(turn)];
+  });
 }
 
 /** The share of an untouched chat window's time left at `now`: 1 as it opens, 0 as it closes. */

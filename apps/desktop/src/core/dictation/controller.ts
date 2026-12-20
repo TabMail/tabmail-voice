@@ -17,7 +17,8 @@ import { LevelSampler } from "../audio/levelSampler.js";
 import { BackendError } from "../backend/errors.js";
 import { type CompletionsClient, type ToolCall } from "../backend/completions.js";
 import { bundledEngine, PrivacyFilterError, PrivacyLoopScope, PrivacyPreparedRequest, PrivacySessionContext, PrivacyToolLoop, type PreparedToolCall, type PrivacyToolRound } from "../privacyFilter/loop.js";
-import type { PrivacyValue } from "../privacyFilter/storedText.js";
+import type { PrivacyValue, StoredText } from "../privacyFilter/storedText.js";
+import { EncodedText } from "../privacyFilter/module/privacyFilter/encoded.js";
 import { PrivacyExchange, type PrivacyEngine, TEXT_READER } from "../privacyFilter/module/privacyFilter/exchange.js";
 import type { PrivacyKeys } from "../privacyFilter/privacyKey.js";
 import { type Transcription, type TranscriptionClient } from "../backend/transcription.js";
@@ -194,6 +195,11 @@ export class DictationController extends Observable {
    * released wherever the chat goes and when the account changes. A first request that failed leaves it for the next
    * one when its empty chat window closes (`teardown`), so a value it sent bare stays known. */
   private chatPrivacy: PrivacySessionContext | null = null;
+  /** The open chat's answers as the model wrote them (`AgentOutcome.stored`, a hidden value as its id with its entry),
+   * by turn id, never on `AgentChat`: the next request's transcript sends them so, and their entries are carried into
+   * a renewed filter context, so a value hidden on a cue the new context never saw stays hidden. Memory only; they go
+   * when the chat window closes. */
+  private chatStored = new Map<number, StoredText>();
   /** The bubbles whose tools ran, the most recent first: for the app's life, never saved. */
   private recent: BubbleKey[] = [];
   /** The apps whose tools run now: one at a time, as the answer's tools run in turn. */
@@ -950,6 +956,7 @@ export class DictationController extends Observable {
         // does as it runs, whether it then answers or writes (owner, 2026-10-09: "always show what's
         // going on").
         const chat = this.currentChat;
+        const turnsBefore = chat?.turns.length ?? 0;
         this.setChat({ ...(chat ?? this.newChat()), pendingRequest: transcript });
         // All of it: its selection decides between Edit and Compose, as the bubbles showed.
         const waiting = performance.now();
@@ -966,7 +973,10 @@ export class DictationController extends Observable {
         const client = this.deps.makeCompletionsClient(settings.backendURL);
         // The tools the bubbles show: the same read and settings.
         const offered = DesktopAgent.tools(context, settings.enabledTools);
-        const conversation = chat ? chatTranscript(chat) : "";
+        const conversation = chat ? EncodedText.joined(chatTranscript(chat, (turn) => {
+          const stored = this.chatStored.get(turn.id);
+          return stored === undefined ? turn.reply : new EncodedText(stored.text, stored.values);
+        })) : "";
         // The loop thinks under no tool's bubble: only an app whose tool runs, until the agent answers
         // or writes.
         this.setPhase({ kind: "running", tool: null });
@@ -990,6 +1000,8 @@ export class DictationController extends Observable {
           client, account, userID, privacy, (event) => registry.serverEvent(event), signal, whole,
         );
         if (!isCurrent()) return;
+        // The turn this request added to the chat (`showInChat`, as its tool delivered) keeps that form too.
+        if (this.currentChat?.turns.length === turnsBefore + 1) this.chatStored.set(turnsBefore, stored);
         // Memory keeps what the agent wrote in its stored form, never the delivered text (every value restored).
         if (settings.memorySizeLimit !== null) this.remember(transcript, agentPart(stored.text, registry.get(tool)?.chatCaption ?? null, context?.appName ?? null), stored.values, settings.memorySizeLimit);
       }
@@ -2019,6 +2031,7 @@ export class DictationController extends Observable {
   private hideChat(): void {
     cancelTimer(this.chatCloseTimer);
     this.chatCloseTimer = null;
+    this.chatStored = new Map();
     this.setChat(null);
   }
 

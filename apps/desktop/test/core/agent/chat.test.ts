@@ -21,7 +21,7 @@ describe("AgentChat", () => {
     chat = appendTurn(chat, "write that I fixed it", "compose", "Fixed.");
     chat = appendTurn(chat, "tell sam", "thunderbird", "Tell Sam it is fixed.");
 
-    expect(chatTranscript(chat)).toBe(
+    expect(chatTranscript(chat, (turn) => turn.reply).join("")).toBe(
       [
         "User: what does this error mean",
         "TabMail: The function is not defined yet.",
@@ -36,8 +36,17 @@ describe("AgentChat", () => {
     expect(chat.turns.map((turn) => turn.id)).toEqual([0, 1, 2, 3]);
   });
 
+  /** Each reply is a part of its own, in the form `reply` gives it (the controller's stored form), the text around it
+   * plain. */
+  test("the transcript keeps each reply as a part of its own", () => {
+    let chat = appendTurn(empty, "what is it", "answer", "It is 482193.");
+    chat = appendTurn(chat, "write it", "compose", "482193");
+
+    expect(chatTranscript(chat, (turn) => ({ turn: turn.id }))).toEqual(["User: what is it\nTabMail: ", { turn: 0 }, "\nUser: write it\nTabMail [Pasted at the cursor]: ", { turn: 1 }]);
+  });
+
   test("an empty chat has an empty transcript", () => {
-    expect(chatTranscript(empty)).toBe("");
+    expect(chatTranscript(empty, (turn) => turn.reply)).toEqual([]);
   });
 
   /** The follow-up under way is shown until its turn is added; the window's timeout stays as it was. */
