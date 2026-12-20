@@ -69,7 +69,7 @@ export const DesktopAgent = {
     request: string,
     context: ScreenContext | null,
     screenHidden: boolean,
-    conversation: string,
+    conversation: string | EncodedText,
     userName: string,
     personalization: Personalization,
     tools: ToolRegistry,
@@ -96,7 +96,7 @@ export const DesktopAgent = {
     request: string,
     context: ScreenContext | null,
     screenHidden: boolean,
-    conversation: string,
+    conversation: string | EncodedText,
     userName: string,
     personalization: Personalization,
     tools: ToolRegistry,
@@ -205,8 +205,9 @@ export const DesktopAgent = {
   withoutCutEdges(message: CompletionsMessage, context: ScreenContext | null, privacy: PrivacyToolLoop, scanOnly: readonly string[]): { message: CompletionsMessage; kept: string[] } {
     if (context === null || (context.cuts ?? []).length === 0) return { message, kept: [] };
     const kept = [scanText(context)];
-    // Read for the values they cue, never sent: a stored text (`EncodedText`) with its values in place of its ids.
-    const others = Object.entries(message.vars).flatMap(([key, value]) => (key === "screen_text" ? [] : [value instanceof EncodedText ? decodedText(value.text, value.values) : value]));
+    // Read for the values they cue, never sent: a stored text (`EncodedText`) with its values in place of its ids. A
+    // joined one (the chat's transcript) keeps its entries on its regions.
+    const others = Object.entries(message.vars).flatMap(([key, value]) => (key === "screen_text" ? [] : [value instanceof EncodedText ? decodedText(value.text, value.regions.flatMap((region) => region.values)) : value]));
     let text: string;
     try {
       text = screenTextWithoutCutEdges(context, privacy.known([...kept, ...others, ...scanOnly]));
@@ -217,15 +218,15 @@ export const DesktopAgent = {
     return { message: { ...message, vars: { ...message.vars, screen_text: text } }, kept };
   },
 
-  /** The agent's prompt and its variables, with the chat window's `conversation` (`chatTranscript`,
-   * empty outside a follow-up) and the user's name (`userName`, empty when none is set), by which the
+  /** The agent's prompt and its variables, with the chat window's `conversation` (`chatTranscript`, each
+   * answer in its stored form, so an encoded text when one holds a hidden value; empty outside a follow-up) and the user's name (`userName`, empty when none is set), by which the
    * backend tells the user's own messages on screen from other people's. Every variable is sent, empty
    * when unknown: the backend leaves a missing one in the prompt as written. With `screenHidden` (no
    * `context` then) the screen's text says that the screen is hidden for privacy; the program running
    * in a terminal lets a command come out as that program takes it. The knowledge base goes with every
    * request, the writing style only when the loop's `tools` can write (Compose or Edit), as
    * Thunderbird sends it only to its writing prompts (ADR-DESK-063). */
-  message(request: string, context: ScreenContext | null, screenHidden: boolean, conversation: string, userName: string, personalization: Personalization, tools: readonly string[]): CompletionsMessage {
+  message(request: string, context: ScreenContext | null, screenHidden: boolean, conversation: string | EncodedText, userName: string, personalization: Personalization, tools: readonly string[]): CompletionsMessage {
     return {
       role: "system",
       content: config.agentPrompt,

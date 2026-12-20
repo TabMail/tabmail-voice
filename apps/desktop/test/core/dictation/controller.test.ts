@@ -44,7 +44,7 @@ import { decodeFLAC } from "../../support/flacDecoder.js";
 import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
 import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, testPrivacyKey, tone, withoutClock } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
-import { bundledEngine, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
+import { bundledEngine, type PrivacySessionContext, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 import { leaks, placeholderOf, ROUND_TRIP_KINDS } from "../../support/privacyRoundTripKinds.js";
 
 /** The knowledge base a new install holds: the catalog's defaults (DS-DEFAULT). */
@@ -3863,6 +3863,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
         transcription.enqueue(200, { text: "Your verification code is 482193" });
         completions.enqueue(200, ending === "compose" ? writes("compose", `Code: ${tag}`) : reply(`Code: ${tag}`));
         const { controller, pastes } = await carryOut(selectionScreen(""));
+        // A written text closed the chat: its entries are kept for no chat.
+        if (ending === "compose") expect((controller as unknown as { chatStored: Map<number, unknown> }).chatStored.size).toBe(0);
         controller.closeChat();
         if (ending === "compose") expect(pastes).toEqual(["Code: 482193"]);
         expect(await eventually(() => memory.rows.length === 1)).toBe(true);
@@ -4798,6 +4800,55 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(controller.chat?.closesAt).toBeNull();
       });
 
+      /** An earlier answer goes in the form the model wrote it, a hidden value as its id with its entry carried: so it
+       * stays hidden when the chat's filter context was renewed between the turns (a request past its bound renews
+       * it) and the new context never saw the cue, and so is a bare repeat of the value in the follow-up's words. */
+      test.each<[string, boolean, string]>([
+        ["renewed", true, "and when does it expire"],
+        ["renewed, the value repeated", true, "does 482193 expire"],
+        ["kept", false, "does 482193 expire"],
+      ])("a follow-up sends an earlier answer's hidden value as its id (context %s)", async (_name, renewed, words) => {
+        const tag = `[CODE_${keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id)}]`;
+        transcription.enqueue(200, { text: "what does the screen say" });
+        completions.enqueue(200, reply(`It is ${tag}.`));
+        const { controller } = await carryOut(blankScreen({ appName: "Example Notes", windowTitle: "Sign in", renderedText: "Your verification code is 482193\nNote: ‸" }));
+        opened.push(controller);
+        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual(["It is 482193."]);
+        // As `PrivacyToolLoop.prepare` renews it past the bound.
+        if (renewed) (controller as unknown as { chatPrivacy: PrivacySessionContext }).chatPrivacy.renew();
+        controller.captureContext = async () => selectionScreen("");
+        queue(words, "answer", "In ten minutes.");
+
+        await followUp(controller);
+
+        expect(completionsVars(1)?.conversation).toBe(`User: what does the screen say\nTabMail: It is ${tag}.`);
+        expect(completionsVars(1)?.user_request).toBe(words.replace("482193", tag));
+        expect(leaks("482193", [withoutClock(completions.requests[1]?.body ?? "{}")])).toBe(false);
+      });
+
+      /** A closed chat's answers go with it: no hidden value it held stays in memory, and the next chat's transcript
+       * holds only its own answers (its turn ids start at 0 again). */
+      test("a new chat's follow-up sends its own answers, never a closed chat's", async () => {
+        const tag = `[CODE_${keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id)}]`;
+        transcription.enqueue(200, { text: "what does the screen say" });
+        completions.enqueue(200, reply(`It is ${tag}.`));
+        const { controller } = await carryOut(blankScreen({ appName: "Example Notes", windowTitle: "Sign in", renderedText: "Your verification code is 482193\nNote: ‸" }));
+        opened.push(controller);
+        const stored = () => (controller as unknown as { chatStored: Map<number, unknown> }).chatStored;
+        expect(stored().size).toBe(1);
+        controller.closeChat();
+        expect(stored().size).toBe(0);
+        controller.captureContext = async () => selectionScreen("");
+        queue(question, "answer", answer);
+        await holdAndRelease(controller, "agent");
+        expect(await eventually(() => settled(controller) && controller.chat?.turns.length === 1)).toBe(true);
+        queue("and how do I fix it", "answer", "Define it before the call.");
+
+        await followUp(controller);
+
+        expect(completionsVars(2)?.conversation).toBe(`User: ${question}\nTabMail: ${answer}`);
+      });
+
       /** A follow-up the agent writes into the app with Compose ends the conversation: the chat window
        * closes, then the text is pasted (owner, 2026-10-05). */
       test("a follow-up written into the app closes the chat and pastes", async () => {
@@ -4808,6 +4859,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
         expect(pastes).toEqual(["Define it first."]);
         expect(controller.chat).toBeNull();
+        // The written text's entries are kept for no chat: the window closed as it was written.
+        expect((controller as unknown as { chatStored: Map<number, unknown> }).chatStored.size).toBe(0);
         expect(chatChanges).toEqual([true, false]);
         expect(completionsVars(1)?.conversation).toBe(`User: ${question}\nTabMail: ${answer}`);
       });
@@ -5206,6 +5259,36 @@ describe("DictationController", { timeout: 20_000 }, () => {
           const sent = completionsVars(1)?.screen_text ?? "";
           expect(sent).toContain(" tail\n» ‸");
           expect(sent).not.toMatch(/482|193/);
+        });
+
+        /** An earlier answer's cue counts too after the chat's context is renewed: the transcript goes encoded, and every
+         * answer's values are read with their cues when the bands are widened, so the value stays out of every part,
+         * whichever answer cued it. */
+        test.each<[string, string]>([
+          ["the first", "482193"],
+          ["the last", "739215"],
+        ])("a renewed follow-up's screen leaves out whole a value %s earlier answer cued across a band's end", async (_which, value) => {
+          const tagOf = (code: string) => `[CODE_${keyedId(testPrivacyKey, "CODE", code, bundledEngine().config.id)}]`;
+          transcription.enqueue(200, { text: "check this" });
+          completions.enqueue(200, reply(`Your verification code is ${tagOf("482193")}.`));
+          const { controller } = await carryOut(blankScreen({ appName: "Example Chat", renderedText: "Your verification code is 482193.\n» ‸" }));
+          opened.push(controller);
+          controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: "Your verification code is 739215.\n» ‸" });
+          transcription.enqueue(200, { text: "and this one" });
+          completions.enqueue(200, reply(`Your verification code is ${tagOf("739215")}.`));
+          await followUp(controller);
+          expect(controller.chat?.turns).toHaveLength(2);
+          // As `PrivacyToolLoop.prepare` renews it past the bound: the new context never saw either screen's cue.
+          (controller as unknown as { chatPrivacy: PrivacySessionContext }).chatPrivacy.renew();
+          controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} ${value} tail\n» ‸`, cuts: [{ at: 0, side: "start", kind: "window" }] });
+          queue("check it", "answer", answer);
+          await followUp(controller);
+
+          expect(completions.requests).toHaveLength(3);
+          const sent = completionsVars(2)?.screen_text ?? "";
+          expect(sent).toContain(" tail\n» ‸");
+          expect(sent).not.toMatch(new RegExp(`${value.slice(0, 3)}|${value.slice(3)}`));
+          expect(leaks(value, [withoutClock(completions.requests[2]?.body ?? "{}")])).toBe(false);
         });
 
         test("a new chat starts a new context: the repeat, with no cue, is sent as it is (control)", async () => {
