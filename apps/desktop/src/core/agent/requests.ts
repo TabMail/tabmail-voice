@@ -12,7 +12,6 @@ import type { ScreenContext } from "../dictation/screenContext.js";
 import { scanText, screenTextWithoutCutEdges } from "../dictation/cleanupPrivacy.js";
 import { trimWhitespace } from "../util/text.js";
 import { EncodedText } from "../privacyFilter/module/privacyFilter/encoded.js";
-import { decodedText } from "../privacyFilter/storedText.js";
 import { AgentError, type AgentToolID, agentToolIDs, agentTools, screenVariables } from "./tools.js";
 import { PrivacyFilterError, type PrivacyToolLoop } from "../privacyFilter/loop.js";
 import type { StoredText } from "../privacyFilter/storedText.js";
@@ -205,9 +204,8 @@ export const DesktopAgent = {
   withoutCutEdges(message: CompletionsMessage, context: ScreenContext | null, privacy: PrivacyToolLoop, scanOnly: readonly string[]): { message: CompletionsMessage; kept: string[] } {
     if (context === null || (context.cuts ?? []).length === 0) return { message, kept: [] };
     const kept = [scanText(context)];
-    // Read for the values they cue, never sent: a stored text (`EncodedText`) with its values in place of its ids. A
-    // joined one (the chat's transcript) keeps its entries on its regions.
-    const others = Object.entries(message.vars).flatMap(([key, value]) => (key === "screen_text" ? [] : [value instanceof EncodedText ? decodedText(value.text, value.regions.flatMap((region) => region.values)) : value]));
+    // Read for the values they hold, never sent: a stored text (`EncodedText`) by its entries, the others by their cues.
+    const others = Object.entries(message.vars).filter(([key]) => key !== "screen_text").map(([, value]) => value);
     let text: string;
     try {
       text = screenTextWithoutCutEdges(context, privacy.known([...kept, ...others, ...scanOnly]));
