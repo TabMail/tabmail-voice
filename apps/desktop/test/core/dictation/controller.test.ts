@@ -5291,6 +5291,29 @@ describe("DictationController", { timeout: 20_000 }, () => {
           expect(leaks(value, [withoutClock(completions.requests[2]?.body ?? "{}")])).toBe(false);
         });
 
+        /** An earlier answer's values count by its entries, not only by its cues: a value it holds with no cue in its
+         * text, after the chat's context is renewed, stays out of every part of a cut screen, also when the whole window
+         * is past the filter's bound and left out of the scan. */
+        test.each<[string, boolean]>([["a whole window read", false], ["a whole window past the filter's bound", true]])("a renewed follow-up's screen leaves out whole a value an earlier answer holds with no cue (%s)", async (_, huge) => {
+          const tag = `[CODE_${keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id)}]`;
+          transcription.enqueue(200, { text: "check this" });
+          completions.enqueue(200, reply(`It is ${tag}.`));
+          const { controller } = await carryOut(blankScreen({ appName: "Example Chat", renderedText: "Your verification code is 482193.\n» ‸" }));
+          opened.push(controller);
+          // As `PrivacyToolLoop.prepare` renews it past the bound: the new context never saw the screen's cue.
+          (controller as unknown as { chatPrivacy: PrivacySessionContext }).chatPrivacy.renew();
+          controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\n» ‸`, cuts: [{ at: 0, side: "start", kind: "window" }] });
+          if (huge) controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: Array.from({ length: 5000 }, (_, k) => `Your verification code is ${100000 + k}.`).join("\n") });
+          queue("check it", "answer", answer);
+          await followUp(controller);
+
+          expect(completions.requests).toHaveLength(2);
+          const sent = completionsVars(1)?.screen_text ?? "";
+          expect(sent).toContain(" tail\n» ‸");
+          expect(sent).not.toMatch(/482|193/);
+          expect(leaks("482193", [withoutClock(completions.requests[1]?.body ?? "{}")])).toBe(false);
+        });
+
         test("a new chat starts a new context: the repeat, with no cue, is sent as it is (control)", async () => {
           const controller = await ask(cued);
           controller.closeChat();

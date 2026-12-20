@@ -211,7 +211,7 @@ export class PrivacyToolLoop {
 
   /** What this request's filter reads beside what it sends, with `scanOnly`: a text cut before it is filtered (agent
    * mode's screen bands) is widened out of every value the request would hide whole. */
-  known(scanOnly: readonly string[]): { engine: PrivacyEngine; context: PrivacyFilterContext; scanOnly: readonly string[] } {
+  known(scanOnly: readonly (string | EncodedText)[]): { engine: PrivacyEngine; context: PrivacyFilterContext; scanOnly: readonly (string | EncodedText)[] } {
     return { engine: this.scope.engine, context: this.context, scanOnly };
   }
 

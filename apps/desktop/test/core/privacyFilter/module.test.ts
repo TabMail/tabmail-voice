@@ -13,7 +13,7 @@ import vitestConfig from "../../../vitest.config.mts";
 
 /**
  * src/core/privacyFilter/module is a byte-identical copy of the Thunderbird add-on's filter
- * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at 5a06c9bc),
+ * (tabmail-thunderbird agent/modules/privacyFilter/ and agent/modules/markdownLinks.js, at 05412627),
  * in the same relative layout. Voice never edits it: a change is made in the add-on first and copied
  * again with these hashes. The public CI has no Thunderbird checkout, so the hashes are written here.
  */
@@ -39,7 +39,7 @@ const COPIED: [file: string, sha256: string][] = [
   ["privacyFilter/linkDetector.js", "edd6171941e06992e2f172c1e33a3c476f418d48777c6f8ef67a58803e3b2360"],
   ["privacyFilter/occurrenceIndex.js", "efa97a9cfd43b4af255def10b8a4e31f2d81135ac22088be945f484405bfe08a"],
   ["privacyFilter/offsetMap.js", "c7723095b3fed96ff33a575a3901dde8b5eedd1ea273f47966863e8fbf7d07d6"],
-  ["privacyFilter/parts.js", "654f4c14b08d4a0b8efead9569ec9d6e1e3aacf172dcb9d8c8d95ba153ee2337"],
+  ["privacyFilter/parts.js", "512961f304d6a8cf2cfb0e72d5cb6971613b6fc44f9d85bc5faf9c13786e8e84"],
   ["privacyFilter/passwordDetector.js", "1a5812cc3205da81da8a6e79af09fe1aaecc8dadd8ba671e4899d7f4978284f1"],
   ["privacyFilter/placeholder.js", "f5e6b887688e04f7bf1df7901341461de43870108422855bc5827139d22d28ff"],
   ["privacyFilter/privacy-filter-config.json", "d346fc5cea2873ba9225b296f6619aef3f223df0bcefc8ec011b71f748f37df6"],

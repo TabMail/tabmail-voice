@@ -15,6 +15,7 @@ import { PrivacyFilterError, unheldEndLookAhead } from "../privacyFilter/module/
 import { placeholderSafeCut, protectedRangesOf } from "../privacyFilter/module/privacyFilter/cuts.js";
 import { type makeSent, PrivacyExchange, TEXT_READER, type PrivacyEngine } from "../privacyFilter/module/privacyFilter/exchange.js";
 import type { PrivacyFilterContext } from "../privacyFilter/module/privacyFilter/context.js";
+import { EncodedText } from "../privacyFilter/module/privacyFilter/encoded.js";
 import { placeholderKey } from "../privacyFilter/module/privacyFilter/placeholder.js";
 import { deleteFrom } from "../privacyFilter/module/privacyFilter/textDeletion.js";
 import { cutEdgeSpans, placedScreen, removedSpans, type Span } from "./cleanup.js";
@@ -188,17 +189,21 @@ function withoutSelection(placed: { text: string; caret: number; selection: Span
 export interface PrivacyKnown {
   readonly engine: PrivacyEngine;
   readonly context: PrivacyFilterContext;
-  readonly scanOnly: readonly string[];
+  readonly scanOnly: readonly (string | EncodedText)[];
 }
 
-function withoutSpans(text: string, marks: readonly number[], spans: readonly Span[], others: readonly string[], exchange: PrivacyKnown): { text: string; marks: number[] } {
+function withoutSpans(text: string, marks: readonly number[], spans: readonly Span[], others: readonly (string | EncodedText)[], exchange: PrivacyKnown): { text: string; marks: number[] } {
   const deletion = exchange.engine.config.deletion;
   const at = (offset: number): number => deleteFrom(text.slice(0, offset), deletion).length;
   const deleted = deleteFrom(text, deletion);
   const placed = marks.map(at);
   if (spans.length === 0) return { text: deleted, marks: placed };
   const filter = exchange.engine.filter;
-  const prepared = filter.prepare([deleted], filter.scanned([...exchange.scanOnly, ...others] as never[]));
+  // A stored text is prepared beside the text, so its values are known by its entries, not only by its cues
+  // (parts.js `filterParts` reads a cut's stored texts the same way); every other text is read for the values it cues.
+  const read = [...exchange.scanOnly, ...others];
+  const stored = read.filter((other): other is EncodedText => other instanceof EncodedText);
+  const prepared = filter.prepare([deleted, ...stored], filter.scanned(read.filter((other) => !(other instanceof EncodedText)) as never[]));
   const ranges: Span[] = protectedRangesOf(filter, prepared, exchange.context.snapshot)[0] ?? [];
   const removed = merged(spans.map((span) => widened({ start: at(span.start), end: at(span.end) }, ranges)));
   return { text: removedSpans(deleted, 0, removed).text, marks: placed.map((mark) => removedSpans(deleted, mark, removed).caret) };
