@@ -5292,8 +5292,9 @@ describe("DictationController", { timeout: 20_000 }, () => {
         });
 
         /** An earlier answer's values count by its entries, not only by its cues: a value it holds with no cue in its
-         * text, after the chat's context is renewed, stays out of every part of a cut screen. */
-        test("a renewed follow-up's screen leaves out whole a value an earlier answer holds with no cue", async () => {
+         * text, after the chat's context is renewed, stays out of every part of a cut screen, also when the whole window
+         * is past the filter's bound and left out of the scan. */
+        test.each<[string, boolean]>([["a whole window read", false], ["a whole window past the filter's bound", true]])("a renewed follow-up's screen leaves out whole a value an earlier answer holds with no cue (%s)", async (_, huge) => {
           const tag = `[CODE_${keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id)}]`;
           transcription.enqueue(200, { text: "check this" });
           completions.enqueue(200, reply(`It is ${tag}.`));
@@ -5302,6 +5303,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           // As `PrivacyToolLoop.prepare` renews it past the bound: the new context never saw the screen's cue.
           (controller as unknown as { chatPrivacy: PrivacySessionContext }).chatPrivacy.renew();
           controller.captureContext = async () => blankScreen({ appName: "Example Chat", renderedText: `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\n» ‸`, cuts: [{ at: 0, side: "start", kind: "window" }] });
+          if (huge) controller.captureWindow = async () => blankScreen({ appName: "Example Chat", windowTitle: "notes", renderedText: Array.from({ length: 5000 }, (_, k) => `Your verification code is ${100000 + k}.`).join("\n") });
           queue("check it", "answer", answer);
           await followUp(controller);
 

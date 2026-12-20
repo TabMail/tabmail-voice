@@ -199,8 +199,8 @@ export const DesktopAgent = {
 
   /** `message` with its screen text without the text near where the helper cut the read short (ADR-DESK-008), each
    * band widened out of every value this request's filter would hide whole: what its context holds, what the message's
-   * other variables and the read the screen was cut from (`kept`: scanned, never sent) cue, and `scanOnly`, left out
-   * past the filter's bound as `prepare` leaves it out. A read with no cut leaves the message as it is. */
+   * other variables hold (a stored text by its entries, any other by its cues), what the read the screen was cut from
+   * (`kept`: scanned, never sent) cues, and `scanOnly`, left out past the filter's bound as `prepare` leaves it out. A read with no cut leaves the message as it is. */
   withoutCutEdges(message: CompletionsMessage, context: ScreenContext | null, privacy: PrivacyToolLoop, scanOnly: readonly string[]): { message: CompletionsMessage; kept: string[] } {
     if (context === null || (context.cuts ?? []).length === 0) return { message, kept: [] };
     const kept = [scanText(context)];
