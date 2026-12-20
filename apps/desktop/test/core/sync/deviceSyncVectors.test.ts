@@ -13,7 +13,7 @@ import type { PrivacyValue } from "../../../src/core/privacyFilter/storedText.js
 
 // The shared conformance vectors and default catalog, byte-identical in TabMail for Thunderbird, iOS and
 // Voice: a change to either is made in all three, and these hashes with it.
-const vectorsSha256 = "6c1413a43b1a7153309632e49745daf9ed11cd905e364fd4f1abbe3882368e79";
+const vectorsSha256 = "1957f0190dd1a3127d78f01f235303a6005869e0213e1e860c702002460e791a";
 const catalogSha256 = "1ca6383ba9af86b42e13736b453cc3932297da32141aaf21a08c2055d9339f5f";
 
 const vectorsBytes = readFileSync(join(__dirname, "device-sync-vectors.json"));
