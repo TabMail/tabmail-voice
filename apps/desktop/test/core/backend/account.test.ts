@@ -155,13 +155,39 @@ describe("AccountModel", () => {
 
   test("a rejected refresh signs out", async () => {
     const stub = new StubTransport();
-    stub.enqueue(400, { error: "invalid_grant" });
+    stub.enqueue(400, { error_code: "refresh_token_not_found" });
     const store = new InMemorySessionStore(Fixtures.session({ expiresIn: 0 }));
     const account = new AccountModel(client(stub), store);
 
     expect((await authError(account.validToken()))?.kind).toBe("refreshRejected");
     expect(account.isSignedIn).toBe(false);
     expect(store.load()).toBeNull();
+  });
+
+  test.each([
+    ["400 without an error_code", 400, { msg: "synthetic" }],
+    ["400 with an error_code that is not text", 400, { error_code: 400 }],
+    ["400 with a body that is not an object", 400, null],
+    ["400 with a page that is not JSON", 400, "<html>synthetic</html>"],
+    ["401 about the public key", 401, { message: "Invalid API key" }],
+    ["401 with an error_code", 401, { error_code: "no_authorization" }],
+    ["403", 403, { error_code: "synthetic" }],
+    ["408", 408, {}],
+    ["409", 409, { error_code: "conflict" }],
+    ["429", 429, { error_code: "over_request_rate_limit" }],
+    ["500", 500, { error_code: "unexpected_failure" }],
+  ])("a refresh answered %s keeps the session, and the next refresh uses it", async (_, status, body) => {
+    const stub = new StubTransport();
+    stub.enqueue(status, body);
+    stub.enqueue(200, Fixtures.sessionJSON({ access: "new", refresh: "refresh-2" }));
+    const session = Fixtures.session({ expiresIn: 0 });
+    const store = new InMemorySessionStore(session);
+    const account = new AccountModel(client(stub), store);
+
+    expect((await authError(account.validToken()))?.kind).toBe("failed");
+    expect(account.session).toEqual(session);
+    expect(store.load()).toEqual(session);
+    expect(await account.validToken()).toBe("new");
   });
 
   test("signing out during a refresh does not resurrect the session", async () => {
@@ -213,7 +239,7 @@ describe("AccountModel", () => {
       refreshing.resolve();
       await release.promise;
     };
-    stub.enqueue(refreshStatus, refreshStatus === 200 ? Fixtures.sessionJSON({ access: "old-refreshed", refresh: "old-refresh-2" }) : { error: "invalid_grant" });
+    stub.enqueue(refreshStatus, refreshStatus === 200 ? Fixtures.sessionJSON({ access: "old-refreshed", refresh: "old-refresh-2" }) : { error_code: "refresh_token_not_found" });
     const store = new InMemorySessionStore(Fixtures.session({ expiresIn: 0 }));
     const account = new AccountModel(client(stub), store);
 
@@ -281,7 +307,7 @@ describe("AccountModel", () => {
    * saved sign-in. */
   test("a rejected refresh signs out even when the store keeps the saved sign-in", async () => {
     const stub = new StubTransport();
-    stub.enqueue(400, { error: "invalid_grant" });
+    stub.enqueue(400, { error_code: "refresh_token_not_found" });
     const account = new AccountModel(client(stub), new KeepingStore(Fixtures.session({ expiresIn: 0 })));
 
     expect((await authError(account.validToken()))?.kind).toBe("refreshRejected");
