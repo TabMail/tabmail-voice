@@ -14,8 +14,8 @@ Thunderbird add-on make the same change.
   token refresh, transcription and its warm-up, completions), fetches with `redirect: "error"`. A
   redirect answer rejects the fetch, which callers get as `TransportError("network")`, the same as a
   lost connection ("Couldn't reach TabMail."). The token refresh treats it as any network failure: the
-  sign-in is kept (sign-out follows only a refusal from sign-in: a 400, 401 or 403, or a session for
-  another user).
+  sign-in is kept (sign-out follows only a refusal from sign-in: a 400 with an `error_code`, or a
+  session for another user; until 2026-12-22 also any 400, 401 or 403, issue #561).
 - The app's own requests to these servers go only through it (the other network uses are listed
   below). An ESLint rule (`eslint.config.mjs`) refuses
   in `src/` the global `fetch` (the name kept or handed on), any member named `fetch` whatever holds it
