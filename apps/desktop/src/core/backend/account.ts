@@ -63,8 +63,8 @@ export class AuthError extends Error {
   }
 }
 
-/** Supabase GoTrue token refresh (same flow as iOS `TabMailAuthService`); signing in goes through the website
- * (ADR-DESK-070). Each refresh goes to the project `projectFor` names for the session's own email. */
+/** Supabase GoTrue token refresh and session end (same flow as iOS `TabMailAuthService`); signing in goes through
+ * the website (ADR-DESK-070). Each goes to the project `projectFor` names for the session's own email. */
 export class AuthClient {
   constructor(
     private readonly transport: HTTPTransport,
@@ -72,7 +72,20 @@ export class AuthClient {
   ) {}
 
   async refresh(session: TabMailSession): Promise<TabMailSession> {
+    return this.refreshAt(this.projectFor(session.userEmail), session);
+  }
+
+  /** Ends `session` at the sign-in service. `scope=local` leaves the account's other sessions (the browser,
+   * other devices) signed in. The service takes only a valid access token, so one that expires soon is
+   * refreshed first; the project is read once, before that. */
+  async endSession(session: TabMailSession): Promise<void> {
     const project = this.projectFor(session.userEmail);
+    const { accessToken } = expiresWithin(session, config.tokenRefreshLeewaySeconds) ? await this.refreshAt(project, session) : session;
+    const { status } = await this.post(project, "auth/v1/logout?scope=local", {}, accessToken);
+    if (status !== 204) throw new AuthError("failed", `Couldn't end your session (HTTP ${status}).`);
+  }
+
+  private async refreshAt(project: config.AuthProject, session: TabMailSession): Promise<TabMailSession> {
     const { body, status } = await this.post(project, "auth/v1/token?grant_type=refresh_token", { refresh_token: session.refreshToken });
     if (status === 400 && hasErrorCode(parse(body))) throw new AuthError("refreshRejected");
     if (status !== 200) throw new AuthError("failed", `Couldn't refresh your session (HTTP ${status}).`);
@@ -81,7 +94,7 @@ export class AuthClient {
     return refreshed;
   }
 
-  private async post(project: config.AuthProject, path: string, body: Record<string, unknown>): Promise<{ body: string; status: number }> {
+  private async post(project: config.AuthProject, path: string, body: Record<string, unknown>, bearer = project.publishableKey): Promise<{ body: string; status: number }> {
     const response = await this.transport({
       method: "POST",
       url: `${project.baseURL.replace(/\/+$/, "")}/${path}`,
@@ -89,7 +102,7 @@ export class AuthClient {
       headers: {
         "Content-Type": "application/json",
         apikey: project.publishableKey,
-        Authorization: `Bearer ${project.publishableKey}`,
+        Authorization: `Bearer ${bearer}`,
       },
       body: JSON.stringify(body),
     });
@@ -158,8 +171,27 @@ export class AccountModel extends Observable {
 
   /** Signs out in the app, then removes the saved sign-in. Throws the store's error when it refuses:
    * the app is signed out all the same, but that sign-in may be back at the next launch (owner,
-   * 2026-09-27: sign out, and say so). */
+   * 2026-09-27: sign out, and say so). Either way the session then ends at the sign-in service, best
+   * effort: nothing waits for it. */
   signOut(): void {
+    const ended = this.current;
+    try {
+      this.forget();
+    } finally {
+      if (ended) void this.endAtService(ended);
+    }
+  }
+
+  private async endAtService(session: TabMailSession): Promise<void> {
+    try {
+      await this.client.endSession(session);
+      log.debug("AccountModel: session ended at the sign-in service");
+    } catch (error) {
+      log.debug(`AccountModel: session not ended at the sign-in service (${errorName(error)})`);
+    }
+  }
+
+  private forget(): void {
     this.refreshing = null;
     this.set(null);
     this.store.clear();
@@ -202,7 +234,7 @@ export class AccountModel extends Observable {
       if (error instanceof AuthError && error.kind === "refreshRejected") {
         log.debug("AccountModel: refresh rejected; signing out");
         try {
-          this.signOut();
+          this.forget();
         } catch (clearError) {
           // Signed out all the same; the rejection is what this refresh reports.
           log.error(`AccountModel: saved sign-in not removed: ${errorName(clearError)}`);

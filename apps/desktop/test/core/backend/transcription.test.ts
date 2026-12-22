@@ -318,6 +318,8 @@ describe("withFreshToken", () => {
     backend.enqueue(401, { error: "invalid_token" });
     backend.enqueue(200, { text: "Retried." });
     const auth = new StubTransport();
+    // The sign-out ends its session.
+    auth.enqueue(204, "");
     if (switchAccount) {
       auth.enqueue(200, Fixtures.sessionJSON({ access: "access-b2", refresh: "refresh-b2", userID: "user-2" }));
     }

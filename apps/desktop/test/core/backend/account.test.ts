@@ -14,6 +14,11 @@ function client(stub: StubTransport, key = "pk"): AuthClient {
   return new AuthClient(stub.transport, () => ({ baseURL: "https://auth.example.com", publishableKey: key, siteURL: "https://site.example.com" }));
 }
 
+/** Lets a request that nothing waits for finish. */
+function settled(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function authError(promise: Promise<unknown>): Promise<AuthError | undefined> {
   try {
     await promise;
@@ -273,7 +278,8 @@ describe("AccountModel", () => {
     release.resolve();
 
     expect(await Promise.all([first, second])).toEqual([null, null]);
-    expect(stub.requests).toHaveLength(1);
+    // The callers' one, and the sign-out's own to end the session.
+    expect(stub.requests).toHaveLength(2);
     expect(store.load()).toBeNull();
   });
 
@@ -285,8 +291,8 @@ describe("AccountModel", () => {
   }
 
   /** Signed out during a refresh, with the saved sign-in kept by the store: signed out all the same,
-   * and no second refresh spends the same single-use refresh token. */
-  test("a sign-out that keeps the saved sign-in during a refresh signs out, with one refresh", async () => {
+   * and the next caller starts no refresh of it. */
+  test("a sign-out that keeps the saved sign-in during a refresh signs out, and no caller refreshes it", async () => {
     const stub = new StubTransport();
     stub.enqueue(200, Fixtures.sessionJSON({ access: "refreshed", refresh: "refresh-2" }));
     const release = deferred<void>();
@@ -296,11 +302,104 @@ describe("AccountModel", () => {
     const before = account.validToken();
     expect(() => account.signOut()).toThrow("denied");
     expect(account.isSignedIn).toBe(false);
+    // The first caller's, and the sign-out's own to end the session.
+    expect(stub.requests).toHaveLength(2);
     expect(await account.validToken()).toBeNull();
     release.resolve();
 
     expect(await before).toBeNull();
-    expect(stub.requests).toHaveLength(1);
+    expect(stub.requests).toHaveLength(2);
+  });
+
+  describe("a sign-out ends the session at the sign-in service", () => {
+    /** The account of a client whose project changes with `project.name`, as a debug mode switch changes it. */
+    function signedIn(stub: StubTransport, session: TabMailSession, Store = InMemorySessionStore) {
+      const project = { name: "one" };
+      const auth = new AuthClient(stub.transport, () => ({
+        baseURL: `https://${project.name}.example.com`, publishableKey: `key-${project.name}`, siteURL: "https://site.example.com",
+      }));
+      const store = new Store(session);
+      return { project, store, account: new AccountModel(auth, store) };
+    }
+    const sent = (stub: StubTransport) => stub.requests.map((request) => [request.method, request.url, request.headers.apikey, request.headers.Authorization]);
+    const logout = (bearer: string) => ["POST", "https://one.example.com/auth/v1/logout?scope=local", "key-one", `Bearer ${bearer}`];
+
+    test("this session only, at the project that issued it, signed out before the service answers", async () => {
+      const stub = new StubTransport();
+      const answer = deferred<void>();
+      stub.gate = () => answer.promise;
+      stub.enqueue(204, "");
+      const { account, store, project } = signedIn(stub, Fixtures.session({ access: "current" }));
+
+      account.signOut();
+      project.name = "two";
+
+      expect(account.isSignedIn).toBe(false);
+      expect(store.load()).toBeNull();
+      expect(sent(stub)).toEqual([logout("current")]);
+      answer.resolve();
+      await settled();
+      expect(stub.requests).toHaveLength(1);
+    });
+
+    test("an expired token is refreshed first, at the same project, and nothing is saved", async () => {
+      const stub = new StubTransport();
+      stub.enqueue(200, Fixtures.sessionJSON({ access: "renewed", refresh: "refresh-2" }));
+      stub.enqueue(204, "");
+      const { account, store, project } = signedIn(stub, Fixtures.session({ expiresIn: 0 }));
+
+      account.signOut();
+      project.name = "two";
+      await settled();
+
+      expect(sent(stub)).toEqual([
+        ["POST", "https://one.example.com/auth/v1/token?grant_type=refresh_token", "key-one", "Bearer key-one"],
+        logout("renewed"),
+      ]);
+      expect(account.isSignedIn).toBe(false);
+      expect(store.load()).toBeNull();
+    });
+
+    test("also when the store keeps the saved sign-in", async () => {
+      const stub = new StubTransport();
+      stub.enqueue(204, "");
+      const { account } = signedIn(stub, Fixtures.session({ access: "current" }), KeepingStore);
+
+      expect(() => account.signOut()).toThrow("denied");
+      await settled();
+
+      expect(sent(stub)).toEqual([logout("current")]);
+    });
+
+    test.each([["no connection", undefined], ["a failed answer", 500]])("%s leaves the account signed out", async (_, status) => {
+      const stub = new StubTransport();
+      if (status !== undefined) stub.enqueue(status, {});
+      const { account, store } = signedIn(stub, Fixtures.session({ access: "current" }));
+      const file: string[] = [];
+      configureLog({ isDebugBuild: true, sinks: { file: (_, text) => file.push(text), error: () => {} } });
+      try {
+        account.signOut();
+        await settled();
+      } finally {
+        configureLog({ isDebugBuild: false, sinks: { error: () => {} } });
+      }
+
+      expect(sent(stub)).toEqual([logout("current")]);
+      expect(account.isSignedIn).toBe(false);
+      expect(store.load()).toBeNull();
+      expect(file.some((line) => line.includes("session not ended at the sign-in service"))).toBe(true);
+    });
+
+    test("signed out already, nothing is sent", async () => {
+      const stub = new StubTransport();
+      const { account } = signedIn(stub, Fixtures.session());
+      stub.enqueue(204, "");
+      account.signOut();
+      account.signOut();
+      await settled();
+
+      expect(stub.requests).toHaveLength(1);
+    });
   });
 
   /** A rejected refresh token signs out and says so as a rejection, even when the store keeps the
