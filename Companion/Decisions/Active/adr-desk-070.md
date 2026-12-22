@@ -46,3 +46,7 @@ browser, not a webview inside another app, so it is unaffected.
 - Amends ADR-DESK-018's dev-environment amendment: the sign-in's project is the snapshot at start (the stored switch,
   as no account is signed in yet), checked against the session's email at the end; the refresh keeps asking by the
   session's email.
+- Signing out (2026-12-22) also ends this session at the sign-in service (`AuthClient.endSession`,
+  `logout?scope=local`): the session is Voice's own, so the browser and other devices stay signed in. The app signs
+  out first and nothing waits for the request; an expired token is refreshed first, at the project read once at the
+  start; a failure is only logged and the session stays until it expires. A refused refresh sends nothing.
