@@ -88,9 +88,15 @@ export class InMemoryPrivacyKeyStore implements PrivacyKeyStore {
 }
 
 export class InMemorySessionStore implements SessionStore {
+  /** While true every read fails, as a locked credential store's does. */
+  refusesLoad = false;
+  loads = 0;
+
   constructor(private session: TabMailSession | null = null) {}
 
   load(): TabMailSession | null {
+    this.loads += 1;
+    if (this.refusesLoad) throw new Error("locked");
     return this.session;
   }
 

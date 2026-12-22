@@ -101,6 +101,86 @@ describe("AccountModel", () => {
     expect(account.session).toEqual(previous);
   });
 
+  /** A failed read is not "nothing saved": the saved sign-in is read again when the user next needs it. */
+  describe("a saved sign-in whose first read failed", () => {
+    const saved = Fixtures.session({ access: "saved" });
+
+    function unread(session: TabMailSession | null = saved) {
+      const store = new InMemorySessionStore(session);
+      store.refusesLoad = true;
+      const account = new AccountModel(client(new StubTransport()), store);
+      const heard = { changes: 0, accountChanges: 0 };
+      account.observe(() => (heard.changes += 1));
+      account.onAccountChange = () => (heard.accountChanges += 1);
+      return { store, account, heard };
+    }
+
+    test("is signed in with once a later read succeeds, and not read again after", async () => {
+      const { store, account, heard } = unread();
+      expect(account.isSignedIn).toBe(false);
+
+      // Still refused: signed out, nothing said, and the saved sign-in untouched.
+      account.readSavedAgain();
+      expect([account.isSignedIn, heard, store.loads]).toEqual([false, { changes: 0, accountChanges: 0 }, 2]);
+
+      store.refusesLoad = false;
+      account.readSavedAgain();
+      expect(account.session).toEqual(saved);
+      expect(await account.validToken()).toBe("saved");
+      expect(heard).toEqual({ changes: 1, accountChanges: 1 });
+
+      account.readSavedAgain();
+      expect([store.loads, heard]).toEqual([3, { changes: 1, accountChanges: 1 }]);
+    });
+
+    test("a later read that finds nothing means signed out, and is the last", () => {
+      const { store, account } = unread(null);
+      store.refusesLoad = false;
+      account.readSavedAgain();
+      account.readSavedAgain();
+      expect([account.isSignedIn, store.loads]).toEqual([false, 2]);
+    });
+
+    test("a sign-in meanwhile stands: the saved one is not read over it", () => {
+      const { store, account } = unread();
+      const adopted = Fixtures.session({ access: "adopted" });
+      account.adopt(adopted);
+      store.refusesLoad = false;
+      account.readSavedAgain();
+      expect([account.session, store.loads]).toEqual([adopted, 1]);
+    });
+
+    test("a sign-in the store refused to keep leaves the saved one to be read", () => {
+      const { store, account } = unread();
+      store.save = () => {
+        throw new Error("locked");
+      };
+      expect(() => account.adopt(Fixtures.session({ access: "adopted" }))).toThrow("locked");
+      store.refusesLoad = false;
+      account.readSavedAgain();
+      expect(account.session).toEqual(saved);
+    });
+  });
+
+  test("a first read that finds nothing means signed out, and is the only one", () => {
+    const store = new InMemorySessionStore();
+    const account = new AccountModel(client(new StubTransport()), store);
+    account.readSavedAgain();
+    expect([account.isSignedIn, store.loads]).toEqual([false, 1]);
+  });
+
+  /** The sign-out holds although the store kept the sign-in: it is not read back before the next launch. */
+  test("a sign-out the store refuses is not undone by a later read", () => {
+    const store = new InMemorySessionStore(Fixtures.session());
+    const account = new AccountModel(client(new StubTransport()), store);
+    store.clear = () => {
+      throw new Error("denied");
+    };
+    expect(() => account.signOut()).toThrow("denied");
+    account.readSavedAgain();
+    expect(account.isSignedIn).toBe(false);
+  });
+
   test("a fresh token is used without refreshing", async () => {
     const stub = new StubTransport();
     const account = new AccountModel(client(stub), new InMemorySessionStore(Fixtures.session({ access: "fresh" })));

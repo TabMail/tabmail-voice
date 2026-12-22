@@ -835,10 +835,12 @@ function launch(): void {
     windows.showWelcome();
   }
 
-  /** Opens Settings, with the input devices and the email apps read afresh as it opens. */
+  /** Opens Settings, with the input devices and the email apps read afresh as it opens, and a saved sign-in that
+   * couldn't be read read again. */
   function showSettings(): void {
     // A Settings window opening afresh has no recorder up: one left from the last is closed.
     if (!windows.isOpen("settings")) closeHotkeyRecorder();
+    account.readSavedAgain();
     permissions.refresh();
     windows.showSettings();
     void gnomeIntegration?.refresh();

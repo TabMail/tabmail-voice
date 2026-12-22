@@ -26,13 +26,14 @@ export class KeychainSessionStore implements SessionStore {
     this.entry = platform === "win32" ? new WindowsSessionCredential(entry) : entry;
   }
 
+  /** Null when nothing is saved; throws when the store refuses the read, or what it holds can't be read. */
   load(): TabMailSession | null {
     try {
       const stored = this.entry.getPassword();
       return stored ? sessionFromWire(JSON.parse(stored)) : null;
     } catch (error) {
       log.error(`KeychainSessionStore: load failed: ${errorName(error)}`);
-      return null;
+      throw error;
     }
   }
 
