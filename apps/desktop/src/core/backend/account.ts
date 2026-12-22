@@ -74,7 +74,7 @@ export class AuthClient {
   async refresh(session: TabMailSession): Promise<TabMailSession> {
     const project = this.projectFor(session.userEmail);
     const { body, status } = await this.post(project, "auth/v1/token?grant_type=refresh_token", { refresh_token: session.refreshToken });
-    if ([400, 401, 403].includes(status)) throw new AuthError("refreshRejected");
+    if (status === 400 && hasErrorCode(parse(body))) throw new AuthError("refreshRejected");
     if (status !== 200) throw new AuthError("failed", `Couldn't refresh your session (HTTP ${status}).`);
     const refreshed = sessionFromWire(parse(body));
     if (refreshed.userID !== session.userID) throw new AuthError("refreshRejected");
@@ -103,6 +103,12 @@ function parse(body: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** The sign-in service refuses a session with a 400 that carries an `error_code`. Any other failed answer
+ * (a proxy page, a refused public key, a rate limit) says nothing about the session, which is kept. */
+function hasErrorCode(answer: unknown): boolean {
+  return typeof (answer as { error_code?: unknown } | null | undefined)?.error_code === "string";
 }
 
 /** Where the signed-in session is kept. */
@@ -160,7 +166,7 @@ export class AccountModel extends Observable {
   }
 
   /** A usable access token, refreshing first if it expires soon (or `forceRefresh`). Null when
-   * signed out; signs out when the refresh token is rejected. */
+   * signed out; signs out only when the sign-in service refuses the refresh token. */
   async validToken(forceRefresh = false): Promise<string | null> {
     if (this.refreshing) return this.refreshing;
     const current = this.current;
