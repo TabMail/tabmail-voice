@@ -342,11 +342,11 @@ describe("AccountModel", () => {
       expect(stub.requests).toHaveLength(1);
     });
 
-    test("an expired token is refreshed first, at the same project, and nothing is saved", async () => {
+    test("a token that expires soon is refreshed first, at the same project, and nothing is saved", async () => {
       const stub = new StubTransport();
       stub.enqueue(200, Fixtures.sessionJSON({ access: "renewed", refresh: "refresh-2" }));
       stub.enqueue(204, "");
-      const { account, store, project } = signedIn(stub, Fixtures.session({ expiresIn: 0 }));
+      const { account, store, project } = signedIn(stub, Fixtures.session({ expiresIn: config.tokenRefreshLeewaySeconds - 1 }));
 
       account.signOut();
       project.name = "two";
@@ -356,6 +356,20 @@ describe("AccountModel", () => {
         ["POST", "https://one.example.com/auth/v1/token?grant_type=refresh_token", "key-one", "Bearer key-one"],
         logout("renewed"),
       ]);
+      expect(account.isSignedIn).toBe(false);
+      expect(store.load()).toBeNull();
+    });
+
+    test("a refused refresh asks for nothing more", async () => {
+      const stub = new StubTransport();
+      stub.enqueue(400, { error_code: "refresh_token_not_found" });
+      stub.enqueue(204, "");
+      const { account, store } = signedIn(stub, Fixtures.session({ expiresIn: 0 }));
+
+      account.signOut();
+      await settled();
+
+      expect(stub.requests.map((request) => request.url)).toEqual(["https://one.example.com/auth/v1/token?grant_type=refresh_token"]);
       expect(account.isSignedIn).toBe(false);
       expect(store.load()).toBeNull();
     });
