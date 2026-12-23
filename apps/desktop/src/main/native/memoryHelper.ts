@@ -172,9 +172,10 @@ export class MemoryHelper implements AgentMemory {
 
   /** Ends the helper for good (the app quits): closing its stdin ends it once its work under way is
    * written. */
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
     this.end();
+    await Promise.all(this.running.values());
   }
 
   /** Asks the running helper, started and initialized first if it isn't. */

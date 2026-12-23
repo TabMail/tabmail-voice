@@ -267,19 +267,25 @@ on a long page a dictation had no screen context.
   - the privacy fixture (`tests/privacy-fixture.cpp`) counts every content request on a protected element (name,
     value, text) as a forbidden read. It no longer counts moving into one, which is structure.
 
-*Amendment (2026-12-23, #572): quitting waits for the two readers to end.*
-- **Problem:** they were killed as the app quit, with no wait, and on Windows the app then often stayed running with
-  no window: with the released 0.7.6, 11 of 30 quits, 7 of them in the 20 where nothing had been read. What stayed
-  was the main process, answering nothing, with its GPU and utility processes (115 to 150 MB) and a dead tray icon.
-  No helper was left. In a trial that closed the readers' input and waited for them, 0 of 40. Closing it without
-  waiting did not help (3 of 10). Why Electron stays is not known.
-- **Decision:** at quit the app closes both readers' input, on every platform, and waits for both to end, at most
-  `readerStopTimeout` (1 s; the measured waits were 9 to 43 ms). One still running then is killed: a read stuck in a
-  provider may never see its input close. The wait runs beside the recordings' (`recordingsDeleteAtQuitTimeout`,
-  2 s), so the longest quit is no longer than before (on macOS a slow restore of the Globe key comes before both, and
-  with a stuck reader can add up to the 1 s). The update's restart quits the same way, and the Windows installer
-  gives the app about 1.3 s, more than the limit, before it ends it.
+*Amendment (2026-12-23, #572): quitting waits for every helper to end, then 50 ms.*
+- **Problem:** on Windows the app often stayed running after quitting, with no window: the released 0.7.6 in 11 of 30
+  quits. What stayed was the main process, answering nothing, with its GPU and utility processes (115 to 150 MB)
+  and a dead tray icon. No helper was left.
+- **What the stacks of six stuck main processes show** (Windows 11 24H2 for ARM, build 26100.10248, Electron 45.8.2):
+  Electron waits, with no time limit, for Windows to confirm a cancelled watch (`UnregisterWaitEx`): in four on a
+  process (`uv__process_close`, as Node is taken down), in two on a registry key (`ObjectWatcher::StopWatching`, as
+  a window closes). Windows' own pool threads were idle, and no other thread was seen to block them.
+- **Not proven:** what sets it off. Our reading is that a helper ends at the moment another watch is cancelled.
+  Waiting for the two readers only, with the others ending as the app quit, still left it running in 7 of 124;
+  waiting for every helper did in 0 of 20, and only pausing 50 ms in 0 of 22.
+- **Decision:** at quit the app closes every helper's input, on every platform, and waits for all of them together to
+  end, at most `helperStopTimeout` (1 s; the measured waits were 9 to 43 ms). Only a reader still running then is
+  killed: a read stuck in a provider may never see its input close. Any other is left as before, since it may be
+  writing. Then the last quit comes `quitPause` (50 ms) later. The wait runs beside the recordings'
+  (`recordingsDeleteAtQuitTimeout`, 2 s), so the longest quit grows by the pause only (on macOS a slow restore of the
+  Globe key comes before both, and with a stuck helper can add up to the 1 s). The update's restart quits the same
+  way, and the Windows installer gives the app about 1.3 s, more than the limit and the pause, before it ends it.
 - **Known limits:**
-  - a reader killed at the limit is not waited for again, so that rare quit can still leave the app running;
+  - a helper still running at the limit can end as the app quits, so that rare quit can still leave the app running;
   - a process an earlier version left behind stays until the computer restarts, unless starting the app again
     replaces it, as it does for most of them.

@@ -54,8 +54,8 @@ export interface HelperOptions {
   restartExitCode?: number;
   /** Helper implements fire-and-forget cancel requests for queued native mutations. */
   cancelRequests?: boolean;
-  /** `stop` waits for the helper to end, at most this long (milliseconds), then kills it: a read stuck
-   * in a provider may never see its stdin close, and must not outlive the app. */
+  /** `stop` kills the helper if it is still running this long (milliseconds) after: a read stuck in a
+   * provider may never see its stdin close, and must not outlive the app. */
   stopTimeout?: number;
 }
 
@@ -97,8 +97,8 @@ export class HelperClient {
     this.launch();
   }
 
-  /** Stops the helper for good: closing its stdin ends it. With a `stopTimeout`, resolves once it has
-   * ended or been killed; without one, at once. */
+  /** Stops the helper for good: closing its stdin ends it. Resolves once it has ended, or been killed at
+   * its `stopTimeout`; without one, only its end resolves it. */
   stop(): Promise<void> {
     this.stopped = true;
     if (this.restartTimer !== null) clearTimeout(this.restartTimer);
@@ -109,9 +109,9 @@ export class HelperClient {
     child?.stdin.end();
     const { name, stopTimeout } = this.options;
     // One that could not be spawned has no process, and never says it exited.
-    if (!child || child.pid === undefined || stopTimeout === undefined) return Promise.resolve();
+    if (!child || child.pid === undefined) return Promise.resolve();
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const timer = stopTimeout === undefined ? undefined : setTimeout(() => {
         log.debug(`${name}: still running ${stopTimeout} ms after it was stopped; killed`);
         child.kill("SIGKILL");
         resolve();

@@ -118,7 +118,7 @@ const app = vi.hoisted(() => ({
   /** The writing style and knowledge base the controller was given (ADR-DESK-063). */
   prompts: null as import("../../src/core/personalization/prompts.js").UserPrompts | null,
   /** Memory as the app made it: a stand-in that keeps it in a list. */
-  memory: null as (import("../support/fakeMemory.js").FakeMemory & { options: { directory: string }; stops: number }) | null,
+  memory: null as (import("../support/fakeMemory.js").FakeMemory & { options: { directory: string }; stops: number; ended: Promise<void> }) | null,
   /** The full name `voice-macos` gives for the account; null for a reply without one. */
   fullName: null as string | null,
   /** The main helper's `wordFrequencies` answer: by default "Today" is an everyday word, every other unseen. */
@@ -527,8 +527,11 @@ vi.mock("../../src/main/native/memoryHelper.js", async (importOriginal) => {
         super();
         app.memory = this;
       }
+      /** What `stop` answers: ended at once, unless the test holds it. */
+      ended: Promise<void> = Promise.resolve();
       stop() {
         this.stops += 1;
+        return this.ended;
       }
     },
   };
@@ -2666,7 +2669,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch(platform);
     const reader = app.helpers.get("voice-field-reader")!;
     const main = app.helpers.get(mainName)!;
-    expect(reader.options).toMatchObject({ stopTimeout: config.readerStopTimeout });
+    expect(reader.options).toMatchObject({ stopTimeout: config.helperStopTimeout });
     expect(reader.options.args ?? []).toEqual([]);
     expect(basename(reader.options.executable)).toBe(executable);
     expect(dirname(reader.options.executable)).toBe(dirname(main.options.executable));
@@ -2800,34 +2803,53 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.stored.get("excludedApps")).toEqual([]);
   });
 
-  /** On Windows the app could stay running after quitting when its two readers were killed as it quit
-   * (ADR-DESK-053): on every platform the last quit goes through only once both have ended. */
-  test.each(["darwin", "win32", "linux"] as const)("on %s quitting waits for the screen reader and the field reader to end", async (platform) => {
+  /** On Windows the app could stay running after quitting when helpers ended as it quit (ADR-DESK-053):
+   * on every platform the last quit goes through only once every helper has ended, whichever is last,
+   * and a pause has passed. */
+  test.each(["darwin", "win32", "linux"] as const)("on %s quitting waits for every helper to end, then pauses", async (platform) => {
     await launch(platform);
-    const readers = ["voice-screen-reader", "voice-field-reader"].map((name) => app.helpers.get(name)!);
-    const end = readers.map((reader) => {
-      let ended = () => {};
-      reader.ended = new Promise<void>((resolve) => {
-        ended = resolve;
+    const names = [...app.helpers.keys()].filter((name) => app.helpers.get(name)!.lifecycle.includes("start"));
+    expect(names).toEqual(expect.arrayContaining(["voice-hotkey", "voice-screen-reader", "voice-field-reader", "voice-microphone", { darwin: "voice-macos", win32: "voice-windows", linux: "voice-linux" }[platform]]));
+    if (platform === "win32") expect(names).toContain("voice-accessibility-activator");
+    for (const last of [...names, "memory"]) {
+      app.quits = 0;
+      await launch(platform);
+      const helpers = [...names.map((name) => app.helpers.get(name)!), app.memory!];
+      const ends = helpers.map((helper) => {
+        let end = () => {};
+        helper.ended = new Promise<void>((resolve) => {
+          end = resolve;
+        });
+        return () => end();
       });
-      return () => ended();
-    });
-    const turns = () => new Promise((resolve) => setTimeout(resolve, 50));
-
-    app.appEvents.get("before-quit")?.({ preventDefault() {} });
-    await vi.waitFor(() => expect(readers.map((reader) => reader.lifecycle)).toEqual([["start", "stop"], ["start", "stop"]]));
-    await turns();
-    expect(app.quits).toBe(0);
-    end[platform === "win32" ? 1 : 0]!();
-    await turns();
-    expect(app.quits).toBe(0);
-    end[platform === "win32" ? 0 : 1]!();
-    await vi.waitFor(() => expect(app.quits).toBe(1));
+      app.appEvents.get("before-quit")?.({ preventDefault() {} });
+      const at = last === "memory" ? helpers.length - 1 : names.indexOf(last);
+      ends.forEach((end, index) => index !== at && end());
+      await new Promise((resolve) => setTimeout(resolve, config.quitPause * 3));
+      expect(app.quits, `${last} still runs`).toBe(0);
+      const from = performance.now();
+      ends[at]!();
+      await vi.waitFor(() => expect(app.quits).toBe(1), { interval: 5 });
+      // Timers may fire a millisecond early by this clock.
+      expect(performance.now() - from, last).toBeGreaterThan(config.quitPause - 2);
+    }
   });
 
-  /** The two waits run side by side, so the readers' limit never makes the longest quit longer. */
-  test("the readers' limit is within the recordings' at quit", () => {
-    expect(config.readerStopTimeout).toBeLessThanOrEqual(config.recordingsDeleteAtQuitTimeout);
+  /** One limit for all of them together: a helper that never ends holds quitting only up to it. */
+  test("helpers that never end hold quitting only up to the one limit", async () => {
+    await launch("win32");
+    for (const helper of [...app.helpers.values(), app.memory!]) helper.ended = new Promise<void>(() => {});
+    const from = performance.now();
+    app.appEvents.get("before-quit")?.({ preventDefault() {} });
+    await new Promise((resolve) => setTimeout(resolve, config.helperStopTimeout / 2));
+    expect(app.quits).toBe(0);
+    await vi.waitFor(() => expect(app.quits).toBe(1), { timeout: config.helperStopTimeout * 2, interval: 10 });
+    expect(performance.now() - from).toBeLessThan(config.helperStopTimeout * 1.5);
+  });
+
+  /** Waited for side by side, so the helpers' limit never makes the longest quit longer. */
+  test("the helpers' limit is within the recordings' at quit", () => {
+    expect(config.helperStopTimeout).toBeLessThanOrEqual(config.recordingsDeleteAtQuitTimeout);
   });
 
   /** A slow screen read must never hold up a paste: on every platform it runs in voice-screen-reader,
@@ -2841,7 +2863,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch(platform);
     const reader = app.helpers.get("voice-screen-reader")!;
     const main = app.helpers.get(mainName)!;
-    expect(reader.options).toMatchObject({ stopTimeout: config.readerStopTimeout });
+    expect(reader.options).toMatchObject({ stopTimeout: config.helperStopTimeout });
     expect(reader.options.args ?? []).toEqual([]);
     expect(basename(reader.options.executable)).toBe(executable);
     expect(dirname(reader.options.executable)).toBe(dirname(main.options.executable));

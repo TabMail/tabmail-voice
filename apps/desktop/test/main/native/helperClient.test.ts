@@ -396,17 +396,26 @@ describe("HelperClient", () => {
       }
     });
 
-    test("without a stopTimeout it waits for nothing and kills nothing", async () => {
+    test("without a stopTimeout it resolves once the helper has ended, and never kills a stuck one", async () => {
       const client = helper();
       const id = await pid(client);
-      void client.request("hang").catch(() => undefined);
+      await client.request("endSlowly", { ms: 200 });
+      await client.stop();
+      expect(running(id)).toBe(false);
+
+      const stuck = helper();
+      const stuckID = await pid(stuck);
+      void stuck.request("hang").catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 50));
       try {
-        await client.stop();
+        let stopped = false;
+        void stuck.stop().then(() => {
+          stopped = true;
+        });
         await new Promise((resolve) => setTimeout(resolve, 300));
-        expect(running(id)).toBe(true);
+        expect([stopped, running(stuckID)]).toEqual([false, true]);
       } finally {
-        end(id);
+        end(stuckID);
       }
     });
 
