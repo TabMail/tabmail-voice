@@ -51,7 +51,7 @@ const app = vi.hoisted(() => ({
   privacyKeys: new Map<string, string>(),
   refusesRead: false,
   refusesDelete: false,
-  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; timeouts: Map<string, number | undefined>; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
+  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopTimeout?: number }; lifecycle: string[]; ended: Promise<void>; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; timeouts: Map<string, number | undefined>; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
   capture: null as AudioCapture | null,
   paste: null as ((text: string, signal: AbortSignal, target: number) => Promise<void>) | null,
   copy: null as ((text: string) => Promise<boolean>) | null,
@@ -469,7 +469,7 @@ vi.mock("../../src/main/native/helperClient.js", () => ({
     onExit: (() => void) | undefined;
     readonly requests: { method: string; params: unknown; signal?: AbortSignal }[] = [];
     readonly events = new Map<string, (message: Record<string, unknown>) => void>();
-    constructor(readonly options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }) {
+    constructor(readonly options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopTimeout?: number }) {
       app.helpers.set(options.name, this);
       this.replies.set("captureTarget", { window: options.name === "voice-screen-reader" ? "00000000-0000-0000-0000-000000000001" : 42, pid: 42 });
       this.replies.set("preparePaste", { transaction: 7 });
@@ -487,8 +487,11 @@ vi.mock("../../src/main/native/helperClient.js", () => ({
       this.lifecycle.push("start");
       this.onStart?.();
     }
+    /** What `stop` answers: ended at once, unless the test holds it. */
+    ended: Promise<void> = Promise.resolve();
     stop() {
       this.lifecycle.push("stop");
+      return this.ended;
     }
     restart() {
       this.lifecycle.push("restart");
@@ -2663,7 +2666,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch(platform);
     const reader = app.helpers.get("voice-field-reader")!;
     const main = app.helpers.get(mainName)!;
-    expect(reader.options).toMatchObject({ stopEndsAtOnce: true });
+    expect(reader.options).toMatchObject({ stopTimeout: config.readerStopTimeout });
     expect(reader.options.args ?? []).toEqual([]);
     expect(basename(reader.options.executable)).toBe(executable);
     expect(dirname(reader.options.executable)).toBe(dirname(main.options.executable));
@@ -2797,8 +2800,38 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.stored.get("excludedApps")).toEqual([]);
   });
 
+  /** On Windows the app could stay running after quitting when its two readers were killed as it quit
+   * (ADR-DESK-053): on every platform the last quit goes through only once both have ended. */
+  test.each(["darwin", "win32", "linux"] as const)("on %s quitting waits for the screen reader and the field reader to end", async (platform) => {
+    await launch(platform);
+    const readers = ["voice-screen-reader", "voice-field-reader"].map((name) => app.helpers.get(name)!);
+    const end = readers.map((reader) => {
+      let ended = () => {};
+      reader.ended = new Promise<void>((resolve) => {
+        ended = resolve;
+      });
+      return () => ended();
+    });
+    const turns = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+    app.appEvents.get("before-quit")?.({ preventDefault() {} });
+    await vi.waitFor(() => expect(readers.map((reader) => reader.lifecycle)).toEqual([["start", "stop"], ["start", "stop"]]));
+    await turns();
+    expect(app.quits).toBe(0);
+    end[platform === "win32" ? 1 : 0]!();
+    await turns();
+    expect(app.quits).toBe(0);
+    end[platform === "win32" ? 0 : 1]!();
+    await vi.waitFor(() => expect(app.quits).toBe(1));
+  });
+
+  /** The two waits run side by side, so the readers' limit never makes the longest quit longer. */
+  test("the readers' limit is within the recordings' at quit", () => {
+    expect(config.readerStopTimeout).toBeLessThanOrEqual(config.recordingsDeleteAtQuitTimeout);
+  });
+
   /** A slow screen read must never hold up a paste: on every platform it runs in voice-screen-reader,
-   * a program of its own (ADR-DESK-053), started with the app and ended at once when the app quits;
+   * a program of its own (ADR-DESK-053), started with the app and ended when the app quits;
    * the main helper, which pastes, is never asked to read the screen. */
   test.each([
     ["darwin", "voice-macos", "voice-screen-reader"],
@@ -2808,7 +2841,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch(platform);
     const reader = app.helpers.get("voice-screen-reader")!;
     const main = app.helpers.get(mainName)!;
-    expect(reader.options).toMatchObject({ stopEndsAtOnce: true });
+    expect(reader.options).toMatchObject({ stopTimeout: config.readerStopTimeout });
     expect(reader.options.args ?? []).toEqual([]);
     expect(basename(reader.options.executable)).toBe(executable);
     expect(dirname(reader.options.executable)).toBe(dirname(main.options.executable));

@@ -740,6 +740,10 @@ export const contactStoreRequestTimeout = eventStoreRequestTimeout;
 export const fileStoreRequestTimeout = 30_000;
 /** A crashed helper is restarted after this long. */
 export const helperRestartDelay = 1_000;
+/** Quitting waits at most this long (milliseconds) for the screen reader and the field reader to end;
+ * one still running then is killed (ADR-DESK-053). They end within about 50 ms; only a read stuck in
+ * another app takes longer. No longer than `recordingsDeleteAtQuitTimeout`, waited for alongside. */
+export const readerStopTimeout = 1_000;
 /** On macOS the Dock icon, shown while Settings, the welcome wizard or the last screen context is
  * open (ADR-DESK-065), is hidden no sooner than this long after it was shown: Electron ignores a
  * `dock.hide()` within a second of `dock.show()` (macOS can otherwise leave two icons), which would

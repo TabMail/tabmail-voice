@@ -19,8 +19,8 @@ its own, not a mode of the big helpers — the Unix philosophy, one program doin
   On Linux the reader keeps its own record of what has focus, and the AppArmor profile lets it
   leave the app's profile as `voice-linux` does, since AT-SPI accepts only unconfined peers.
 - **The app owns the reader's lifetime** (`ScreenReader`, `src/main/native/screenReader.ts`, over
-  a `HelperClient` named `voice-screen-reader`). It starts with the app and is killed at quit
-  (`stopEndsAtOnce`: a read stuck in a provider never reads its closed stdin). A new read while
+  a `HelperClient` named `voice-screen-reader`). It starts with the app and ends at quit
+  (`stopTimeout`, amended 2026-12-23 below). A new read while
   the last is still going, or a read past `screenReaderTimeout` (the longest a recording runs), kills
   the reader and starts it afresh (`HelperClient.restart`), so a stuck provider never holds a read
   back or keeps a process alive. A read that answered, refused or ended with the process leaves it
@@ -124,7 +124,7 @@ a per-platform one — a separate program, a screen reader and a focused-field r
   unchanged.
 - **The app owns its lifetime as it does the screen reader's** (`FieldReader`,
   `src/main/native/fieldReader.ts`, over a `HelperClient` named `voice-field-reader` with
-  `stopEndsAtOnce`): started with the app, killed at quit; a watch that starts while a read is still
+  `stopTimeout`): started with the app, ended at quit; a watch that starts while a read is still
   going, or a request past `fieldReaderTimeout` (`correctionWatchDuration`), restarts it. On Linux it
   takes requests only after its start-up focus lookup, as the screen reader does. The AppArmor
   profile lets it leave the app's profile (`Ux`) as the other helpers do.
@@ -266,3 +266,19 @@ on a long page a dictation had no screen context.
   - the shared walk still never asks for a password element's children, and refuses an excluded page as before;
   - the privacy fixture (`tests/privacy-fixture.cpp`) counts every content request on a protected element (name,
     value, text) as a forbidden read. It no longer counts moving into one, which is structure.
+
+*Amendment (2026-12-23, #572): quitting waits for the two readers to end.*
+- **Problem:** they were killed as the app quit, with no wait, and on Windows the app then often stayed running with
+  no window: with the released 0.7.6, 11 of 30 quits, 7 of them in the 20 where nothing had been read. What stayed
+  was the main process, answering nothing, with its GPU and utility processes (115 to 150 MB) and a dead tray icon.
+  No helper was left. In a trial that closed the readers' input and waited for them, 0 of 40. Closing it without
+  waiting did not help (3 of 10). Why Electron stays is not known.
+- **Decision:** at quit the app closes both readers' input, on every platform, and waits for both to end, at most
+  `readerStopTimeout` (1 s; the measured waits were 9 to 43 ms). One still running then is killed: a read stuck in a
+  provider may never see its input close. The wait runs beside the recordings' (`recordingsDeleteAtQuitTimeout`,
+  2 s), so the longest quit is no longer than before. The update's restart quits the same way, and the Windows
+  installer waits 10 s for the app before it ends it.
+- **Known limits:**
+  - a reader killed at the limit is not waited for again, so that rare quit can still leave the app running;
+  - a process an earlier version left behind stays until the computer restarts, unless starting the app again
+    replaces it, as it does for most of them.

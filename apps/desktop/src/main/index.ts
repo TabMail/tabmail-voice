@@ -275,10 +275,10 @@ function launch(): void {
       : macHelper;
   // The screen is read by a program of its own, so a slow read never holds up a paste
   // (`ScreenReader`, ADR-DESK-053).
-  const screenReaderHelper = new HelperClient({ name: "voice-screen-reader", executable: join(helpers, process.platform === "win32" ? "voice-screen-reader.exe" : "voice-screen-reader"), stopEndsAtOnce: true });
+  const screenReaderHelper = new HelperClient({ name: "voice-screen-reader", executable: join(helpers, process.platform === "win32" ? "voice-screen-reader.exe" : "voice-screen-reader"), stopTimeout: config.readerStopTimeout });
   const screenReader = new ScreenReader(screenReaderHelper);
   // So is the focused field for correction learning (`FieldReader`).
-  const fieldReaderHelper = new HelperClient({ name: "voice-field-reader", executable: join(helpers, process.platform === "win32" ? "voice-field-reader.exe" : "voice-field-reader"), stopEndsAtOnce: true });
+  const fieldReaderHelper = new HelperClient({ name: "voice-field-reader", executable: join(helpers, process.platform === "win32" ? "voice-field-reader.exe" : "voice-field-reader"), stopTimeout: config.readerStopTimeout });
   const accessibilityActivator = process.platform === "win32"
     ? new HelperClient({ name: "voice-accessibility-activator", executable: join(helpers, "voice-windows.exe"), args: ["--accessibility-activator"] })
     : null;
@@ -1493,7 +1493,7 @@ function launch(): void {
   app.on("second-instance", showSettings);
 
   // Quitting first deletes the recordings and stops the helpers; every quit asked for meanwhile waits
-  // for that (or the recordings' bound), and the last one, once it is done, goes through.
+  // for that (or its bounds), and the last one, once it is done, goes through.
   let quitting: "no" | "cleaning" | "done" = "no";
   app.on("before-quit", (event) => {
     // Every time, the last just before the library's quit-time install.
@@ -1508,14 +1508,15 @@ function launch(): void {
       .then(() => {
         hotkeyHelper.stop();
         nativeHelper.stop();
-        screenReaderHelper.stop();
-        fieldReaderHelper.stop();
+        // Waited for: on Windows the app could stay running after quitting when they were killed as it
+        // quit (ADR-DESK-053, amended 2026-12-23).
+        const readersEnded = Promise.all([screenReaderHelper.stop(), fieldReaderHelper.stop()]);
         microphoneHelper.stop();
         memory.stop();
         deviceSync.stop();
         prompts.flushHistory();
         accessibilityActivator?.stop();
-        return Promise.all([logFile.flush(), recordingsDeleted]);
+        return Promise.all([logFile.flush(), recordingsDeleted, readersEnded]);
       })
       .finally(() => {
         quitting = "done";
