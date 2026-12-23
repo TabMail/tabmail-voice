@@ -340,14 +340,20 @@ describe("HelperClient", () => {
     const end = (id: number) => {
       if (running(id)) process.kill(id, "SIGKILL");
     };
-
-    test("with a stopTimeout it resolves once the helper has ended by itself", async () => {
+    /** How many helpers the log says were killed, from here on. */
+    const kills = () => {
       const lines: string[] = [];
-      configureLog({ isDebugBuild: true, sinks: { file: (text) => lines.push(text), error: () => {} } });
+      configureLog({ isDebugBuild: true, sinks: { file: (_level, text) => lines.push(text), error: () => {} } });
+      return () => lines.filter((line) => line.includes("killed")).length;
+    };
+
+    test("with a stopTimeout it resolves once the helper has ended by itself, well before the limit", async () => {
+      const killed = kills();
       const client = helper({ stopTimeout: 10_000 });
       const id = await pid(client);
       await client.request("endSlowly", { ms: 300 });
       let stopped = false;
+      const from = performance.now();
       const stop = client.stop().then(() => {
         stopped = true;
       });
@@ -355,11 +361,22 @@ describe("HelperClient", () => {
       expect([stopped, running(id)]).toEqual([false, true]);
       await stop;
       expect(running(id)).toBe(false);
-      expect(lines.some((line) => line.includes("killed"))).toBe(false);
+      expect(performance.now() - from).toBeLessThan(5_000);
+      expect(killed()).toBe(0);
+    });
+
+    test("a helper that ended by itself is not killed at the limit after all", async () => {
+      const killed = kills();
+      const client = helper({ stopTimeout: 1_000 });
+      await pid(client);
+      await client.stop();
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      expect(killed()).toBe(0);
     });
 
     /** A stuck helper never reads its closed stdin. */
     test("with a stopTimeout a stuck helper is killed at the limit, not before", async () => {
+      const killed = kills();
       const client = helper({ stopTimeout: 400 });
       const id = await pid(client);
       void client.request("hang").catch(() => undefined);
@@ -373,6 +390,7 @@ describe("HelperClient", () => {
         // Timers may fire a millisecond early by this clock.
         expect(performance.now() - from).toBeGreaterThan(390);
         expect(await eventually(() => !running(id))).toBe(true);
+        expect(killed()).toBe(1);
       } finally {
         end(id);
       }

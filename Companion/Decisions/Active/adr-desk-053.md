@@ -276,8 +276,9 @@ on a long page a dictation had no screen context.
 - **Decision:** at quit the app closes both readers' input, on every platform, and waits for both to end, at most
   `readerStopTimeout` (1 s; the measured waits were 9 to 43 ms). One still running then is killed: a read stuck in a
   provider may never see its input close. The wait runs beside the recordings' (`recordingsDeleteAtQuitTimeout`,
-  2 s), so the longest quit is no longer than before. The update's restart quits the same way, and the Windows
-  installer waits 10 s for the app before it ends it.
+  2 s), so the longest quit is no longer than before (on macOS a slow restore of the Globe key comes before both, and
+  with a stuck reader can add up to the 1 s). The update's restart quits the same way, and the Windows installer
+  gives the app about 1.3 s, more than the limit, before it ends it.
 - **Known limits:**
   - a reader killed at the limit is not waited for again, so that rare quit can still leave the app running;
   - a process an earlier version left behind stays until the computer restarts, unless starting the app again
