@@ -897,7 +897,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
   test.each<[string, boolean]>([["cut", true], ["not cut", false]])("an agent request's screen leaves out the text near a cut edge (%s)", async (_, cut) => {
     const value = "K7#X".repeat(10).slice(0, 39) + "Q";
     const renderedText = `${value} ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes\n» ask ‸`;
-    prefs.value = { ...defaultSettings() };
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1061,7 +1060,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
    * past it, is hidden in the repeat too (ADR-DESK-008). */
   test("an agent request's screen hides a value cued only near a cut edge where it repeats", async () => {
     const renderedText = `Your verification code is 482193. ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes 482193\n» ask ‸`;
-    prefs.value = { ...defaultSettings() };
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1081,7 +1079,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
   test.each<[string, "window" | "request" | "kb"]>([["the whole window", "window"], ["the spoken request", "request"], ["the knowledge base", "kb"]])("an agent request's screen leaves out whole a value %s cues across a band's end", async (_, cue) => {
     const inWindow = cue === "window";
     const renderedText = `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\nnotes\n» ask ‸`;
-    prefs.value = { ...defaultSettings() };
     if (cue === "kb") {
       const id = keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id) as string;
       expect(prompts.addKnowledge(`Verification code is [CODE_${id}].`, [{ kind: "CODE", id, value: "482193" }]).outcome).toBe("saved");
@@ -1104,7 +1101,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
    * a cut shown read too: the read the screen was cut from is still scanned, so a code cued only near the cut stays
    * hidden where it repeats. */
   test.each<[string, boolean]>([["no cut", false], ["a cut", true]])("an agent request over a whole window past the filter's bound is still sent (shown read with %s)", async (_, cut) => {
-    prefs.value = { ...defaultSettings() };
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1890,7 +1886,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
     /** Text copied from an unpasted note keeps the written text, without caret spacing. */
     test.each<["dictation" | "agent"]>([["dictation"], ["agent"]])("%s text after a delimiter is not spaced when copied", async (mode) => {
-      prefs.value = { ...defaultSettings() };
       const written = "Synthetic composed result.";
       transcription.enqueue(200, mode === "agent" ? { text: request } : cleanedReply);
       if (mode === "agent") completions.enqueue(200, writes("compose", written));
@@ -1915,7 +1910,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
       { tool: "compose", selectedText: "", before: "Previous. ", after: " Next", expected: "Written." },
       { tool: "edit", selectedText: "Old text", before: "(", after: ")", expected: "Written." },
     ] as const)("$tool uses dictation spacing with selection '$selectedText', before '$before', after '$after'", async ({ tool, selectedText, before, after, expected }) => {
-      prefs.value = { ...defaultSettings() };
       transcription.enqueue(200, { text: request });
       completions.enqueue(200, writes(tool, "Written."));
       const { controller, pastes, history } = makeController({ capture: new CountingCapture(true) });
@@ -1928,7 +1922,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
 
     test.each(["dictation", "agent"] as const)("%s pastes into the captured target after another window takes focus", async (mode) => {
-      prefs.value = { ...defaultSettings() };
       transcription.enqueue(200, mode === "agent" ? { text: request } : cleanedReply);
       if (mode === "agent") completions.enqueue(200, writes("compose", cleaned));
       const targets: number[] = [];
@@ -3845,7 +3838,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
       /** Compose and Edit look up memory too: what they write can reuse an earlier exchange. */
       test.each([["compose", ""], ["edit", "old selection"]] as const)("%s recalls earlier exchanges", async (tool, selected) => {
-        prefs.value = { ...prefs.value };
         const at = Date.now() - 24 * 60 * 60 * 1_000;
         const earlier = memoryRow("launch budget", "The earlier budget was 500.", at, "earlier");
         memory.rows.push(earlier);

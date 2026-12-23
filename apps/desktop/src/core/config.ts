@@ -792,7 +792,7 @@ export const linuxRelaunchPollSeconds = 0.2;
 export const termsURL = "https://tabmail.ai/terms";
 export const privacyURL = "https://tabmail.ai/privacy";
 export const welcomeWindowSize = { width: 560, height: 660 };
-/** An agent tool's icon beside its switch in Settings and the welcome wizard. */
+/** An app's icon beside its switch in Settings and the welcome wizard. */
 export const settingsToolIconSize = 14;
 /** Top rail, as in the Thunderbird welcome wizard: category labels over one bubble per step. */
 export const welcomeRailBubbleSize = 8;
