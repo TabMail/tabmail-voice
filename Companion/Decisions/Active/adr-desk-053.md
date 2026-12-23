@@ -278,14 +278,19 @@ on a long page a dictation had no screen context.
 - **Not proven:** what sets it off. Our reading is that a helper ends at the moment another watch is cancelled.
   Waiting for the two readers only, with the others ending as the app quit, still left it running in 7 of 124;
   waiting for every helper did in 0 of 20, and only pausing 50 ms in 0 of 22.
+- **Measured with both, as decided below:** 0 of 201 quits left it running on Windows 11 for ARM, and 0 of 201 on x64
+  (GitHub's `windows-2025` runner, build 26100). So for each, at most about 1.5% of quits still can (95%). The released code left
+  it running in 2 of 6 and 3 of 67 of the same runs, so x64 has the fault too, more rarely.
 - **Decision:** at quit the app closes every helper's input, on every platform, and waits for all of them together to
-  end, at most `helperStopTimeout` (1 s; the measured waits were 9 to 43 ms). Only a reader still running then is
+  end, at most `helperStopTimeout` (1 s; the two readers ended within 9 to 43 ms when measured). Only a reader still running then is
   killed: a read stuck in a provider may never see its input close. Any other is left as before, since it may be
   writing. Then the last quit comes `quitPause` (50 ms) later. The wait runs beside the recordings'
   (`recordingsDeleteAtQuitTimeout`, 2 s), so the longest quit grows by the pause only (on macOS a slow restore of the
   Globe key comes before both, and with a stuck helper can add up to the 1 s). The update's restart quits the same
   way, and the Windows installer gives the app about 1.3 s, more than the limit and the pause, before it ends it.
 - **Known limits:**
+  - programs run once for one task (an update's signature check, a file search, a calendar or contacts request) are not
+    waited for;
   - a helper still running at the limit can end as the app quits, so that rare quit can still leave the app running;
   - a process an earlier version left behind stays until the computer restarts, unless starting the app again
     replaces it, as it does for most of them.

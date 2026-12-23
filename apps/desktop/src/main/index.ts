@@ -1507,8 +1507,8 @@ function launch(): void {
     const recordingsDeleted = lastRecording.close(config.recordingsDeleteAtQuitTimeout);
     void (globeKey?.restore() ?? Promise.resolve())
       .then(() => {
-        // All waited for, up to one limit: on Windows the app could stay running after quitting when
-        // helpers ended as it quit (ADR-DESK-053, amended 2026-12-23).
+        // All waited for, up to one limit: on Windows the app could stay running after quitting. That a
+        // helper ending as it quits sets it off is our reading, not proven (ADR-DESK-053, amended 2026-12-23).
         const helpersEnded = Promise.all([hotkeyHelper, nativeHelper, screenReaderHelper, fieldReaderHelper, microphoneHelper, memory, accessibilityActivator].map((helper) => helper?.stop()));
         deviceSync.stop();
         prompts.flushHistory();

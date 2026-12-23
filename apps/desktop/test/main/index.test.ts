@@ -2803,8 +2803,8 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.stored.get("excludedApps")).toEqual([]);
   });
 
-  /** On Windows the app could stay running after quitting when helpers ended as it quit (ADR-DESK-053):
-   * on every platform the last quit goes through only once every helper has ended, whichever is last,
+  /** On Windows the app could stay running after quitting, by our reading when a helper ended as it quit
+   * (ADR-DESK-053): on every platform the last quit goes through only once every helper has ended, whichever is last,
    * and a pause has passed. */
   test.each(["darwin", "win32", "linux"] as const)("on %s quitting waits for every helper to end, then pauses", async (platform) => {
     await launch(platform);
