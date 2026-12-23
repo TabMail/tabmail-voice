@@ -568,6 +568,19 @@ The step runs for the UI Automation and the system caret, not a classic edit con
 selection's anchor or the field's frame. A field with no text pattern, or nothing at that point,
 keeps the caret as drawn.
 
+**Amendment 2026-12-23 — on Windows, a caret no element holds is placed on the empty line it is drawn on (#402).**
+On an empty line of Firefox's CodeMirror page (Overleaf-like) no element of the editor holds the
+caret: the field and every line give `caretOffset` -1, and UI Automation gives none either. The screen
+read then had no text around the caret (3 of 3 runs on main, 2026-12-23). The one position Firefox
+gives is the window's caret object, whose bottom is right (above). When the walk of a rich editor's
+elements finds no caret, and the field selects nothing, the helper walks them once more with the point
+on the caret's own line (the point `caretLine` uses). An element with no text but its `<br>`'s line
+break, whose box holds that point, gets the caret at its start; the shared walk and the core are
+unchanged. Only an empty line is taken: its start is its only place, while on a line with text the
+box says nothing of where in the line the caret is, so there the caret stays unread. A caret an
+element holds is never replaced, and the read's checks for a change are the same. The second walk runs
+only in this case.
+
 **Amendment 2026-12-17 (#524): an element with no block child is not walked.** In Chrome on the Mac a
 code editor's line is a block of a dozen inline highlighted pieces (CodeMirror, 13 a line on the
 browser pages), each an element Accessibility lists. The block walk placed every one, so the

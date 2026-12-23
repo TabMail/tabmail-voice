@@ -1274,22 +1274,9 @@ private:
         return line;
     }
     static JSON accessibleCaret(IUIAutomationElement* element, HWND expected) {
-        GUITHREADINFO info{}; info.cbSize = sizeof(info);
-        if (!GetGUIThreadInfo(GetWindowThreadProcessId(expected, nullptr), &info) ||
-            !info.hwndFocus || GetAncestor(info.hwndFocus, GA_ROOT) != expected) return nullptr;
-        ComPtr<IAccessible> caret;
-        if (FAILED(AccessibleObjectFromWindow(info.hwndFocus, static_cast<DWORD>(OBJID_CARET),
-            IID_PPV_ARGS(&caret))) || !caret) return nullptr;
-        VARIANT child; VariantInit(&child); child.vt = VT_I4; child.lVal = CHILDID_SELF;
-        VARIANT state; VariantInit(&state);
-        const HRESULT status = caret->get_accState(child, &state);
-        const bool visible = SUCCEEDED(status) && state.vt == VT_I4 &&
-            !(state.lVal & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN));
-        VariantClear(&state);
-        if (!visible) return nullptr;
-        long x = 0, y = 0, width = 0, height = 0;
-        if (FAILED(caret->accLocation(&x, &y, &width, &height, child)) ||
-            width < 0 || height <= 0 || GetForegroundWindow() != expected) return nullptr;
+        const auto caret = AccessibleText::drawnCaret(expected);
+        if (!caret) return nullptr;
+        const long x = caret->left, y = caret->top, width = caret->right - caret->left, height = caret->bottom - caret->top;
         RECT frame{};
         require(element->get_CurrentBoundingRectangle(&frame));
         // A window-level caret must belong to the already validated focused field.

@@ -14,7 +14,9 @@ export const anchorHeightRatio = { min: 0.5, max: 2 };
 
 /** Reads known to fail where a recorded issue is open, by system, then "browser page case read" (as
  * `"firefox codemirror long-empty-line readScreen"`), to the issue's number. The change fixing one removes
- * it here: a read listed here that passes fails the run until it is. */
+ * it here: a read listed here that passes fails the run until it is. A system with none (Windows) is not
+ * listed. A page that fails as a whole is never recorded: whatever stopped it (a page not loaded, not in
+ * front, a wrong selection) fails the run. */
 export const knownFailures = {
   // Ubuntu 26.04 ARM64, Firefox 157 and Chromium 156 snaps (2026-11-06, 2026-11-07). #390: the field read
   // of the long compose page runs out its time limit in some runs and not others (`sometimesFailing`).
@@ -23,13 +25,6 @@ export const knownFailures = {
     "firefox compose long-mid-line focusedFieldValue": 390,
     "chrome compose long-empty-line focusedFieldValue": 390,
     "chrome compose long-mid-line focusedFieldValue": 390,
-  },
-  // Windows 11 ARM64, Edge, Chrome and Firefox (three runs on 2026-11-06 and one on 2026-11-07). #402: Firefox gives no caret on an empty line of its
-  // CodeMirror page. A page that fails as a whole is never recorded: whatever stopped it (a page not loaded, not in
-  // front, a wrong selection) fails the run.
-  win32: {
-    "firefox codemirror empty-line readScreen": 402,
-    "firefox codemirror long-empty-line readScreen": 402,
   },
   // macOS on a Mac mini (ARM64), Chrome read in the background by the debug helpers (2026-12-17). #525: the
   // field read drops an empty line.

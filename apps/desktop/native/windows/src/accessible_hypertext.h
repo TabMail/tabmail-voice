@@ -38,7 +38,10 @@ struct AccessibleHypertextSource {
         std::shared_ptr<std::wstring> units = std::make_shared<std::wstring>();
     };
 
-    explicit AccessibleHypertextSource(size_t attributeUnits) : attributesLeft(attributeUnits) {}
+    // `drawnCaret`: a point on the line the caret is drawn on, given only where no element holds the
+    // caret (Firefox's, on a code editor's empty line, #402). The empty line there gets it.
+    explicit AccessibleHypertextSource(size_t attributeUnits, std::optional<POINT> drawnCaret = std::nullopt)
+        : attributesLeft(attributeUnits), drawn(drawnCaret) {}
 
     static Node nodeOf(IUnknown* element) {
         Node result;
@@ -93,7 +96,7 @@ struct AccessibleHypertextSource {
         const HRESULT status = node.text->get_caretOffset(&offset);
         if (FAILED(status)) throw std::runtime_error("hypertext caret unavailable");
         // S_FALSE, or -1: the caret is in no text of this element's.
-        if (status == S_FALSE || offset < 0) return -1;
+        if (status == S_FALSE || offset < 0) return drawnOn(node) ? 0 : -1;
         return static_cast<int>(scalars(*node.units, offset));
     }
     std::optional<std::pair<int, int>> selection(const Node& node) {
@@ -185,6 +188,19 @@ struct AccessibleHypertextSource {
     }
 
 private:
+    // Whether the caret is drawn on this element, an empty line (its `<br>`'s "\n", or nothing). Never
+    // a line with text: where in it the caret is, its box doesn't say.
+    bool drawnOn(const Node& node) {
+        if (!drawn || (!node.units->empty() && *node.units != L"\n")) return false;
+        ComPtr<IAccessible> element;
+        VARIANT self{}; self.vt = VT_I4; self.lVal = CHILDID_SELF;
+        long x = 0, y = 0, width = 0, height = 0;
+        if (FAILED(node.element.As(&element)) || element->accLocation(&x, &y, &width, &height, self) != S_OK) return false;
+        const RECT box{x, y, x + width, y + height};
+        if (!PtInRect(&box, *drawn)) return false;
+        drawn.reset();  // One caret, in one line.
+        return true;
+    }
     static std::wstring range(IAccessibleText* text, long start, long end) {
         if (start == end) return {};
         BSTR raw = nullptr;
@@ -195,6 +211,7 @@ private:
         return std::wstring(raw, length);
     }
     size_t attributesLeft;
+    std::optional<POINT> drawn;
     // Each element read, and its size, caret and selection when its text was read.
     std::vector<std::pair<ComPtr<IAccessibleText>, std::array<long, 5>>> read;
 };

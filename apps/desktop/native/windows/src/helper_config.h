@@ -32,6 +32,7 @@ inline constexpr unsigned long long clipboardOpenWaitMs = 500;
 // Where a caret's own line is looked up (#380): the point this many pixels right of the caret's
 // left edge and above its bottom, inside the text of the line it ends on. Firefox draws a caret at
 // a line's start, or on an empty line, over the line above too; the core keeps the line found there.
+// The screen read places a caret no element holds by the same point (#402).
 inline constexpr long caretLinePointRight = 1;
 inline constexpr long caretLinePointAbove = 2;
 // The control types that lay their text out as a block of its own (a rich editor's paragraph is a
