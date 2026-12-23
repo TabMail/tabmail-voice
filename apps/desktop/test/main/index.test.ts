@@ -51,7 +51,7 @@ const app = vi.hoisted(() => ({
   privacyKeys: new Map<string, string>(),
   refusesRead: false,
   refusesDelete: false,
-  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; timeouts: Map<string, number | undefined>; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
+  helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopTimeout?: number }; lifecycle: string[]; ended: Promise<void>; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; timeouts: Map<string, number | undefined>; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
   capture: null as AudioCapture | null,
   paste: null as ((text: string, signal: AbortSignal, target: number) => Promise<void>) | null,
   copy: null as ((text: string) => Promise<boolean>) | null,
@@ -118,7 +118,7 @@ const app = vi.hoisted(() => ({
   /** The writing style and knowledge base the controller was given (ADR-DESK-063). */
   prompts: null as import("../../src/core/personalization/prompts.js").UserPrompts | null,
   /** Memory as the app made it: a stand-in that keeps it in a list. */
-  memory: null as (import("../support/fakeMemory.js").FakeMemory & { options: { directory: string }; stops: number }) | null,
+  memory: null as (import("../support/fakeMemory.js").FakeMemory & { options: { directory: string }; stops: number; ended: Promise<void> }) | null,
   /** The full name `voice-macos` gives for the account; null for a reply without one. */
   fullName: null as string | null,
   /** The main helper's `wordFrequencies` answer: by default "Today" is an everyday word, every other unseen. */
@@ -469,7 +469,7 @@ vi.mock("../../src/main/native/helperClient.js", () => ({
     onExit: (() => void) | undefined;
     readonly requests: { method: string; params: unknown; signal?: AbortSignal }[] = [];
     readonly events = new Map<string, (message: Record<string, unknown>) => void>();
-    constructor(readonly options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }) {
+    constructor(readonly options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopTimeout?: number }) {
       app.helpers.set(options.name, this);
       this.replies.set("captureTarget", { window: options.name === "voice-screen-reader" ? "00000000-0000-0000-0000-000000000001" : 42, pid: 42 });
       this.replies.set("preparePaste", { transaction: 7 });
@@ -487,8 +487,11 @@ vi.mock("../../src/main/native/helperClient.js", () => ({
       this.lifecycle.push("start");
       this.onStart?.();
     }
+    /** What `stop` answers: ended at once, unless the test holds it. */
+    ended: Promise<void> = Promise.resolve();
     stop() {
       this.lifecycle.push("stop");
+      return this.ended;
     }
     restart() {
       this.lifecycle.push("restart");
@@ -524,8 +527,11 @@ vi.mock("../../src/main/native/memoryHelper.js", async (importOriginal) => {
         super();
         app.memory = this;
       }
+      /** What `stop` answers: ended at once, unless the test holds it. */
+      ended: Promise<void> = Promise.resolve();
       stop() {
         this.stops += 1;
+        return this.ended;
       }
     },
   };
@@ -2146,6 +2152,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
       app.appEvents.get("before-quit")?.({ preventDefault() {} });
       await vi.waitFor(() => expect(relays().at(-1)).toBe(`${config.deviceSyncURL} closed`));
+      await vi.waitFor(() => expect(app.quits).toBe(1));
     } finally {
       vi.useRealTimers();
     }
@@ -2663,7 +2670,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch(platform);
     const reader = app.helpers.get("voice-field-reader")!;
     const main = app.helpers.get(mainName)!;
-    expect(reader.options).toMatchObject({ stopEndsAtOnce: true });
+    expect(reader.options).toMatchObject({ stopTimeout: config.helperStopTimeout });
     expect(reader.options.args ?? []).toEqual([]);
     expect(basename(reader.options.executable)).toBe(executable);
     expect(dirname(reader.options.executable)).toBe(dirname(main.options.executable));
@@ -2692,6 +2699,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     app.appEvents.get("before-quit")?.({ preventDefault() {} });
     await vi.waitFor(() => expect(reader.lifecycle).toEqual(["start", "stop"]));
+    await vi.waitFor(() => expect(app.quits).toBe(1));
   });
 
   /** A dictation's text reaches the settings, marking the dictionary's words in it used (ADR-DESK-038,
@@ -2797,8 +2805,57 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.stored.get("excludedApps")).toEqual([]);
   });
 
+  /** On Windows the app could stay running after quitting, by our reading when a helper ended as it quit
+   * (ADR-DESK-053): on every platform the last quit goes through only once every helper has ended, whichever is last,
+   * and a pause has passed. */
+  test.each(["darwin", "win32", "linux"] as const)("on %s quitting waits for every helper to end, then pauses", async (platform) => {
+    await launch(platform);
+    const names = [...app.helpers.keys()].filter((name) => app.helpers.get(name)!.lifecycle.includes("start"));
+    expect(names).toEqual(expect.arrayContaining(["voice-hotkey", "voice-screen-reader", "voice-field-reader", "voice-microphone", { darwin: "voice-macos", win32: "voice-windows", linux: "voice-linux" }[platform]]));
+    if (platform === "win32") expect(names).toContain("voice-accessibility-activator");
+    for (const last of [...names, "memory"]) {
+      app.quits = 0;
+      await launch(platform);
+      const helpers = [...names.map((name) => app.helpers.get(name)!), app.memory!];
+      const ends = helpers.map((helper) => {
+        let end = () => {};
+        helper.ended = new Promise<void>((resolve) => {
+          end = resolve;
+        });
+        return () => end();
+      });
+      app.appEvents.get("before-quit")?.({ preventDefault() {} });
+      const at = last === "memory" ? helpers.length - 1 : names.indexOf(last);
+      ends.forEach((end, index) => index !== at && end());
+      await new Promise((resolve) => setTimeout(resolve, config.quitPause * 3));
+      expect(app.quits, `${last} still runs`).toBe(0);
+      const from = performance.now();
+      ends[at]!();
+      await vi.waitFor(() => expect(app.quits).toBe(1), { interval: 5 });
+      // Timers may fire a millisecond early by this clock.
+      expect(performance.now() - from, last).toBeGreaterThan(config.quitPause - 2);
+    }
+  });
+
+  /** One limit for all of them together: a helper that never ends holds quitting only up to it. */
+  test("helpers that never end hold quitting only up to the one limit", async () => {
+    await launch("win32");
+    for (const helper of [...app.helpers.values(), app.memory!]) helper.ended = new Promise<void>(() => {});
+    const from = performance.now();
+    app.appEvents.get("before-quit")?.({ preventDefault() {} });
+    await new Promise((resolve) => setTimeout(resolve, config.helperStopTimeout / 2));
+    expect(app.quits).toBe(0);
+    await vi.waitFor(() => expect(app.quits).toBe(1), { timeout: config.helperStopTimeout * 2, interval: 10 });
+    expect(performance.now() - from).toBeLessThan(config.helperStopTimeout * 1.5);
+  });
+
+  /** Waited for side by side, so the helpers' limit never makes the longest quit longer. */
+  test("the helpers' limit is within the recordings' at quit", () => {
+    expect(config.helperStopTimeout).toBeLessThanOrEqual(config.recordingsDeleteAtQuitTimeout);
+  });
+
   /** A slow screen read must never hold up a paste: on every platform it runs in voice-screen-reader,
-   * a program of its own (ADR-DESK-053), started with the app and ended at once when the app quits;
+   * a program of its own (ADR-DESK-053), started with the app and ended when the app quits;
    * the main helper, which pastes, is never asked to read the screen. */
   test.each([
     ["darwin", "voice-macos", "voice-screen-reader"],
@@ -2808,7 +2865,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch(platform);
     const reader = app.helpers.get("voice-screen-reader")!;
     const main = app.helpers.get(mainName)!;
-    expect(reader.options).toMatchObject({ stopEndsAtOnce: true });
+    expect(reader.options).toMatchObject({ stopTimeout: config.helperStopTimeout });
     expect(reader.options.args ?? []).toEqual([]);
     expect(basename(reader.options.executable)).toBe(executable);
     expect(dirname(reader.options.executable)).toBe(dirname(main.options.executable));
@@ -2821,6 +2878,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     app.appEvents.get("before-quit")?.({ preventDefault() {} });
     await vi.waitFor(() => expect(reader.lifecycle).toEqual(["start", "stop"]));
+    await vi.waitFor(() => expect(app.quits).toBe(1));
   });
 
   test("Windows privacy picks an executable and passes native IDs through screen and correction reads", async () => {
@@ -3558,6 +3616,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     app.appEvents.get("before-quit")?.({ preventDefault() {} });
     await vi.waitFor(() => expect(app.memory?.stops).toBe(1));
+    await vi.waitFor(() => expect(app.quits).toBe(1));
   });
 
   /** ADR-DESK-061 (ADR-DESK-049's tip): what's new is a tip shown at a dictation until its "Don't show
@@ -4213,6 +4272,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
         expect(app.dialogs).toEqual([expect.objectContaining({ message: "TabMail Voice 9.9.9 is ready.", buttons: ["Restart Now", "Later"] })]);
         app.trayActions?.installUpdate();
         expect(updater?.installedWith).toEqual([true, true]);
+        await vi.waitFor(() => expect(app.quits).toBe(1));
       } finally {
         vi.doUnmock("../../src/main/native/windows/update.js");
       }

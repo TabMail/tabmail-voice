@@ -19,8 +19,8 @@ its own, not a mode of the big helpers — the Unix philosophy, one program doin
   On Linux the reader keeps its own record of what has focus, and the AppArmor profile lets it
   leave the app's profile as `voice-linux` does, since AT-SPI accepts only unconfined peers.
 - **The app owns the reader's lifetime** (`ScreenReader`, `src/main/native/screenReader.ts`, over
-  a `HelperClient` named `voice-screen-reader`). It starts with the app and is killed at quit
-  (`stopEndsAtOnce`: a read stuck in a provider never reads its closed stdin). A new read while
+  a `HelperClient` named `voice-screen-reader`). It starts with the app and ends at quit
+  (`stopTimeout`, amended 2026-12-23 below). A new read while
   the last is still going, or a read past `screenReaderTimeout` (the longest a recording runs), kills
   the reader and starts it afresh (`HelperClient.restart`), so a stuck provider never holds a read
   back or keeps a process alive. A read that answered, refused or ended with the process leaves it
@@ -124,7 +124,7 @@ a per-platform one — a separate program, a screen reader and a focused-field r
   unchanged.
 - **The app owns its lifetime as it does the screen reader's** (`FieldReader`,
   `src/main/native/fieldReader.ts`, over a `HelperClient` named `voice-field-reader` with
-  `stopEndsAtOnce`): started with the app, killed at quit; a watch that starts while a read is still
+  `stopTimeout`): started with the app, ended at quit; a watch that starts while a read is still
   going, or a request past `fieldReaderTimeout` (`correctionWatchDuration`), restarts it. On Linux it
   takes requests only after its start-up focus lookup, as the screen reader does. The AppArmor
   profile lets it leave the app's profile (`Ux`) as the other helpers do.
@@ -266,3 +266,31 @@ on a long page a dictation had no screen context.
   - the shared walk still never asks for a password element's children, and refuses an excluded page as before;
   - the privacy fixture (`tests/privacy-fixture.cpp`) counts every content request on a protected element (name,
     value, text) as a forbidden read. It no longer counts moving into one, which is structure.
+
+*Amendment (2026-12-23, #572): quitting waits for every helper to end, then 50 ms.*
+- **Problem:** on Windows the app often stayed running after quitting, with no window: the released 0.7.6 in 11 of 30
+  quits. What stayed was the main process, answering nothing, with its GPU and utility processes (115 to 150 MB)
+  and a dead tray icon. No helper was left.
+- **What the stacks of six stuck main processes show** (Windows 11 24H2 for ARM, build 26100.10248, Electron 45.8.2):
+  Electron waits, with no time limit, for Windows to confirm a cancelled watch (`UnregisterWaitEx`): in four on a
+  process (`uv__process_close`, as Node is taken down), in two on a registry key (`ObjectWatcher::StopWatching`, as
+  a window closes). Windows' own pool threads were idle, and no other thread was seen to block them.
+- **Not proven:** what sets it off. Our reading is that a helper ends at the moment another watch is cancelled.
+  Waiting for the two readers only, with the others ending as the app quit, still left it running in 7 of 124;
+  waiting for every helper did in 0 of 20, and only pausing 50 ms in 0 of 22.
+- **Measured with both, as decided below:** 0 of 201 quits left it running on Windows 11 for ARM, and 0 of 201 on x64
+  (GitHub's `windows-2025` runner, build 26100). So for each, at most about 1.5% of quits still can (95%). The released code left
+  it running in 2 of 6 and 3 of 67 of the same runs, so x64 has the fault too, more rarely.
+- **Decision:** at quit the app closes every helper's input, on every platform, and waits for all of them together to
+  end, at most `helperStopTimeout` (1 s; the two readers ended within 9 to 43 ms when measured). Only a reader still running then is
+  killed: a read stuck in a provider may never see its input close. Any other is left as before, since it may be
+  writing. Then the last quit comes `quitPause` (50 ms) later. The wait runs beside the recordings'
+  (`recordingsDeleteAtQuitTimeout`, 2 s), so the longest quit grows by the pause only (on macOS a slow restore of the
+  Globe key comes before both, and with a stuck helper can add up to the 1 s). The update's restart quits the same
+  way, and the Windows installer gives the app about 1.3 s, more than the limit and the pause, before it ends it.
+- **Known limits:**
+  - programs run once for one task (an update's signature check, a file search, a calendar or contacts request) are not
+    waited for;
+  - a helper still running at the limit can end as the app quits, so that rare quit can still leave the app running;
+  - a process an earlier version left behind stays until the computer restarts, unless starting the app again
+    replaces it, as it does for most of them.

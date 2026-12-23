@@ -740,6 +740,17 @@ export const contactStoreRequestTimeout = eventStoreRequestTimeout;
 export const fileStoreRequestTimeout = 30_000;
 /** A crashed helper is restarted after this long. */
 export const helperRestartDelay = 1_000;
+/** Quitting waits at most this long (milliseconds) for all the helpers together to end; then a reader
+ * still running is killed, and quitting goes on (ADR-DESK-053). The readers end within about 50 ms;
+ * one that is stuck, as in a read of another app, takes longer. No longer than
+ * `recordingsDeleteAtQuitTimeout`, waited for alongside, and with `quitPause` within the 1.3 s the
+ * Windows installer gives the app to end. */
+export const helperStopTimeout = 1_000;
+/** The last quit comes this long (milliseconds) after the helpers' end (ADR-DESK-053). On Windows the
+ * app could stay running after quitting: Electron cancelled its watch on a process or a registry key,
+ * and Windows never confirmed it. That a helper ending at that moment sets it off is our reading of
+ * the measurements, not proven. This only waits; it makes nothing certain. */
+export const quitPause = 50;
 /** On macOS the Dock icon, shown while Settings, the welcome wizard or the last screen context is
  * open (ADR-DESK-065), is hidden no sooner than this long after it was shown: Electron ignores a
  * `dock.hide()` within a second of `dock.show()` (macOS can otherwise leave two icons), which would

@@ -753,8 +753,8 @@ describe("MemoryHelper", () => {
   test("once stopped, ends its helper and starts none again", async () => {
     const memory = make();
     await memory.stats();
-    memory.stop();
-    await vi.waitFor(() => expect(ends()).toBe(1));
+    await memory.stop();
+    expect(ends(), "stop resolves only once it has ended").toBe(1);
     await expect(memory.stats()).rejects.toMatchObject({ kind: "exited" });
     memory.prepare();
     expect(starts()).toBe(1);

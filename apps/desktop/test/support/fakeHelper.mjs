@@ -9,10 +9,12 @@
 // `hang` blocks forever without reading its stdin again (a read stuck in a provider), `breaks` answers text
 // holding U+2028 and U+2029 (a terminal's box joins its rows with U+2029), which JSON leaves unescaped,
 // `crlf` answers its params on a line ended by CRLF, as the Windows helpers write, and logs a CRLF line,
+// `endSlowly` answers, and from then on the helper takes `params.ms` to exit once its stdin closes,
 // `big` answers `params.rows` rows joined by U+2029, a reply longer than one pipe read.
 import { createInterface } from "node:readline";
 
 const deferred = new Map();
+let exitDelay = 0;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -54,9 +56,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return send({ id, result: { value: Array.from({ length: params.rows }, (_, row) => `row ${row}`).join("\u2029") } });
     case "pid":
       return send({ id, result: { pid: process.pid } });
+    case "endSlowly":
+      exitDelay = params.ms;
+      return send({ id, result: {} });
     case "hang":
       for (;;);
     default:
       return send({ id, error: { message: `unknown method ${method}` } });
   }
-}).on("close", () => process.exit(0));
+}).on("close", () => setTimeout(() => process.exit(0), exitDelay));

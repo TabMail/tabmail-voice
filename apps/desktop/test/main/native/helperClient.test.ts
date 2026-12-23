@@ -18,10 +18,10 @@ describe("HelperClient", () => {
   const fakeHelper = join(__dirname, "../../support/fakeHelper.mjs");
   const clients: HelperClient[] = [];
   afterEach(() => {
-    for (const client of clients.splice(0)) client.stop();
+    for (const client of clients.splice(0)) void client.stop();
   });
 
-  function helper(options: { requestTimeout?: number; restartDelay?: number; restartExitCode?: number; stopEndsAtOnce?: boolean } = {}): HelperClient {
+  function helper(options: { requestTimeout?: number; restartDelay?: number; restartExitCode?: number; stopTimeout?: number } = {}): HelperClient {
     const client = new HelperClient({ name: "fake-helper", executable: process.execPath, args: [fakeHelper], ...options });
     clients.push(client);
     client.start();
@@ -335,22 +335,96 @@ describe("HelperClient", () => {
     expect((await failure(client.request("echo"))).kind).toBe("exited");
   });
 
-  /** A stuck helper never reads its closed stdin; one that holds nothing to clean up is killed
-   * instead, so it can't outlive the app. */
-  test.each([
-    [true, false],
-    [false, true],
-  ])("stop with stopEndsAtOnce=%s: a stuck helper still running afterwards is %s", async (stopEndsAtOnce, survives) => {
-    const client = helper({ stopEndsAtOnce });
-    const { pid } = await client.request<{ pid: number }>("pid");
-    void client.request("hang").catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    client.stop();
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(running(pid)).toBe(survives);
-    } finally {
-      if (running(pid)) process.kill(pid, "SIGKILL");
-    }
+  describe("stop", () => {
+    const pid = async (client: HelperClient) => (await client.request<{ pid: number }>("pid")).pid;
+    const end = (id: number) => {
+      if (running(id)) process.kill(id, "SIGKILL");
+    };
+    /** How many helpers the log says were killed, from here on. */
+    const kills = () => {
+      const lines: string[] = [];
+      configureLog({ isDebugBuild: true, sinks: { file: (_level, text) => lines.push(text), error: () => {} } });
+      return () => lines.filter((line) => line.includes("killed")).length;
+    };
+
+    test("with a stopTimeout it resolves once the helper has ended by itself, well before the limit", async () => {
+      const killed = kills();
+      const client = helper({ stopTimeout: 10_000 });
+      const id = await pid(client);
+      await client.request("endSlowly", { ms: 300 });
+      let stopped = false;
+      const from = performance.now();
+      const stop = client.stop().then(() => {
+        stopped = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect([stopped, running(id)]).toEqual([false, true]);
+      await stop;
+      expect(running(id)).toBe(false);
+      expect(performance.now() - from).toBeLessThan(5_000);
+      expect(killed()).toBe(0);
+    });
+
+    test("a helper that ended by itself is not killed at the limit after all", async () => {
+      const killed = kills();
+      const client = helper({ stopTimeout: 1_000 });
+      await pid(client);
+      await client.stop();
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      expect(killed()).toBe(0);
+    });
+
+    /** A stuck helper never reads its closed stdin. */
+    test("with a stopTimeout a stuck helper is killed at the limit, not before", async () => {
+      const killed = kills();
+      const client = helper({ stopTimeout: 400 });
+      const id = await pid(client);
+      void client.request("hang").catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const from = performance.now();
+      const stop = client.stop();
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(running(id)).toBe(true);
+        await stop;
+        // Timers may fire a millisecond early by this clock.
+        expect(performance.now() - from).toBeGreaterThan(390);
+        expect(await eventually(() => !running(id))).toBe(true);
+        expect(killed()).toBe(1);
+      } finally {
+        end(id);
+      }
+    });
+
+    test("without a stopTimeout it resolves once the helper has ended, and never kills a stuck one", async () => {
+      const client = helper();
+      const id = await pid(client);
+      await client.request("endSlowly", { ms: 200 });
+      await client.stop();
+      expect(running(id)).toBe(false);
+
+      const stuck = helper();
+      const stuckID = await pid(stuck);
+      void stuck.request("hang").catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      try {
+        let stopped = false;
+        void stuck.stop().then(() => {
+          stopped = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([stopped, running(stuckID)]).toEqual([false, true]);
+      } finally {
+        end(stuckID);
+      }
+    });
+
+    test("a helper that isn't running, or could not be run, is not waited for", async () => {
+      const never = new HelperClient({ name: "fake-helper", executable: process.execPath, args: [fakeHelper], stopTimeout: 60_000 });
+      await never.stop();
+      const missing = new HelperClient({ name: "fake-helper", executable: join(__dirname, "no-such-helper"), stopTimeout: 60_000 });
+      missing.start();
+      await missing.stop();
+    });
   });
 });

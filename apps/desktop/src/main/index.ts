@@ -95,6 +95,7 @@ import { shellPlacementArea } from "./native/windows/overlayArea.js";
 import { ShellGeometry } from "./native/windows/shellGeometry.js";
 import { WindowsFileStore } from "./native/windows/files.js";
 import { MacNoteStore } from "../core/agent/connectors/macos/notes.js";
+import { sleep } from "../core/util/timeout.js";
 import { osascript } from "./native/macos/osascript.js";
 import { nodeProfileFiles } from "./storage/profileFiles.js";
 import { TrayMenu } from "./tray.js";
@@ -275,10 +276,10 @@ function launch(): void {
       : macHelper;
   // The screen is read by a program of its own, so a slow read never holds up a paste
   // (`ScreenReader`, ADR-DESK-053).
-  const screenReaderHelper = new HelperClient({ name: "voice-screen-reader", executable: join(helpers, process.platform === "win32" ? "voice-screen-reader.exe" : "voice-screen-reader"), stopEndsAtOnce: true });
+  const screenReaderHelper = new HelperClient({ name: "voice-screen-reader", executable: join(helpers, process.platform === "win32" ? "voice-screen-reader.exe" : "voice-screen-reader"), stopTimeout: config.helperStopTimeout });
   const screenReader = new ScreenReader(screenReaderHelper);
   // So is the focused field for correction learning (`FieldReader`).
-  const fieldReaderHelper = new HelperClient({ name: "voice-field-reader", executable: join(helpers, process.platform === "win32" ? "voice-field-reader.exe" : "voice-field-reader"), stopEndsAtOnce: true });
+  const fieldReaderHelper = new HelperClient({ name: "voice-field-reader", executable: join(helpers, process.platform === "win32" ? "voice-field-reader.exe" : "voice-field-reader"), stopTimeout: config.helperStopTimeout });
   const accessibilityActivator = process.platform === "win32"
     ? new HelperClient({ name: "voice-accessibility-activator", executable: join(helpers, "voice-windows.exe"), args: ["--accessibility-activator"] })
     : null;
@@ -1493,7 +1494,7 @@ function launch(): void {
   app.on("second-instance", showSettings);
 
   // Quitting first deletes the recordings and stops the helpers; every quit asked for meanwhile waits
-  // for that (or the recordings' bound), and the last one, once it is done, goes through.
+  // for that (or its bounds), and the last one, once it is done, goes through.
   let quitting: "no" | "cleaning" | "done" = "no";
   app.on("before-quit", (event) => {
     // Every time, the last just before the library's quit-time install.
@@ -1506,17 +1507,14 @@ function launch(): void {
     const recordingsDeleted = lastRecording.close(config.recordingsDeleteAtQuitTimeout);
     void (globeKey?.restore() ?? Promise.resolve())
       .then(() => {
-        hotkeyHelper.stop();
-        nativeHelper.stop();
-        screenReaderHelper.stop();
-        fieldReaderHelper.stop();
-        microphoneHelper.stop();
-        memory.stop();
+        // All waited for, up to one limit: on Windows the app could stay running after quitting. That a
+        // helper ending as it quits sets it off is our reading, not proven (ADR-DESK-053, amended 2026-12-23).
+        const helpersEnded = Promise.all([hotkeyHelper, nativeHelper, screenReaderHelper, fieldReaderHelper, microphoneHelper, memory, accessibilityActivator].map((helper) => helper?.stop()));
         deviceSync.stop();
         prompts.flushHistory();
-        accessibilityActivator?.stop();
-        return Promise.all([logFile.flush(), recordingsDeleted]);
+        return Promise.all([logFile.flush(), recordingsDeleted, Promise.race([helpersEnded, sleep(config.helperStopTimeout)])]);
       })
+      .finally(() => sleep(config.quitPause))
       .finally(() => {
         quitting = "done";
         app.quit();
