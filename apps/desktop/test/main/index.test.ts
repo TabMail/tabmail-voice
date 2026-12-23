@@ -7,7 +7,7 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { screen as blankScreen } from "../support/screens.js";
 import { handBack } from "../support/browserSignIn.js";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { ConnectorTool } from "../../src/core/agent/connectors/contract.js";
 import { connectorIDs } from "../../src/core/agent/connectors/index.js";
 import { mailtoURL } from "../../src/core/agent/connectors/email.js";
@@ -49,6 +49,7 @@ const app = vi.hoisted(() => ({
   credential: null as string | null,
   /** The privacy-key service's items, by account: apart from the sign-in item `credential` holds. */
   privacyKeys: new Map<string, string>(),
+  refusesRead: false,
   refusesDelete: false,
   helpers: new Map<string, { options: { name: string; executable: string; args?: string[]; restartExitCode?: number; stopEndsAtOnce?: boolean }; lifecycle: string[]; restart: () => void; onStart: (() => void) | undefined; onExit: (() => void) | undefined; requests: { method: string; params: unknown; signal?: AbortSignal }[]; timeouts: Map<string, number | undefined>; events: Map<string, (message: Record<string, unknown>) => void>; hold: boolean; unanswered: { method: string; params: unknown; answer: (error?: Error) => void }[]; replies: Map<string, unknown> }>(),
   capture: null as AudioCapture | null,
@@ -327,6 +328,7 @@ vi.mock("@napi-rs/keyring", () => ({
 
     getPassword(): string | null {
       if (this.keyAccount !== null) return app.privacyKeys.get(this.keyAccount) ?? null;
+      if (app.refusesRead) throw new Error("locked");
       return app.credential;
     }
     getSecret(): number[] | null {
@@ -2156,6 +2158,27 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch("darwin");
     await vi.waitFor(() => expect(app.syncSockets.map((socket) => socket.url)).toEqual([`${config.deviceSyncURL}?pass=pass-1`]));
     expect(app.passRequests).toEqual([{ url: "https://sync.tabmail.ai/ws/pass", authorization: "Bearer access" }]);
+  });
+
+  /** A credential store locked at launch: Settings opening reads the saved sign-in again, shows the account, and
+   * what follows the account (Device Sync) follows. */
+  test("Settings reads a saved sign-in again that couldn't be read at launch", async () => {
+    app.stored.set("hasConsentedToDictationData", true);
+    signInStored();
+    const { credential } = app;
+    const email = () => (app.handlers.get(channels.getState)?.({}, "settings") as { email: string | null }).email;
+    app.refusesRead = true;
+    onTestFinished(() => {
+      app.refusesRead = false;
+    });
+    await launch("darwin");
+    app.trayActions?.showSettings();
+    expect([email(), app.syncSockets.length, app.credential]).toEqual([null, 0, credential]);
+
+    app.refusesRead = false;
+    app.trayActions?.showSettings();
+    expect([email(), app.credential]).toEqual(["tester@example.com", credential]);
+    await vi.waitFor(() => expect(app.syncSockets).toHaveLength(1));
   });
 
   /** Device Sync carries no AI request: a user who opted out of AI still syncs, pass and all. */

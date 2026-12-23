@@ -7,15 +7,17 @@ import { AccountModel, AuthClient } from "../../../src/core/backend/account.js";
 import { KeychainSessionStore, saveFailedMessage, savedSignInKeptMessage } from "../../../src/main/storage/keychainSessionStore.js";
 import { Fixtures, StubTransport } from "../../support/stubs.js";
 
-/** The system's credential store, in memory: one item, and a switch each to refuse a write or a
+/** The system's credential store, in memory: one item, and a switch each to refuse a read, a write or a
  * delete. The real one is never touched. */
-const credentials = vi.hoisted(() => ({ stored: null as string | null, refusesSave: false, refusesDelete: false }));
+const credentials = vi.hoisted(() => ({ stored: null as string | null, refusesRead: false, refusesSave: false, refusesDelete: false }));
 vi.mock("@napi-rs/keyring", () => ({
   Entry: class {
     getPassword(): string | null {
+      if (credentials.refusesRead) throw new Error("locked");
       return credentials.stored;
     }
     getSecret(): number[] | null {
+      if (credentials.refusesRead) throw new Error("locked");
       const stored = credentials.stored;
       if (stored === null) return null;
       return [...(stored.startsWith("binary:") ? Buffer.from(stored.slice(7), "base64") : Buffer.from(stored, "utf16le"))];
@@ -39,6 +41,7 @@ vi.mock("@napi-rs/keyring", () => ({
 
 beforeEach(() => {
   credentials.stored = null;
+  credentials.refusesRead = false;
   credentials.refusesSave = false;
   credentials.refusesDelete = false;
 });
@@ -58,6 +61,24 @@ describe("KeychainSessionStore", () => {
     expect(() => model.signOut()).not.toThrow();
     expect(new KeychainSessionStore().load()).toBeNull();
     expect(account(new StubTransport()).isSignedIn).toBe(false);
+  });
+
+  /** A refused read says nothing about what is saved: it throws, where an empty store answers null, and leaves the
+   * stored item as it was. The account then signs in with it once a read succeeds. */
+  test.each(["darwin", "win32", "linux"] as const)("on %s a read the store refuses throws, and the sign-in is kept for a later one", (platform) => {
+    expect(new KeychainSessionStore(platform).load()).toBeNull();
+    new KeychainSessionStore(platform).save(signedInSession());
+    const stored = credentials.stored;
+    credentials.refusesRead = true;
+
+    expect(() => new KeychainSessionStore(platform).load()).toThrow("locked");
+    const model = new AccountModel(new AuthClient(new StubTransport().transport), new KeychainSessionStore(platform));
+    model.readSavedAgain();
+    expect([model.isSignedIn, credentials.stored]).toEqual([false, stored]);
+
+    credentials.refusesRead = false;
+    model.readSavedAgain();
+    expect([model.session?.accessToken, credentials.stored]).toEqual(["access-a", stored]);
   });
 
   test("signing out with nothing stored is no failure", () => {

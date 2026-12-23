@@ -59,6 +59,14 @@ in the app first, then removes the saved sign-in; when the store refuses, its er
 app's words, that the sign-in may come back at the next launch, and Settings shows it. A refused save (sign-in or refresh) fails with the app's own
 message and leaves the account as it was, as the Swift store's throwing `save` does.
 
+**Amendment 2026-12-22 (#562): a saved sign-in the credential store refuses to read.** The app read the
+saved sign-in once, at launch, and took a failed read (the store locked, access refused) for no saved
+sign-in: signed out until a restart. `SessionStore.load` now throws when the read fails and answers null
+only when nothing is saved. After a failed read `AccountModel.readSavedAgain` reads it again as a
+dictation starts (before that dictation's settings, which follow the account) and as Settings opens, until
+a read succeeds or the user signs in or out. Between those, no timer reads it, and after a read that
+succeeded, even one that found nothing, it is not read again. A failed read never changes what is saved.
+
 **Amendment 2026-09-27 (owner): Settings in a branded sidebar.** The Electron Settings page was the
 Swift app's single grouped form on a flat gray; the owner found it "bland" and wanted it "themed and
 look professional", and chose, from three looks, the branded sidebar. Settings is now a

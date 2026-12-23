@@ -126,6 +126,7 @@ function hasErrorCode(answer: unknown): boolean {
 
 /** Where the signed-in session is kept. */
 export interface SessionStore {
+  /** Null when nothing is saved. Throws when the read fails: a sign-in may be saved all the same. */
   load(): TabMailSession | null;
   save(session: TabMailSession): void;
   clear(): void;
@@ -134,6 +135,8 @@ export interface SessionStore {
 /** The signed-in TabMail account and its access token. */
 export class AccountModel extends Observable {
   private current: TabMailSession | null;
+  /** Whether the saved sign-in is still to be read: the last read failed, and nobody has signed in or out since. */
+  private isUnread = false;
   /** Supabase refresh tokens are single-use: concurrent refreshes would invalidate each other, so
    * every caller awaits the one in flight, and gets what it gave its own caller. */
   private refreshing: Promise<string | null> | null = null;
@@ -146,7 +149,27 @@ export class AccountModel extends Observable {
     private readonly store: SessionStore,
   ) {
     super();
-    this.current = store.load();
+    this.current = this.readSaved();
+  }
+
+  /** Reads the saved sign-in again if the last read failed (the credential store was locked, or refused), and signs
+   * in with it. Called where the user next needs the account: as a dictation starts and as Settings opens. */
+  readSavedAgain(): void {
+    if (!this.isUnread) return;
+    const saved = this.readSaved();
+    if (saved) this.set(saved);
+  }
+
+  private readSaved(): TabMailSession | null {
+    try {
+      const saved = this.store.load();
+      this.isUnread = false;
+      return saved;
+    } catch {
+      // The store logged it.
+      this.isUnread = true;
+      return null;
+    }
   }
 
   get session(): TabMailSession | null {
@@ -247,6 +270,7 @@ export class AccountModel extends Observable {
   private set(session: TabMailSession | null): void {
     const previousUser = this.current?.userID ?? null;
     this.current = session;
+    this.isUnread = false;
     if ((session?.userID ?? null) !== previousUser) this.onAccountChange?.();
     this.changed();
   }

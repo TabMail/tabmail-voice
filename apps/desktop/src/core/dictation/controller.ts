@@ -499,6 +499,8 @@ export class DictationController extends Observable {
       this.discard();
     }
     if (!isResting(this.currentPhase)) return;
+    // Before the settings, which follow the account: a saved sign-in that couldn't be read is read again.
+    this.deps.account.readSavedAgain();
     // First, before anything else: the settings this dictation uses, whatever changes meanwhile.
     const settings = this.deps.settings();
     this.dictationSettings = settings;

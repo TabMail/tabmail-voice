@@ -7,7 +7,7 @@ import { PrivacyExchange } from "../../../src/core/privacyFilter/module/privacyF
 import { PrivacyFilterError } from "../../../src/core/privacyFilter/module/privacyFilter/config.js";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import type { AccountModel } from "../../../src/core/backend/account.js";
+import { AccountModel, AuthClient } from "../../../src/core/backend/account.js";
 import { type AgentChat, emptyChat, type EventQuestion } from "../../../src/core/agent/chat.js";
 import { type ConnectorID, connectorIDs } from "../../../src/core/agent/connectors/index.js";
 import type { ConnectorTool, ToolQuestion, ToolSettings } from "../../../src/core/agent/connectors/contract.js";
@@ -42,7 +42,7 @@ import { FakeMemory } from "../../support/fakeMemory.js";
 import { screen as blankScreen } from "../../support/screens.js";
 import { decodeFLAC } from "../../support/flacDecoder.js";
 import { keyedId } from "../../../src/core/privacyFilter/module/privacyFilter/keyedId.js";
-import { CountingCapture, deferred, eventually, Fixtures, loggedContent, passesLuhn, signedIn, StubTransport, testPrivacyKey, tone, withoutClock } from "../../support/stubs.js";
+import { CountingCapture, deferred, eventually, Fixtures, InMemorySessionStore, loggedContent, passesLuhn, signedIn, StubTransport, testPrivacyKey, tone, withoutClock } from "../../support/stubs.js";
 import { concat, random, room, speech } from "../../support/speech.js";
 import { bundledEngine, type PrivacySessionContext, type PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 import { leaks, placeholderOf, ROUND_TRIP_KINDS } from "../../support/privacyRoundTripKinds.js";
@@ -3317,6 +3317,33 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
       expect(controller.phase).toEqual(failed(message));
       expect([capture.starts, reads, transcription.requests.length, completions.requests.length, pastes.length]).toEqual([0, 0, 0, 0, 0]);
+    });
+
+    /** The saved sign-in couldn't be read at launch: a dictation reads it again as it starts, before the settings
+     * it uses, which follow the account, and goes on signed in. */
+    test("a dictation reads a saved sign-in again that couldn't be read at launch", async () => {
+      const store = new InMemorySessionStore(Fixtures.session());
+      store.refusesLoad = true;
+      const account = new AccountModel(new AuthClient(auth.transport), store);
+      const capture = new CountingCapture(true);
+      const { controller } = makeController({ account, capture });
+
+      controller.handle("start");
+      expect([controller.phase, capture.starts]).toEqual([failed("Sign in to TabMail in Settings to dictate."), 0]);
+
+      store.refusesLoad = false;
+      const signedInAtSettings: boolean[] = [];
+      const { value } = prefs;
+      prefs = {
+        get value() {
+          signedInAtSettings.push(account.isSignedIn);
+          return value;
+        },
+      };
+      controller.handle("start");
+      expect([account.email, controller.phase.kind, capture.starts]).toEqual([Fixtures.email, "arming", 1]);
+      expect(signedInAtSettings[0]).toBe(true);
+      controller.handle("cancel");
     });
 
     /** Canceled while the transcription runs: nothing is cleaned up or pasted, and the overlay just
