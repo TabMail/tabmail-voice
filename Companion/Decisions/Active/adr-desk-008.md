@@ -167,7 +167,9 @@ CJK and emoji), and the cursor's column is taken from the same graphemes, so a l
 gives one width for two graphemes (Arabic lam-alef), which a terminal draws in two columns, moves
 neither. A terminal set to draw a character otherwise (iTerm2's ambiguous-width letters, some emoji
 sequences) still has that row's borders a column off: a row whose borders are not at the cursor's
-border columns ends the box.
+border columns ends the box. A soft hyphen counts as one column, though `unicode-width` gives it none (issue
+#181, 2026-12-23): VTE 0.84, Windows Terminal and Terminal.app draw it in one, and iTerm2, which draws none,
+leaves it out of the text it gives. A Khmer subscript measures two, as all four draw it (issue #182).
 
 
 **Amendment 2026-10-26 — agent writing uses the same paste spacing.** Compose and Edit pass

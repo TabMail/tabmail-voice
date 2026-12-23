@@ -38,6 +38,13 @@ impl Cell<'_> {
     }
 }
 
+/// The columns a terminal draws a grapheme in: Unicode's width, but one for a soft hyphen, which
+/// `unicode-width` gives none: VTE, Windows Terminal and Terminal.app draw it, and iTerm2, which does
+/// not, leaves it out of its text.
+fn width(text: &str) -> usize {
+    if text == "\u{AD}" { 1 } else { text.width() }
+}
+
 /// `row`'s characters, each at its column: the widths of the graphemes before it. A ligature
 /// Unicode gives one width for two graphemes (Arabic lam-alef) still takes a column for each, as a
 /// terminal draws it. Legacy graphemes: an extended one joins a mark that comes before what it marks
@@ -53,7 +60,7 @@ fn cells(row: &str) -> Vec<Cell<'_>> {
                 start,
                 text,
             };
-            column += text.width();
+            column += width(text);
             cell
         })
         .collect()
@@ -127,7 +134,7 @@ pub(crate) fn caret_box(projected: &Value) -> Option<CaretBox> {
     // the same cells the borders are found in; a cursor inside a grapheme is after it.
     let offset = at - row_start;
     let column = row.iter().find(|cell| cell.start >= offset).map_or_else(
-        || row.last().map_or(0, |cell| cell.column + cell.text.width()),
+        || row.last().map_or(0, |cell| cell.column + width(cell.text)),
         |cell| cell.column,
     );
     let left = row
