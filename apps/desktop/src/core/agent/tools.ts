@@ -12,25 +12,18 @@ import type { ThunderbirdRelay } from "./connectors/thunderbird/relay.js";
  * chat relay. A tool that hands the request to another app goes through that app's connector
  * (ADR-DESK-020). Each tool's bubble shows above the pill while agent mode listens, and its border
  * circles while it runs. Edit and Compose are never offered together: the selection decides which
- * (each definition's `available`). Edit and Compose (`switchableAgentToolIDs`) can be switched off in
- * Settings and the welcome wizard, and are on by default (owner, 2026-09-26). Answer has no switch and
- * is always offered (owner, 2026-10-27: "I don't think it should even exist"), so every request has
- * somewhere to go.
+ * (each definition's `available`). None has a switch: they are what agent mode is, so every request can
+ * write and has somewhere to go (owner, 2026-12-22, for Edit and Compose, which had one from 2026-09-26;
+ * 2026-10-27 for Answer). Switches are for the connectors (`isSwitchableConnectorID`).
  */
 export type AgentToolID = "edit" | "compose" | "thunderbird" | "answer";
 
 export const agentToolIDs: readonly AgentToolID[] = ["edit", "compose", "thunderbird", "answer"];
 
-/** The tools agent mode offers (Settings and the welcome wizard list those with a switch,
- * `switchableAgentToolIDs`). Thunderbird's is left out
- * until the native connector to TabMail's add-on replaces its chat relay (owner, 2026-09-29: "right
+/** The tools agent mode offers. Thunderbird's is left out until the native connector to TabMail's add-on replaces its chat relay (owner, 2026-09-29: "right
  * now it's just clunky"), so the other tools can be tried without it; its code stays for that
  * connector (ADR-DESK-037). Offering it here again brings it back everywhere. */
 export const offeredAgentToolIDs: readonly AgentToolID[] = agentToolIDs.filter((tool) => tool !== "thunderbird");
-
-/** The offered tools the user can switch off, which Settings and the welcome wizard list: all but
- * Answer, which is always on. */
-export const switchableAgentToolIDs: readonly AgentToolID[] = offeredAgentToolIDs.filter((tool) => tool !== "answer");
 
 export function isAgentToolID(name: unknown): name is AgentToolID {
   return typeof name === "string" && (agentToolIDs as readonly string[]).includes(name);
@@ -94,7 +87,7 @@ export interface AgentTool {
   /** The icon shown in the tool's bubble (an SF Symbol name on macOS), unless it shows the app's
    * icon (Thunderbird's). */
   symbolName: string;
-  /** What the tool does, under its switch in Settings and the welcome wizard. */
+  /** What the tool does, in its bubble's tooltip. */
   settingsDescription: string;
   /** What the tool did with its text, shown over it in the chat window; null for Answer, whose text
    * is the reply itself. */

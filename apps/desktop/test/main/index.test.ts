@@ -2042,40 +2042,16 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.clipboard).toEqual([text]);
   });
 
-  /** An agent tool's switch is stored and shows in the Settings and welcome windows; a name that is
-   * no switchable agent tool (Answer has none), or a value that is no boolean (even one that reads as
-   * on or off), is refused and changes nothing. */
-  test("an agent tool's switch", async () => {
-    await launch("darwin");
-    const state = (name: string) => app.handlers.get(channels.getState)?.({}, name) as { enabledTools: string[] };
-
-    expect(await send({ type: "setAgentToolEnabled", tool: "compose", value: false })).toEqual({ error: null });
-    for (const value of ["false", "true", 1, null]) {
-      expect(await send({ type: "setAgentToolEnabled", tool: "compose", value })).toEqual({ error: expect.any(String) });
-    }
-    expect(state("settings").enabledTools).toEqual(["edit"]);
-    expect(await send({ type: "setAgentToolEnabled", tool: "compose", value: true })).toEqual({ error: null });
-    expect(state("settings").enabledTools).toEqual(["edit", "compose"]);
-    expect(await send({ type: "setAgentToolEnabled", tool: "compose", value: false })).toEqual({ error: null });
-    expect(await send({ type: "setAgentToolEnabled", tool: "retired-tool", value: false })).toEqual({ error: expect.any(String) });
-    // Answer has no switch, nor has Thunderbird's tool while it isn't offered (ADR-DESK-037): one sent
-    // anyway is refused and changes nothing.
-    expect(await send({ type: "setAgentToolEnabled", tool: "answer", value: false })).toEqual({ error: expect.any(String) });
-    expect(await send({ type: "setAgentToolEnabled", tool: "thunderbird", value: false })).toEqual({ error: expect.any(String) });
-
-    expect(state("settings").enabledTools).toEqual(["edit"]);
-    expect(state("welcome").enabledTools).toEqual(["edit"]);
-  });
-
   /** On macOS the Answer tool reaches Calendar, Reminders, Contacts and Files through `voice-macos`,
    * the email app, Notes and Messages through osascript, and the web with pages opened in the browser, and each has a switch, stored and shown in the Settings
-   * and welcome windows; a name that is no app is refused. */
+   * and welcome windows; a name that is no app is refused, and so is TabMail Voice's own Settings tool,
+   * which has no switch and stays on (owner, 2026-12-22). */
   test("on macOS, Calendar, Reminders, Contacts, Files, Email, Notes, Messages and Web and their switches", async () => {
     await launch("darwin");
     const state = (name: string) => app.handlers.get(channels.getState)?.({}, name) as { connectors: string[]; enabledConnectors: string[] };
 
     expect(app.connectorTools.map((tool) => tool.name)).toEqual(["calendar_read", "calendar_event_create", "calendar_event_read", "calendar_event_edit", "calendar_event_delete", "reminders_read", "reminder_create", "contacts_search", "contacts_add", "files_search", "file_open", "file_read_pdf", "email_compose", "notes_search", "notes_create", "messages_send", "web_read", "web_open", "change_setting"]);
-    // Every app with a switch has its tools, and every tool's app a switch.
+    // Every app has its tools, and every tool's app is listed.
     expect(new Set(app.connectorTools.map((tool) => tool.connector))).toEqual(new Set(connectorIDs));
     await app.connectorTools.find((tool) => tool.name === "calendar_read")?.run({}, signal, toolSettings, testRecorder());
     await app.connectorTools.find((tool) => tool.name === "contacts_search")?.run({ query: "Sam" }, signal, toolSettings, testRecorder());
@@ -2088,7 +2064,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     expect(app.opened).toEqual(["https://example.com/page"]);
 
     expect(await send({ type: "setConnectorEnabled", connector: "calendar", value: false })).toEqual({ error: null });
-    expect(await send({ type: "setConnectorEnabled", connector: "retired-app", value: false })).toEqual({ error: expect.any(String) });
+    for (const connector of ["retired-app", "settings"]) expect(await send({ type: "setConnectorEnabled", connector, value: false })).toEqual({ error: expect.any(String) });
     for (const name of ["settings", "welcome"]) {
       expect(state(name).connectors).toEqual(["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"]);
       expect(state(name).enabledConnectors).toEqual(["reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"]);
@@ -3355,7 +3331,6 @@ test("the real capture pipeline reads the delayed captured identity in both scop
       { type: "excludeSite", site: "example.com" },
       { type: "removeExcludedSite", host: "example.com" },
       { type: "setEmailClient", bundleIdentifier: null },
-      { type: "setAgentToolEnabled", tool: "compose", value: false },
       { type: "setConnectorEnabled", connector: "notes", value: false },
       { type: "setDebugMode", value: true },
       { type: "setMemorySizeLimit", value: config.memorySizeLimitChoices.find((value) => value !== config.memorySizeLimitDefault) ?? 0 },

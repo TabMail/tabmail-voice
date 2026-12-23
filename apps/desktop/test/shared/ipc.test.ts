@@ -153,6 +153,9 @@ describe("IPC", () => {
     { type: "overlayDrawn", reveal: Number.NaN },
     { type: "overlayDrawn", reveal: "3" },
     { type: "setConnectorEnabled", connector: "retired-app", value: true },
+    // TabMail Voice's own tools have no switch.
+    { type: "setConnectorEnabled", connector: "settings", value: false },
+    { type: "setAgentToolEnabled", tool: "compose", value: false },
     { type: "setConnectorEnabled", connector: "calendar", value: "no" },
     { type: "answerConfirmation" },
     { type: "answerConfirmation", confirmed: "yes" },

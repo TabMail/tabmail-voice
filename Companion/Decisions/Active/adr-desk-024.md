@@ -13,7 +13,7 @@ the user's zone. First built in the Swift app; built here in the Electron app (A
   names (`disabledConnectors`, so a new connector starts on and a retired name is ignored); the
   enabled ones are in the key-down snapshot (`DictationSettings.enabledConnectors`, ADR-DESK-017),
   and a request lists in `available_tools`, and runs, only the tools of the connectors on then. The
-  switches follow the agent tools' in Settings' Agent mode and the wizard's Features step
+  switches are in Settings' Agent mode and the wizard's Features step
   (`setConnectorEnabled`).
 - The tools are `src/core/agent/connectors/calendar.ts` over an `EventStore` the main process gives them;
   on macOS that is `voice-macos` (`EventStore.swift`, EventKit), elsewhere there is none and no

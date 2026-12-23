@@ -6,9 +6,9 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { createRoot } from "react-dom/client";
 import icon from "../../../resources/icon.png";
 import { alphabetical } from "../../core/agent/bubbleOrder.js";
-import { connectorByID, isConnectorID } from "../../core/agent/connectors/index.js";
+import { connectorByID, isSwitchableConnectorID } from "../../core/agent/connectors/index.js";
 import { eventDurationLabel } from "../../core/agent/connectors/settings.js";
-import { offeredAgentToolIDs, switchableAgentToolIDs, agentTools } from "../../core/agent/tools.js";
+import { offeredAgentToolIDs } from "../../core/agent/tools.js";
 import * as config from "../../core/config.js";
 import { excludedSite } from "../../core/dictation/excludedSites.js";
 import { type DictionaryEntry, dictionaryWord, isSameWord } from "../../core/dictionary/entries.js";
@@ -22,7 +22,7 @@ import { fileProblemLine } from "../../core/ui/fileProblems.js";
 import { type UpdateState, updateItem } from "../../core/ui/menuModel.js";
 import type { Command, SettingsState } from "../../shared/ipc.js";
 import { send, useWindowState } from "../shared/bridge.js";
-import { BookIcon, ConnectorIcon, EyeOffIcon, GearIcon, HeartIcon, HistoryIcon, LockShieldIcon, MicrophoneIcon, PenIcon, PersonIcon, SparklesLineIcon, ToolIcon } from "../shared/icons.js";
+import { BookIcon, ConnectorIcon, EyeOffIcon, GearIcon, HeartIcon, HistoryIcon, LockShieldIcon, MicrophoneIcon, PenIcon, PersonIcon, SparklesLineIcon } from "../shared/icons.js";
 import { NameField } from "../shared/nameField.js";
 import { applyPalette } from "../shared/theme.js";
 import "../shared/form.css";
@@ -500,9 +500,9 @@ function hasName(state: SettingsState): boolean {
 }
 
 /** The user's name; the switch that closes the chat on a click elsewhere, right under it (owner,
- * 2026-11-04); then a switch for each switchable agent tool (Answer, always on, has none) and each
- * app Answer reaches, alphabetically (owner, 2026-09-28), as the bubbles under the pill first
- * show. */
+ * 2026-11-04); then a switch for each app agent mode reaches, and the web, alphabetically (owner,
+ * 2026-09-28), as the bubbles under the pill first show. Compose, Edit, Answer and TabMail Voice's own
+ * Settings tool have none: they are always on (owner, 2026-12-22). */
 function AgentPane({ state }: { state: SettingsState }) {
   return (
     <>
@@ -524,30 +524,18 @@ function AgentPane({ state }: { state: SettingsState }) {
         </Toggle>
       </Group>
       <Group>
-        {alphabetical([...switchableAgentToolIDs, ...state.connectors]).map((key) =>
-          isConnectorID(key) ? (
-            <Toggle
-              key={key}
-              label={connectorByID[key].displayName}
-              icon={<ConnectorIcon connector={key} size={config.settingsToolIconSize} />}
-              checked={state.enabledConnectors.includes(key)}
-              onChange={(value) => send({ type: "setConnectorEnabled", connector: key, value })}
-              extra={key === "calendar" ? <EventDurationPicker state={state} /> : undefined}
-            >
-              {connectorByID[key].settingsDescription}
-            </Toggle>
-          ) : (
-            <Toggle
-              key={key}
-              label={agentTools[key].displayName}
-              icon={<ToolIcon tool={key} size={config.settingsToolIconSize} />}
-              checked={state.enabledTools.includes(key)}
-              onChange={(value) => send({ type: "setAgentToolEnabled", tool: key, value })}
-            >
-              {agentTools[key].settingsDescription}
-            </Toggle>
-          ),
-        )}
+        {alphabetical(state.connectors.filter(isSwitchableConnectorID)).map((connector) => (
+          <Toggle
+            key={connector}
+            label={connectorByID[connector].displayName}
+            icon={<ConnectorIcon connector={connector} size={config.settingsToolIconSize} />}
+            checked={state.enabledConnectors.includes(connector)}
+            onChange={(value) => send({ type: "setConnectorEnabled", connector, value })}
+            extra={connector === "calendar" ? <EventDurationPicker state={state} /> : undefined}
+          >
+            {connectorByID[connector].settingsDescription}
+          </Toggle>
+        ))}
       </Group>
       {/* Only the Thunderbird tool uses it, and only while that is offered (ADR-DESK-037). */}
       {offeredAgentToolIDs.includes("thunderbird") && <EmailClientPicker state={state} />}
@@ -809,7 +797,7 @@ function MemoryPane({ state }: { state: SettingsState }) {
 }
 
 /** How a writing style section is shown, where its stored heading would mislead: the style is learned
- * from the user's email and sent with every request offering Compose or Edit (#301). Display only: the heading
+ * from the user's email and sent with every agent-mode request (#301, #302). Display only: the heading
  * in the style document, shared with the other TabMail apps, stays as it is. */
 const writingStyleSectionLabels: Readonly<Record<string, string>> = { general: "General writing style for emails and formal replies" };
 
@@ -868,7 +856,7 @@ function PersonalizationPane({ state }: { state: SettingsState }) {
       {panel(
         "Writing style",
         <>
-          <TabIntro lines={["How agent mode writes emails and formal replies for you.", "Sent with requests that may write; TabMail doesn’t keep it."]}>
+          <TabIntro lines={["How agent mode writes emails and formal replies for you.", "Sent with agent mode’s requests; TabMail doesn’t keep it."]}>
             <ResetButton what="writing style" onReset={() => void run({ type: "resetWritingStyle" })} />
           </TabIntro>
           {personalization.writingStyle.map(({ section, title, bullets }) => (

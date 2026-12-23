@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { DesktopAgent } from "../../../src/core/agent/requests.js";
 import { parsedJSON } from "../../../src/core/agent/connectors/contract.js";
 import { ToolRegistry, type RegisteredTool } from "../../../src/core/agent/toolRegistry.js";
-import { AgentError, type AgentToolID, isAgentToolID, agentToolIDs, agentTools, EditTool, redactionPlaceholder, screenHiddenNote, selectionUnreadNote } from "../../../src/core/agent/tools.js";
+import { AgentError, isAgentToolID, agentTools, EditTool, redactionPlaceholder, screenHiddenNote, selectionUnreadNote } from "../../../src/core/agent/tools.js";
 import { BackendError } from "../../../src/core/backend/errors.js";
 import * as config from "../../../src/core/config.js";
 import { CompletionsClient, type ServerToolEvent, type ToolCall } from "../../../src/core/backend/completions.js";
@@ -17,7 +17,6 @@ import type { PrivacyToolRound } from "../../../src/core/privacyFilter/loop.js";
 import { chatLoop, Fixtures, signedIn, StubTransport, withoutClock } from "../../support/stubs.js";
 
 const request = "make this friendlier";
-const all = agentToolIDs;
 const noPersonalization = { knowledgeBase: "", writingStyle: "" };
 
 function selectionScreen(selected: string) {
@@ -67,52 +66,47 @@ describe("DesktopAgent", () => {
   /** Every variable the backend prompt renders is sent, empty when unknown: the backend leaves a
    * missing one in the prompt as written. */
   test("without a screen every variable is sent empty", () => {
-    const message = DesktopAgent.message(request, null, false, "", "", noPersonalization, []);
+    const message = DesktopAgent.message(request, null, false, "", "", noPersonalization);
     expect(message.content).toBe("system_prompt_desktop_agent_loop");
     expect(message.vars).toEqual({ app_name: "", web_host: "", window_title: "", screen_text: "", selected_text: "", terminal_program: "", user_request: request, conversation: "", user_name: "", user_kb_content: "", user_composition_prompt: "" });
   });
 
-  /** The knowledge base goes with every request; the writing style only with a request that can
-   * write (Compose or Edit offered), as Thunderbird sends it only to its writing prompts. */
-  test("the knowledge base always goes, the writing style only when the request can write", () => {
+  /** The knowledge base and the writing style go with every request, whatever is on screen (#302): each
+   * can write, in the app or an email draft. */
+  test("the knowledge base and the writing style always go", () => {
     const personalization = { knowledgeBase: "- Prefers mornings.", writingStyle: "# Style\n- Short sentences." };
-    for (const tools of [["compose"], ["edit"], ["answer", "compose"], ["memory_search", "kb_add", "edit"]]) {
-      const vars = DesktopAgent.message(request, null, false, "", "", personalization, tools).vars;
+    for (const context of [null, selectionScreen("Ship it Friday.")]) {
+      const vars = DesktopAgent.message(request, context, false, "", "", personalization).vars;
       expect(vars.user_kb_content).toBe("- Prefers mornings.");
       expect(vars.user_composition_prompt).toBe("# Style\n- Short sentences.");
-    }
-    for (const tools of [[], ["answer"], ["date_to_day", "memory_search", "kb_add", "kb_del"]]) {
-      const vars = DesktopAgent.message(request, null, false, "", "", personalization, tools).vars;
-      expect(vars.user_kb_content).toBe("- Prefers mornings.");
-      expect(vars.user_composition_prompt).toBe("");
     }
   });
 
   /** The user's name goes with the prompt, empty when none is set, so the backend can tell the user's
    * own messages on screen from other people's. */
   test("the user's name is sent", () => {
-    expect(DesktopAgent.message(request, null, false, "", "Alex Example", noPersonalization, []).vars.user_name).toBe("Alex Example");
-    expect(DesktopAgent.message(request, null, false, "", "", noPersonalization, []).vars.user_name).toBe("");
+    expect(DesktopAgent.message(request, null, false, "", "Alex Example", noPersonalization).vars.user_name).toBe("Alex Example");
+    expect(DesktopAgent.message(request, null, false, "", "", noPersonalization).vars.user_name).toBe("");
   });
 
   /** A screen hidden for privacy: the agent is told so where the screen's text goes, and nothing else
    * of the screen is sent. A screen that was only not read says nothing. */
   test("the agent is told when the screen is hidden for privacy", () => {
-    const hidden = DesktopAgent.message(request, null, true, "", "", noPersonalization, []).vars;
+    const hidden = DesktopAgent.message(request, null, true, "", "", noPersonalization).vars;
     expect(hidden.screen_text).toBe(screenHiddenNote);
     expect(hidden.screen_text).toMatch(/^\[Hidden for privacy: /);
     expect([hidden.app_name, hidden.web_host, hidden.window_title, hidden.selected_text, hidden.terminal_program]).toEqual(["", "", "", "", ""]);
-    expect(DesktopAgent.message(request, null, false, "", "", noPersonalization, []).vars.screen_text).toBe("");
+    expect(DesktopAgent.message(request, null, false, "", "", noPersonalization).vars.screen_text).toBe("");
   });
 
   /** The chat window's conversation goes with the request. */
   test("the conversation is sent", () => {
     const conversation = "User: when is the sync?\nTabMail: Thursdays at 10:00.";
-    expect(DesktopAgent.message(request, null, false, conversation, "", noPersonalization, []).vars.conversation).toBe(conversation);
+    expect(DesktopAgent.message(request, null, false, conversation, "", noPersonalization).vars.conversation).toBe(conversation);
   });
 
   test("the agent is sent the screen with the selection marked, and the program in a terminal", () => {
-    const message = DesktopAgent.message(request, selectionScreen("Ship it Friday."), false, "", "", noPersonalization, []);
+    const message = DesktopAgent.message(request, selectionScreen("Ship it Friday."), false, "", "", noPersonalization);
 
     expect(message.vars.app_name).toBe("Example Notes");
     expect(message.vars.web_host).toBe("notes.example.com");
@@ -125,22 +119,22 @@ describe("DesktopAgent", () => {
 
   /** A selection of only blank space is no text to edit. */
   test("a blank selection counts as none", () => {
-    expect(DesktopAgent.message(request, selectionScreen(" \n"), false, "", "", noPersonalization, []).vars.selected_text).toBe("");
-    expect(DesktopAgent.message(request, selectionScreen("\n"), false, "", "", noPersonalization, []).vars.selected_text).toBe("");
+    expect(DesktopAgent.message(request, selectionScreen(" \n"), false, "", "", noPersonalization).vars.selected_text).toBe("");
+    expect(DesktopAgent.message(request, selectionScreen("\n"), false, "", "", noPersonalization).vars.selected_text).toBe("");
   });
 
   /** A selection the helper could not give at all arrives as only its placeholder: the agent is
    * told so in words, never handed the placeholder as if the user had selected it. */
   test("an unread selection reaches the agent as a note, not as selected text", () => {
     const unread = { ...selectionScreen(redactionPlaceholder), selectionRedacted: true };
-    expect(DesktopAgent.message(request, unread, false, "", "", noPersonalization, []).vars.selected_text).toBe(selectionUnreadNote);
+    expect(DesktopAgent.message(request, unread, false, "", "", noPersonalization).vars.selected_text).toBe(selectionUnreadNote);
   });
 
   test("a selection with a secret taken out still reaches the agent as selected", () => {
     const partly = { ...selectionScreen(`token ${redactionPlaceholder} for the demo`), selectionRedacted: true };
-    expect(DesktopAgent.message(request, partly, false, "", "", noPersonalization, []).vars.selected_text).toBe(`token ${redactionPlaceholder} for the demo`);
+    expect(DesktopAgent.message(request, partly, false, "", "", noPersonalization).vars.selected_text).toBe(`token ${redactionPlaceholder} for the demo`);
     // Not redacted: the same text is the user's own, placeholder-looking or not.
-    expect(DesktopAgent.message(request, selectionScreen(redactionPlaceholder), false, "", "", noPersonalization, []).vars.selected_text).toBe(redactionPlaceholder);
+    expect(DesktopAgent.message(request, selectionScreen(redactionPlaceholder), false, "", "", noPersonalization).vars.selected_text).toBe(redactionPlaceholder);
   });
 
   test("the placeholder is the helpers' own", () => {
@@ -161,28 +155,12 @@ describe("DesktopAgent", () => {
   /** Edit and Compose are never offered together: text selected is Edit, nothing (or only blank
    * space, or no screen read) is Compose; Answer beside it. Thunderbird's relay has no backend tool. */
   test("the selection decides the writing tool", () => {
-    expect(DesktopAgent.tools(selectionScreen("Ship it."), all)[0]).toBe("edit");
-    expect(DesktopAgent.tools(selectionScreen(""), all)[0]).toBe("compose");
-    expect(DesktopAgent.tools(selectionScreen(" \n"), all)[0]).toBe("compose");
-    expect(DesktopAgent.tools(null, all)[0]).toBe("compose");
-    expect(DesktopAgent.tools(selectionScreen("Ship it."), all)).toEqual(["edit", "answer"]);
-    expect(DesktopAgent.tools(null, all)).toEqual(["compose", "answer"]);
-  });
-
-  /** A writing tool switched off in Settings is never offered; the other writing tool does not stand
-   * in for it, since its text would land on the selection (or the caret) wrongly. Answer, which has
-   * no switch, is always offered, so a request with Edit and Compose both off still has somewhere to
-   * go (owner, 2026-10-27). */
-  test.each<[string, AgentToolID[], AgentToolID[]]>([
-    ["Ship it.", ["compose", "thunderbird", "answer"], ["answer"]],
-    ["", ["edit", "thunderbird", "answer"], ["answer"]],
-    ["", ["compose", "answer"], ["compose", "answer"]],
-    ["", ["compose", "thunderbird"], ["compose", "answer"]],
-    ["Ship it.", ["compose"], ["answer"]],
-    ["", [], ["answer"]],
-    ["Ship it.", [], ["answer"]],
-  ])("with selection %j and %j on, the agent offers %j", (selected, enabled, offered) => {
-    expect(DesktopAgent.tools(selectionScreen(selected), enabled)).toEqual(offered);
+    expect(DesktopAgent.tools(selectionScreen("Ship it."))[0]).toBe("edit");
+    expect(DesktopAgent.tools(selectionScreen(""))[0]).toBe("compose");
+    expect(DesktopAgent.tools(selectionScreen(" \n"))[0]).toBe("compose");
+    expect(DesktopAgent.tools(null)[0]).toBe("compose");
+    expect(DesktopAgent.tools(selectionScreen("Ship it."))).toEqual(["edit", "answer"]);
+    expect(DesktopAgent.tools(null)).toEqual(["compose", "answer"]);
   });
 });
 
@@ -577,7 +555,7 @@ describe("terminal selection writing boundary", () => {
   test.each(fixture.cases)("$name reaches the intended writing boundary", async ({ expected }) => {
     const context = screen({ selectedText: expected.selectedText, selectionRedacted: !expected.selectionComplete });
     const { completions, client, account } = setup();
-    const offered = DesktopAgent.tools(context, ["edit", "compose"]);
+    const offered = DesktopAgent.tools(context);
     const [writing] = offered;
     completions.enqueue(200, Fixtures.toolCalls([{ id: "call_a", name: writing ?? "edit", arguments: '{"text":"friendlier text"}' }]));
     const pastes: string[] = [];

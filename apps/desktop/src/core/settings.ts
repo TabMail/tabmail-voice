@@ -3,9 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { DebugAccess } from "./backend/account.js";
-import { type ConnectorID, connectorIDs, isConnectorID } from "./agent/connectors/index.js";
+import { type ConnectorID, connectorIDs, isSwitchableConnectorID } from "./agent/connectors/index.js";
 import { isEventDuration } from "./agent/connectors/settings.js";
-import { type AgentToolID, isAgentToolID, switchableAgentToolIDs } from "./agent/tools.js";
 import * as config from "./config.js";
 import { type ExcludedApp, excludedApp, isBuiltInExcludedApp, isSameApp, storedExcludedApps } from "./dictation/excludedApps.js";
 import { excludedSite, isBuiltInExcludedSite, storedExcludedSites } from "./dictation/excludedSites.js";
@@ -26,7 +25,6 @@ const Key = {
   hasConsented: "hasConsentedToDictationData",
   hasFinishedWelcome: "hasFinishedWelcome",
   emailClient: "emailClient",
-  disabledAgentTools: "disabledAgentTools",
   disabledConnectors: "disabledConnectors",
   userName: "userName",
   dictionary: "dictionary",
@@ -71,8 +69,6 @@ export interface DictationSettings {
   /** The hosts of the websites the screen is never read on: the built-in web vaults and those the
    * user excludes. A host covers its subdomains. */
   excludedSites: string[];
-  /** Agent mode's switchable tools the user has on; Answer, always on, is not among them. */
-  enabledTools: AgentToolID[];
   /** The apps the Answer tool's tools may reach (`ConnectorTool.connector`) the user has on. */
   enabledConnectors: ConnectorID[];
   /** The email app chosen in Settings; null for the user's default email app. With the system's
@@ -539,36 +535,12 @@ export class AppSettings extends Observable {
     return kept.length === sites.length || this.saveOrPutBack(Key.excludedSites, kept);
   }
 
-  /** Agent mode's tools the user switched off, stored by name so a tool added later starts on. */
-  private get disabledAgentTools(): AgentToolID[] {
-    const stored = this.store.get(Key.disabledAgentTools);
-    return Array.isArray(stored) ? stored.filter(isAgentToolID) : [];
-  }
-
-  /** Whether `tool`'s switch is on. Every switch is on unless switched off (owner, 2026-09-26); Answer,
-   * which has none, is offered whatever this says (owner, 2026-10-27). */
-  isEnabled(tool: AgentToolID): boolean {
-    return !this.disabledAgentTools.includes(tool);
-  }
-
-  setEnabled(tool: AgentToolID, enabled: boolean): void {
-    const others = this.disabledAgentTools.filter((disabled) => disabled !== tool);
-    this.store.set(Key.disabledAgentTools, (enabled ? others : [...others, tool]).sort());
-    this.changed();
-  }
-
-  /** Agent mode's switchable tools the user has on, in the registry's order. Answer, always on, isn't
-   * among them, so an "answer" an earlier version stored switched off is never read (owner,
-   * 2026-10-27). */
-  get enabledTools(): AgentToolID[] {
-    return switchableAgentToolIDs.filter((tool) => this.isEnabled(tool));
-  }
-
   /** The apps the Answer tool reaches that the user switched off, stored by name so one added later
-   * starts on. */
+   * starts on. The name of one with no switch, stored by an earlier version, is not read: it is on
+   * again (owner, 2026-12-22). */
   private get disabledConnectors(): ConnectorID[] {
     const stored = this.store.get(Key.disabledConnectors);
-    return Array.isArray(stored) ? stored.filter(isConnectorID) : [];
+    return Array.isArray(stored) ? stored.filter(isSwitchableConnectorID) : [];
   }
 
   /** Whether the Answer tool may reach `connector`'s app. Every one is on unless switched off (owner,
@@ -615,7 +587,6 @@ export class AppSettings extends Observable {
       readsScreen: readable && this.readsScreen,
       excludedApps: [...this.builtInExcludedApps, ...this.excludedApps].map((app) => app.bundleIdentifier),
       excludedSites: [...config.builtInExcludedSites, ...this.excludedSites],
-      enabledTools: this.enabledTools,
       enabledConnectors: readable ? this.enabledConnectors : [],
       emailClient: this.emailClient,
       hasTabMail: this.hasTabMail(),

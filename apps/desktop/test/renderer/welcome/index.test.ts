@@ -19,7 +19,6 @@ const features: WelcomeState = {
   hasConsented: true,
   canLearnWords: true,
   readsScreen: true,
-  enabledTools: ["compose"],
   connectors: [],
   enabledConnectors: [],
   userName: null,
@@ -138,36 +137,19 @@ describe("welcome wizard", () => {
     expect(nameField().value).toBe("");
   });
 
-  /** The Features step has a checkbox for Edit and Compose, in alphabetical order, with its
-   * description, ticked as the state says, which turns it on or off. Answer has none: it is always on
-   * (owner, 2026-10-27). Thunderbird's has none until its native connector (ADR-DESK-037). */
-  test("the Features step has a checkbox for each agent tool but Answer", async () => {
-    const page = await welcomePage(features);
-    const tools = [...document.querySelectorAll<HTMLLabelElement>("label.check")].filter((label) => label.querySelector(".labeled-icon"));
-
-    expect(tools.map((label) => label.querySelector(".labeled-icon")?.textContent)).toEqual(["Compose", "Edit"]);
-    expect(tools.every((label) => (label.querySelector(".caption")?.textContent ?? "") !== "")).toBe(true);
-    const boxes = tools.map((label) => label.querySelector("input") as HTMLInputElement);
-    expect(boxes.map((box) => box.checked)).toEqual([true, false]);
-    for (const box of boxes) await act(async () => box.click());
-
-    expect(page.commands).toEqual([
-      { type: "setAgentToolEnabled", tool: "compose", value: false },
-      { type: "setAgentToolEnabled", tool: "edit", value: true },
-    ]);
-    expect(document.body.textContent).not.toContain("Thunderbird");
-  });
-
-  /** On a Mac, the Features step has a checkbox for each app the Answer tool reaches, among the tools
-   * in alphabetical order as Settings lists them (owner, 2026-09-28), checked as the state says,
-   * which turns it on or off. */
-  test("the Features step has a checkbox for each app the Answer tool reaches", async () => {
-    const page = await welcomePage({ ...features, connectors: ["calendar", "reminders"], enabledConnectors: ["calendar"] });
+  /** The Features step has a checkbox for each app agent mode reaches, in alphabetical order as
+   * Settings lists them (owner, 2026-09-28), with its description, ticked as the state says, which
+   * turns it on or off. TabMail Voice's own tools have none (owner, 2026-12-22): the line above the
+   * list says that agent mode writes and edits. */
+  test("the Features step has a checkbox for each app agent mode reaches, and none for its own tools", async () => {
+    const page = await welcomePage({ ...features, connectors: ["reminders", "calendar", "settings"], enabledConnectors: ["calendar", "settings"] });
     const rows = [...document.querySelectorAll<HTMLLabelElement>("label.check")].filter((label) => label.querySelector(".labeled-icon"));
 
-    expect(rows.map((label) => label.querySelector(".labeled-icon")?.textContent)).toEqual(["Calendar", "Compose", "Edit", "Reminders"]);
+    expect(rows.map((label) => label.querySelector(".labeled-icon")?.textContent)).toEqual(["Calendar", "Reminders"]);
+    expect(document.body.textContent).toContain("writes and edits text as you ask");
+    expect(document.body.textContent).not.toContain("Thunderbird");
     expect(rows.every((label) => (label.querySelector(".caption")?.textContent ?? "") !== "")).toBe(true);
-    const boxes = [rows[0], rows[3]].map((label) => label?.querySelector("input") as HTMLInputElement);
+    const boxes = rows.map((label) => label.querySelector("input") as HTMLInputElement);
     expect(boxes.map((box) => box.checked)).toEqual([true, false]);
     for (const box of boxes) await act(async () => box.click());
 

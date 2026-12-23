@@ -973,8 +973,8 @@ export class DictationController extends Observable {
         log.debug(() => `DictationController: email app known after ${elapsed(looking)}`);
         if (!isCurrent()) return;
         const client = this.deps.makeCompletionsClient(settings.backendURL);
-        // The tools the bubbles show: the same read and settings.
-        const offered = DesktopAgent.tools(context, settings.enabledTools);
+        // The tools the bubbles show: the same read.
+        const offered = DesktopAgent.tools(context);
         const conversation = chat ? EncodedText.joined(chatTranscript(chat, (turn) => {
           const stored = this.chatStored.get(turn.id);
           return stored === undefined ? turn.reply : new EncodedText(stored.text, stored.values);
@@ -1758,7 +1758,7 @@ export class DictationController extends Observable {
 
   private updateTools(): void {
     this.currentTools = this.currentMode === "agent" && this.isScreenReadDone && this.emailApp !== null
-      ? DesktopAgent.tools(this.screenRead, this.dictationSettings.enabledTools)
+      ? DesktopAgent.tools(this.screenRead)
       : [];
     this.currentReadsWindow = this.currentTools.length > 0 && this.windowRead !== null && this.screenRead !== null;
     this.changed();

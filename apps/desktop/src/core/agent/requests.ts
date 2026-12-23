@@ -12,7 +12,7 @@ import type { ScreenContext } from "../dictation/screenContext.js";
 import { scanText, screenTextWithoutCutEdges } from "../dictation/cleanupPrivacy.js";
 import { trimWhitespace } from "../util/text.js";
 import { EncodedText } from "../privacyFilter/module/privacyFilter/encoded.js";
-import { AgentError, type AgentToolID, agentToolIDs, agentTools, screenVariables } from "./tools.js";
+import { AgentError, type AgentToolID, agentTools, offeredAgentToolIDs, screenVariables } from "./tools.js";
 import { PrivacyFilterError, type PrivacyToolLoop } from "../privacyFilter/loop.js";
 import type { StoredText } from "../privacyFilter/storedText.js";
 
@@ -41,11 +41,11 @@ export interface AgentOutcome {
  * its own: the request takes as long as the model does (owner, 2026-09-26: agent mode has no timeout).
  */
 export const DesktopAgent = {
-  /** The tools agent mode offers for the screen read at key-down: the writing tool, if the user has it
-   * on (`enabled`), Edit when text is selected and Compose when not (never the other: its paste would
-   * land on the selection or the caret wrongly), and Answer, the chat window, always. */
-  tools(context: ScreenContext | null, enabled: readonly AgentToolID[]): AgentToolID[] {
-    return agentToolIDs.filter((tool) => (tool === "answer" || enabled.includes(tool)) && agentTools[tool].available(context));
+  /** The tools agent mode offers for the screen read at key-down: Edit when text is selected and
+   * Compose when not (never the other: its paste would land on the selection or the caret wrongly),
+   * and Answer, the chat window. */
+  tools(context: ScreenContext | null): AgentToolID[] {
+    return offeredAgentToolIDs.filter((tool) => agentTools[tool].available(context));
   },
 
   /** Dispatch each round's calls through the flat registry, in order. Nonterminal results go back
@@ -107,7 +107,7 @@ export const DesktopAgent = {
     signal?: AbortSignal,
     scanOnly: readonly string[] = [],
   ): Promise<AgentOutcome> {
-    const built = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization, tools.names);
+    const built = DesktopAgent.message(request, context, screenHidden, conversation, userName, personalization);
     const { message, kept } = DesktopAgent.withoutCutEdges(built, screenHidden ? null : context, privacy, scanOnly);
     // Filtered once, here, so the screen render's caret and selection markers are taken out first; every send
     // (`CompletionsClient.send`) then resends this filtered form after the chain's check. `scanOnly` (the whole-window
@@ -221,10 +221,9 @@ export const DesktopAgent = {
    * backend tells the user's own messages on screen from other people's. Every variable is sent, empty
    * when unknown: the backend leaves a missing one in the prompt as written. With `screenHidden` (no
    * `context` then) the screen's text says that the screen is hidden for privacy; the program running
-   * in a terminal lets a command come out as that program takes it. The knowledge base goes with every
-   * request, the writing style only when the loop's `tools` can write (Compose or Edit), as
-   * Thunderbird sends it only to its writing prompts (ADR-DESK-063). */
-  message(request: string, context: ScreenContext | null, screenHidden: boolean, conversation: string | EncodedText, userName: string, personalization: Personalization, tools: readonly string[]): CompletionsMessage {
+   * in a terminal lets a command come out as that program takes it. The knowledge base and the
+   * writing style go with every request: each can write, in the app or an email draft (ADR-DESK-063). */
+  message(request: string, context: ScreenContext | null, screenHidden: boolean, conversation: string | EncodedText, userName: string, personalization: Personalization): CompletionsMessage {
     return {
       role: "system",
       content: config.agentPrompt,
@@ -234,7 +233,7 @@ export const DesktopAgent = {
         conversation,
         user_name: userName,
         user_kb_content: personalization.knowledgeBase,
-        user_composition_prompt: tools.some((tool) => tool === "compose" || tool === "edit") ? personalization.writingStyle : "",
+        user_composition_prompt: personalization.writingStyle,
       },
     };
   },

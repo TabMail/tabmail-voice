@@ -20,8 +20,9 @@ menu ... settings tool").
 - **The Settings connector.** `settings.ts` declares a connector `settings` ("Settings", on every
   platform) with one tool, `change_setting`, Thunderbird's and iOS's name and key
   (`calendar.default_event_duration_minutes`), today with that one setting. It asks nothing first:
-  it sends nothing and creates nothing, and its result says what it set. Like every connector it has
-  a switch, and its tool is offered only while that is on. An unknown setting, or a value that is not
+  it sends nothing and creates nothing, and its result says what it set. It has no
+  switch and is always on (`alwaysOn`; amended 2026-12-22, ADR-DESK-022: until then it had one, as every
+  connector does). An unknown setting, or a value that is not
   a whole number of minutes in range (a number or a numeric string), is a `ToolArgumentError` the
   model reads; a value that can't be saved is reported as not changed.
 - **Snapshot.** A request's tools read the duration of its key-down (owner rule: snapshot settings

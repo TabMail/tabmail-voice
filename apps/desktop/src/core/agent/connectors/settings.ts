@@ -40,6 +40,7 @@ export const settingsConnector = defineConnector({
   platforms: ["darwin", "win32", "linux"],
   displayName: "Settings",
   settingsDescription: "Changes TabMail Voice’s settings when you ask, such as how long a new event lasts.",
+  alwaysOn: true,
   tools: ({ settings }: Pick<ConnectorServices, "settings">): ConnectorTool[] => [new ChangeSettingTool(settings)],
 });
 

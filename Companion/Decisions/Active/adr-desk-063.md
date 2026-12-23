@@ -343,3 +343,9 @@ history rolls it off, as it kept the plain value before. A bullet with no ids is
 `core/personalization/kbTools.test.ts`, `core/personalization/prompts.test.ts`,
 `core/privacyFilter/loop.test.ts`, `core/privacyFilter/storedText.test.ts` and
 `core/dictation/controller.test.ts`.
+
+**Amendment 2026-12-22 (#302): the writing style goes with every agent-mode request.** Edit and Compose have no
+switch any more (ADR-DESK-022, amendment of that date), so every request can write, and an email draft
+(`email_compose`) follows the style too. `DesktopAgent.message` sends `user_composition_prompt` as it sends
+`user_kb_content`, with no condition on the tools. Settings' line under the intro reads "Sent with agent
+mode's requests; TabMail doesn't keep it."

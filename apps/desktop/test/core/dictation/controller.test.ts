@@ -11,7 +11,7 @@ import { AccountModel, AuthClient } from "../../../src/core/backend/account.js";
 import { type AgentChat, emptyChat, type EventQuestion } from "../../../src/core/agent/chat.js";
 import { type ConnectorID, connectorIDs } from "../../../src/core/agent/connectors/index.js";
 import type { ConnectorTool, ToolQuestion, ToolSettings } from "../../../src/core/agent/connectors/contract.js";
-import { AgentError, type AgentToolID, agentToolIDs, screenHiddenNote } from "../../../src/core/agent/tools.js";
+import { AgentError, type AgentToolID, screenHiddenNote } from "../../../src/core/agent/tools.js";
 import { aiOffLine } from "../../../src/core/ui/fileProblems.js";
 import { AudioRecorder } from "../../../src/core/audio/recorder.js";
 import { BackendError } from "../../../src/core/backend/errors.js";
@@ -87,11 +87,8 @@ const failed = (message: string): Phase => ({ kind: "failed", message });
 const notPasted = (text: string): Phase => ({ kind: "notPasted", message: notPastedMessage, text });
 const microphoneFailed = failed("Couldn't start the microphone.");
 
-/** Every tool with a switch on, as by default. Answer has no switch: it is always offered. */
-const switchedOnTools: AgentToolID[] = agentToolIDs.filter((tool) => tool !== "answer");
-
 function defaultSettings(): DictationSettings {
-  return { aiOffLine: null, hasConsented: true, hotkey: "rightOption", backendURL: "https://api.example.com", keepsRecording: false, readsScreen: true, enabledTools: switchedOnTools, enabledConnectors: [...connectorIDs], emailClient: FakeThunderbird.app, hasTabMail: true, userName: "Alex Example", dictionary: { typed: [], learned: [] }, learnsWords: true, excludedApps: [], excludedSites: [], smartDictation: true, memorySizeLimit: config.memorySizeLimitDefault, eventDuration: config.eventDurationDefault };
+  return { aiOffLine: null, hasConsented: true, hotkey: "rightOption", backendURL: "https://api.example.com", keepsRecording: false, readsScreen: true, enabledConnectors: [...connectorIDs], emailClient: FakeThunderbird.app, hasTabMail: true, userName: "Alex Example", dictionary: { typed: [], learned: [] }, learnsWords: true, excludedApps: [], excludedSites: [], smartDictation: true, memorySizeLimit: config.memorySizeLimitDefault, eventDuration: config.eventDurationDefault };
 }
 
 /** The user's settings with AI on, Opt Out of AI switched as a test goes; `live` reads them at each
@@ -754,7 +751,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       ["what the window shows", text, null],
       ["the whole window", "notes", text],
     ])("picks screen terms by word frequencies from %s", async (_, shown, whole) => {
-      prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"] };
+      prefs.value = { ...defaultSettings(), smartDictation };
       transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
       if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
       const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -787,7 +784,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       ["cued only in the window title", { title: "Password: KxmQpLzwRtYv", shown: "ask Xyvora", whole: null }],
       ["split by the caret on the focused line", { title: "notes", shown: "ask Xyvora\n» Password: Kxm‸QpLzwRtYv", whole: null }],
     ])("sends no term that is a value %s", async (_, { title, shown, whole }) => {
-      prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"] };
+      prefs.value = { ...defaultSettings(), smartDictation };
       transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
       if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
       const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -815,7 +812,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     ["agent mode", "agent", true],
   ])("%s in a terminal", (_, mode, smartDictation) => {
     test("sends no term that is a value cued beside the cursor", async () => {
-      prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"] };
+      prefs.value = { ...defaultSettings(), smartDictation };
       transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
       if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
       const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -900,7 +897,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
   test.each<[string, boolean]>([["cut", true], ["not cut", false]])("an agent request's screen leaves out the text near a cut edge (%s)", async (_, cut) => {
     const value = "K7#X".repeat(10).slice(0, 39) + "Q";
     const renderedText = `${value} ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes\n» ask ‸`;
-    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1016,7 +1012,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     ["dictation without the cleanup", "dictation", false],
     ["agent mode", "agent", true],
   ])("%s over a screen past the filter's bound sends no screen terms", async (_, mode, smartDictation) => {
-    prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"], dictionary: { typed: ["Brevalle"], learned: [] } };
+    prefs.value = { ...defaultSettings(), smartDictation, dictionary: { typed: ["Brevalle"], learned: [] } };
     transcription.enqueue(200, { text: request });
     if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1043,7 +1039,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     ["dictation without the cleanup", "dictation", false],
     ["agent mode", "agent", true],
   ])("%s over a whole window past the filter's bound sends no term of the window", async (_, mode, smartDictation) => {
-    prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"], dictionary: { typed: ["Brevalle"], learned: [] } };
+    prefs.value = { ...defaultSettings(), smartDictation, dictionary: { typed: ["Brevalle"], learned: [] } };
     transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
     if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1064,7 +1060,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
    * past it, is hidden in the repeat too (ADR-DESK-008). */
   test("an agent request's screen hides a value cued only near a cut edge where it repeats", async () => {
     const renderedText = `Your verification code is 482193. ${"w".repeat(cutEdgeReach(bundledEngine()))}\nnotes 482193\n» ask ‸`;
-    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1084,7 +1079,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
   test.each<[string, "window" | "request" | "kb"]>([["the whole window", "window"], ["the spoken request", "request"], ["the knowledge base", "kb"]])("an agent request's screen leaves out whole a value %s cues across a band's end", async (_, cue) => {
     const inWindow = cue === "window";
     const renderedText = `${"w".repeat(cutEdgeReach(bundledEngine()) - 3)} 482193 tail\nnotes\n» ask ‸`;
-    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
     if (cue === "kb") {
       const id = keyedId(testPrivacyKey, "CODE", "482193", bundledEngine().config.id) as string;
       expect(prompts.addKnowledge(`Verification code is [CODE_${id}].`, [{ kind: "CODE", id, value: "482193" }]).outcome).toBe("saved");
@@ -1107,7 +1101,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
    * a cut shown read too: the read the screen was cut from is still scanned, so a code cued only near the cut stays
    * hidden where it repeats. */
   test.each<[string, boolean]>([["no cut", false], ["a cut", true]])("an agent request over a whole window past the filter's bound is still sent (shown read with %s)", async (_, cut) => {
-    prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
     transcription.enqueue(200, { text: request });
     completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1175,7 +1168,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     const typed = Array.from({ length: 100 }, (_, index) => `Xyvora${index}`);
     const learned = Array.from({ length: 600 }, (_, index) => `Zephrin${index}`);
     const names = Array.from({ length: 80 }, (_, index) => lettered("Brevalle", index));
-    prefs.value = { ...defaultSettings(), dictionary: { typed, learned }, smartDictation, enabledTools: ["compose"] };
+    prefs.value = { ...defaultSettings(), dictionary: { typed, learned }, smartDictation };
     const written = "Synthetic composed result.";
     transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
     if (mode === "agent") completions.enqueue(200, writes("compose", written));
@@ -1199,7 +1192,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
     ["agent mode", "agent", true],
   ])("%s with no dictionary sends as many screen terms as there is room for", async (_, mode, smartDictation) => {
     const names = Array.from({ length: config.vocabularyModelMaxTerms + config.cleanupScreenMaxTerms + 1 }, (_, index) => lettered("Brevalle", index));
-    prefs.value = { ...defaultSettings(), smartDictation, enabledTools: ["compose"] };
+    prefs.value = { ...defaultSettings(), smartDictation };
     transcription.enqueue(200, mode === "dictation" && smartDictation ? cleanedReply : { text: request });
     if (mode === "agent") completions.enqueue(200, writes("compose", "Synthetic composed result."));
     const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
@@ -1893,7 +1886,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
     /** Text copied from an unpasted note keeps the written text, without caret spacing. */
     test.each<["dictation" | "agent"]>([["dictation"], ["agent"]])("%s text after a delimiter is not spaced when copied", async (mode) => {
-      prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
       const written = "Synthetic composed result.";
       transcription.enqueue(200, mode === "agent" ? { text: request } : cleanedReply);
       if (mode === "agent") completions.enqueue(200, writes("compose", written));
@@ -1918,7 +1910,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
       { tool: "compose", selectedText: "", before: "Previous. ", after: " Next", expected: "Written." },
       { tool: "edit", selectedText: "Old text", before: "(", after: ")", expected: "Written." },
     ] as const)("$tool uses dictation spacing with selection '$selectedText', before '$before', after '$after'", async ({ tool, selectedText, before, after, expected }) => {
-      prefs.value = { ...defaultSettings(), enabledTools: [tool] };
       transcription.enqueue(200, { text: request });
       completions.enqueue(200, writes(tool, "Written."));
       const { controller, pastes, history } = makeController({ capture: new CountingCapture(true) });
@@ -1931,7 +1922,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
 
     test.each(["dictation", "agent"] as const)("%s pastes into the captured target after another window takes focus", async (mode) => {
-      prefs.value = { ...defaultSettings(), enabledTools: ["compose"] };
       transcription.enqueue(200, mode === "agent" ? { text: request } : cleanedReply);
       if (mode === "agent") completions.enqueue(200, writes("compose", cleaned));
       const targets: number[] = [];
@@ -3848,7 +3838,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
       /** Compose and Edit look up memory too: what they write can reuse an earlier exchange. */
       test.each([["compose", ""], ["edit", "old selection"]] as const)("%s recalls earlier exchanges", async (tool, selected) => {
-        prefs.value = { ...prefs.value, enabledTools: [tool] };
         const at = Date.now() - 24 * 60 * 60 * 1_000;
         const earlier = memoryRow("launch budget", "The earlier budget was 500.", at, "earlier");
         memory.rows.push(earlier);
@@ -4183,11 +4172,11 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
     /** Beside the tools' bubbles, one for each app switched on at key-down whose tools this computer
      * has (Notes switched off, Contacts with no tools here): Answer, always offered, runs their tools
-     * in its loop, with Edit and Compose switched off too. A switch changed during the hold changes
+     * in its loop. A switch changed during the hold changes
      * none of them (the settings are snapshotted at key-down). */
     test("the apps switched on show beside Answer", async () => {
       const tool = (connector: ConnectorID): ConnectorTool => ({ name: `${connector}_example`, connector, progressLabel: "", confirmation: () => null, run: async () => "" });
-      prefs.value = { ...prefs.value, enabledTools: [], enabledConnectors: connectorIDs.filter((connector) => connector !== "notes") };
+      prefs.value = { ...prefs.value, enabledConnectors: connectorIDs.filter((connector) => connector !== "notes") };
       const { controller } = makeController({ capture: new CountingCapture(true), thunderbird: new FakeThunderbird(), connectorTools: [tool("web"), tool("calendar"), tool("notes"), tool("calendar")] });
       const read = deferred<ScreenContext>();
       controller.captureContext = () => read.promise;
@@ -4202,9 +4191,9 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(controller.connectors).toEqual([]);
       read.resolve(selectionScreen(""));
       expect(await eventually(() => controller.tools.length > 0)).toBe(true);
-      prefs.value = { ...prefs.value, enabledTools: switchedOnTools, enabledConnectors: [...connectorIDs] };
+      prefs.value = { ...prefs.value, enabledConnectors: [...connectorIDs] };
 
-      expect(controller.tools).toEqual(["answer"]);
+      expect(controller.tools).toEqual(["compose", "answer"]);
       expect(controller.connectors).toEqual(["calendar", "web"]);
       controller.handle("toggleMode");
       expect(controller.connectors).toEqual([]);
@@ -4362,7 +4351,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       const { controller, pastes } = await carryOut(selectionScreen(""), undefined, (controller) => {
         controller.onPhaseChange = (phase) => {
           if (phase.kind !== "listening") return;
-          prefs.value = { aiOffLine: null, hasConsented: true, hotkey: "rightOption", backendURL: "https://dev.example.com", keepsRecording: false, readsScreen: false, enabledTools: switchedOnTools, enabledConnectors: [...connectorIDs], emailClient: "org.example.othermail", hasTabMail: true, userName: "Sam Example", dictionary: { typed: ["Xyvora"], learned: [] }, learnsWords: false, excludedApps: [], excludedSites: [], smartDictation: true, memorySizeLimit: config.memorySizeLimitChoices[0] ?? 0, eventDuration: config.eventDurationChoices[0] ?? 0 };
+          prefs.value = { aiOffLine: null, hasConsented: true, hotkey: "rightOption", backendURL: "https://dev.example.com", keepsRecording: false, readsScreen: false, enabledConnectors: [...connectorIDs], emailClient: "org.example.othermail", hasTabMail: true, userName: "Sam Example", dictionary: { typed: ["Xyvora"], learned: [] }, learnsWords: false, excludedApps: [], excludedSites: [], smartDictation: true, memorySizeLimit: config.memorySizeLimitChoices[0] ?? 0, eventDuration: config.eventDurationChoices[0] ?? 0 };
         };
         const read = controller.captureContext;
         controller.captureContext = (exclusions, target) => {
@@ -4485,29 +4474,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
         await holdAndRelease(controller);
         expect(await eventually(() => kept.length === 2)).toBe(true);
       });
-    });
-
-    /** The bubbles show the tools switched on at key-down, the ones the request is offered: a tool
-     * switched off during the hold stays until the next. */
-    test("the bubbles keep the tools switched on at key-down", async () => {
-      const shown: AgentToolID[][] = [];
-      transcription.enqueue(200, { text: request });
-      completions.enqueue(200, writes("compose", "We ship on Friday."));
-
-      const { pastes } = await carryOut(selectionScreen(""), undefined, (controller) => {
-        controller.onPhaseChange = (phase) => {
-          if (phase.kind !== "listening") return;
-          shown.push(controller.tools);
-          prefs.value = { ...prefs.value, enabledTools: ["edit"] };
-          // Switching mode and back redraws the bubbles.
-          controller.toggleMode();
-          controller.toggleMode();
-          shown.push(controller.tools);
-        };
-      });
-
-      expect(shown).toEqual([["compose", "answer"], ["compose", "answer"]]);
-      expect(pastes).toEqual(["We ship on Friday."]);
     });
 
     /** A hold is transcribed in the keyboard's language at its key-down, which the overlay shows from
@@ -4728,10 +4694,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
       afterEach(() => {
         for (const controller of opened.splice(0)) controller.closeChat();
       });
-
-      function setTools(tools: AgentToolID[]): void {
-        prefs.value = { ...prefs.value, enabledTools: tools };
-      }
 
       /** Queues a request the agent ends with `tool` and `text`: a chat reply for Answer, else a paste. */
       function queue(spoken: string, tool: AgentToolID, text: string): void {
@@ -5496,7 +5458,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
        * privacy: the second is told the screen is hidden, with nothing of the first screen but what
        * the conversation holds. */
       test("an answer asked on a hidden screen after a shown one is told the screen is hidden", async () => {
-        setTools([]);
         transcription.enqueue(200, { text: "first question" });
         completions.enqueue(200, reply("first answer"));
         const { controller } = makeController({ capture: new CountingCapture(true) });
@@ -5517,78 +5478,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(completionsVars(1)?.app_name).toBe("");
         expect(completionsVars(1)?.window_title).toBe("");
         expect(String(completionsVars(1)?.conversation)).toContain("first answer");
-      });
-
-      /** Tools switched off while the user speaks still apply to that request; the next request reads
-       * the change. */
-      test("a tool switched off after key-down applies from the next request", async () => {
-        setTools(["compose"]);
-        transcription.enqueue(200, { text: "first request" });
-        completions.enqueue(200, writes("compose", "First."));
-        const { controller, pastes } = makeController({ capture: new CountingCapture(true) });
-        opened.push(controller);
-        controller.captureContext = async () => selectionScreen("");
-
-        controller.handle("start");
-        controller.handle("toggleMode");
-        expect(await eventually(() => controller.phase.kind === "listening")).toBe(true);
-        setTools([]);
-        controller.handle("finish");
-        expect(await eventually(() => settled(controller))).toBe(true);
-
-        expect(pastes).toEqual(["First."]);
-        transcription.enqueue(200, { text: "next question" });
-        completions.enqueue(200, reply("next answer"));
-        await holdAndRelease(controller, "agent");
-        expect(await eventually(() => settled(controller) && controller.chat !== null)).toBe(true);
-        expect(completions.body(0).available_tools).toContain("compose");
-        expect(completions.body(1).available_tools).not.toContain("compose");
-        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual(["next answer"]);
-      });
-
-      /** A tool switched on after key-down waits for the next request. */
-      test("a tool switched on after key-down waits for the next request", async () => {
-        setTools([]);
-        transcription.enqueue(200, { text: "first request" });
-        completions.enqueue(200, reply("first answer"));
-        let changed = false;
-        transcription.gate = async () => {
-          changed = true;
-          setTools(["compose"]);
-        };
-
-        const { controller, pastes } = await carryOut(selectionScreen(""));
-        opened.push(controller);
-
-        expect(changed).toBe(true);
-        expect(completions.body(0).available_tools).not.toContain("compose");
-        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual(["first answer"]);
-        transcription.gate = undefined;
-        transcription.enqueue(200, { text: "next request" });
-        completions.enqueue(200, writes("compose", "Next."));
-        await holdAndRelease(controller, "agent");
-        expect(await eventually(() => settled(controller) && pastes.length === 1)).toBe(true);
-        expect(completions.body(1).available_tools).toContain("compose");
-        expect(pastes).toEqual(["Next."]);
-      });
-
-      /** With Edit and Compose both switched off, Answer, always on, is still offered: it replies in
-       * the chat window and pastes nothing (owner, 2026-10-27). */
-      test("with Edit and Compose switched off, Answer alone replies in the chat window", async () => {
-        setTools([]);
-        transcription.enqueue(200, { text: "the request" });
-        completions.enqueue(200, reply("the reply"));
-
-        const { controller, pastes } = await carryOut(selectionScreen(""));
-        opened.push(controller);
-
-        expect(completions.requests).toHaveLength(1);
-        expect(completions.body(0).available_tools).not.toContain("compose");
-        expect(completions.body(0).available_tools).not.toContain("edit");
-        expect(controller.phase).toEqual(idle);
-        expect(completionsVars(0)?.content).toBe("system_prompt_desktop_agent_loop");
-        expect(pastes).toEqual([]);
-        expect(controller.chat?.turns.map((turn) => turn.reply)).toEqual(["the reply"]);
       });
 
       /** The tools the answer's model calls that run on this computer (ADR-DESK-023). */
@@ -5654,7 +5543,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           return (state?.harmony_messages ?? []).filter((message) => message.role === "tool").map((message) => message.content);
         }
 
-        /** Agent mode asked `toolRequest` with Edit and Compose off (so Answer alone), the backend
+        /** Agent mode asked `toolRequest`, the backend
          * answering each of `rounds` in turn, `tools` running on this computer. Returns once the
          * controller exists; `done` settles with the request. `inChat`: asked as a follow-up, in the
          * chat window an earlier answer (`question`, `answer`, the backend's first request) opened,
@@ -5666,7 +5555,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
           options: Parameters<typeof carryOut>[3] & { inChat?: boolean } = {},
         ): Promise<{ controller: DictationController; done: ReturnType<typeof carryOut>; chatChanges: boolean[] }> {
           const { inChat = false, ...carryOutOptions } = options;
-          setTools([]);
           if (inChat) {
             transcription.enqueue(200, { text: question });
             completions.enqueue(200, reply(answer));
@@ -6124,7 +6012,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
            * 2026-10-19: "let the loop finish"). */
           test("kb_add called with Compose keeps the statement, then pastes the draft", async () => {
             const pasted: string[] = [];
-            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })], ["compose", JSON.stringify({ text: "Lunch is at noon." })]), reply("Saved, and pasted.")], () => setTools(["compose"]), {
+            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })], ["compose", JSON.stringify({ text: "Lunch is at noon." })]), reply("Saved, and pasted.")], () => {}, {
               paste: async (text) => {
                 pasted.push(text);
               },
@@ -6141,7 +6029,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
             ["a Compose without text", "compose" as const, "{}", selectionScreen(""), new AgentError("noText").message],
             ["an Edit of a redacted selection", "edit" as const, JSON.stringify({ text: "Rewritten." }), { ...selectionScreen("token [redacted] here"), selectionRedacted: true }, new AgentError("secretInSelection").message],
           ])("kb_add beside %s fails before the knowledge base changes", async (_case, tool, args, screen, message) => {
-            setTools([tool]);
             const before = prompts.knowledgeBase;
             transcription.enqueue(200, { text: toolRequest });
             completions.enqueue(200, calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })], [tool, args]));
@@ -6232,14 +6119,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(completionsVars(1)?.user_kb_content).toBe("- Changed while held.");
             expect(completionsVars(1)?.user_composition_prompt).toBe(prompts.personalization.writingStyle);
             expect(prompts.personalization.writingStyle).toContain("# Language\n- I write in French.");
-          });
-
-          /** The writing style goes only to a request that can write (Compose or Edit offered). */
-          test("a request that can only answer carries no writing style", async () => {
-            const { done } = await ask([], [reply("It is noon.")]);
-            await done;
-            expect(completionsVars(0)?.user_kb_content).toBe(defaultKnowledgeBase);
-            expect(completionsVars(0)?.user_composition_prompt).toBe("");
           });
 
           /** Closing a chat, however long, sends TabMail nothing and leaves the knowledge base as it
@@ -6403,7 +6282,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
           expect(tool.runs).toEqual([{ title: "Launch review", day: "friday", hour: 10.5, note: null }]);
           expect(whileRunning.map((chat) => [chat?.pendingRequest, chat?.activity, chat?.turns])).toEqual([[toolRequest, detailed ? "Looking for Launch review" : tool.progressLabel, []]]);
-          expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "example_create", "memory_search", "memory_read", "kb_add", "kb_del"]);
+          expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "example_create", "memory_search", "memory_read", "kb_add", "kb_del", "compose"]);
           expect(completions.body(0).disable_tools).toBe(false);
           expect(told(1)).toEqual(["Added."]);
           expect(controller.chat?.turns).toEqual([{ id: 0, request: toolRequest, tool: "answer", reply: answer, questions: [] }]);
@@ -6516,7 +6395,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           });
           await done;
 
-          expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "example_read", "memory_search", "memory_read", "kb_add", "kb_del"]);
+          expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "example_read", "memory_search", "memory_read", "kb_add", "kb_del", "compose"]);
           expect(completions.body(0).web_search_enabled).toBe(false);
           expect(reminders.runs).toEqual([]);
           expect(calendar.runs).toEqual([{}]);
@@ -6534,7 +6413,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
           });
           await done;
 
-          expect(completions.body(0).available_tools).toEqual(webOn ? ["date_to_day", "time_delta", "search_web", "confirmation_answer", "example_read", "web_read", "memory_search", "memory_read", "kb_add", "kb_del"] : ["date_to_day", "time_delta", "confirmation_answer", "example_read", "memory_search", "memory_read", "kb_add", "kb_del"]);
+          expect(completions.body(0).available_tools).toEqual(webOn ? ["date_to_day", "time_delta", "search_web", "confirmation_answer", "example_read", "web_read", "memory_search", "memory_read", "kb_add", "kb_del", "compose"] : ["date_to_day", "time_delta", "confirmation_answer", "example_read", "memory_search", "memory_read", "kb_add", "kb_del", "compose"]);
           expect(completions.body(0).web_search_enabled).toBe(webOn);
         });
 
@@ -7253,7 +7132,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
            * first, with no failure. */
           test("the question answered aloud is declined when the model writes into the app instead", async () => {
             const tool = Object.assign(new FakeLoopTool(), { question: confirmationQuestion });
-            const { controller, done } = await ask([tool], [calling(sameCall), writes("compose", "We ship on Friday.")], () => setTools(["compose"]));
+            const { controller, done } = await ask([tool], [calling(sameCall), writes("compose", "We ship on Friday.")]);
             expect(await eventually(() => controller.chat?.confirmation === confirmationQuestion)).toBe(true);
 
             await sayAloud(controller, "Yes.");
@@ -8240,7 +8119,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
             [calling(["example_create", "{}"]), writes("compose", "I'm free at 3.")],
             (controller) => {
               controllerRef = controller;
-              setTools(["compose"]);
             },
             {
               paste: async () => {
@@ -8273,7 +8151,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
             [then === "answers" ? reply(answer) : writes("compose", "I'm free at 3.")],
             (controller) => {
               controllerRef = controller;
-              if (then === "writes") setTools(["compose"]);
               controller.observe(() => pending.push(controller.chat?.pendingRequest ?? null));
             },
             { paste: async () => void chatAtPaste.push(controllerRef?.chat ?? null) },
@@ -8305,7 +8182,6 @@ describe("DictationController", { timeout: 20_000 }, () => {
             [calling(["example_create", "{}"]), writes("compose", "Added it.")],
             (controller) => {
               controllerRef = controller;
-              setTools(["compose"]);
             },
             {
               paste: async (text) => {

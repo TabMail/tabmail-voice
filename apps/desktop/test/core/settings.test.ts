@@ -7,9 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DebugAccess } from "../../src/core/backend/account.js";
-import { DesktopAgent } from "../../src/core/agent/requests.js";
-import { agentToolIDs, offeredAgentToolIDs, switchableAgentToolIDs } from "../../src/core/agent/tools.js";
-import { connectorIDs } from "../../src/core/agent/connectors/index.js";
+import { connectorIDs, isSwitchableConnectorID } from "../../src/core/agent/connectors/index.js";
 import * as config from "../../src/core/config.js";
 import type { Hotkey } from "../../src/core/hotkey/bindings.js";
 import { MemoryStore } from "../../src/core/util/keyValueStore.js";
@@ -281,7 +279,6 @@ describe("AppSettings", () => {
     app.readsScreen = false;
     app.hotkey = "function";
     app.emailClient = "org.mozilla.thunderbirdbeta";
-    app.setEnabled("compose", false);
     app.setConnectorEnabled("calendar", false);
     app.userName = "Alex Example";
     app.addWord("Xyvora");
@@ -302,7 +299,6 @@ describe("AppSettings", () => {
       readsScreen: true,
       excludedApps: config.builtInExcludedApps.map((excluded) => excluded.bundleIdentifier),
       excludedSites: [...config.builtInExcludedSites],
-      enabledTools: [...switchableAgentToolIDs],
       enabledConnectors: [...connectorIDs],
       emailClient: null,
       hasTabMail: true,
@@ -313,7 +309,7 @@ describe("AppSettings", () => {
       memorySizeLimit: config.memorySizeLimitDefault,
       eventDuration: config.eventDurationDefault,
     });
-    expect(app.dictation(null)).toMatchObject({ enabledTools: ["edit"], dictionary: { typed: ["Xyvora"], learned: [] }, learnsWords: false, smartDictation: false, memorySizeLimit: lower, eventDuration: 20 });
+    expect(app.dictation(null)).toMatchObject({ enabledConnectors: connectorIDs.filter((connector) => connector !== "calendar"), dictionary: { typed: ["Xyvora"], learned: [] }, learnsWords: false, smartDictation: false, memorySizeLimit: lower, eventDuration: 20 });
     expect(app.dictation(null).excludedApps).toContain("org.example.bank");
     expect(app.dictation(null).excludedSites).toContain("example.com");
   });
@@ -1278,7 +1274,7 @@ describe("connectors", () => {
 
   /** An app turned off is left out of every dictation from then on, and stays off after a relaunch;
    * turned back on, it is reached again. */
-  test.each(connectorIDs)("%s turned off stays off", (connector) => {
+  test.each(connectorIDs.filter(isSwitchableConnectorID))("%s turned off stays off", (connector) => {
     const store = new MemoryStore();
     const changes: number[] = [];
     const app = settings(store);
@@ -1323,87 +1319,23 @@ describe("connectors", () => {
   });
 });
 
-/** The agent tools the user switches on and off in Settings and the welcome wizard. */
-describe("agent tools", () => {
-  /** Every tool is on until the user turns it off. Answer has no switch: it is never among the tools
-   * switched on, and agent mode offers it with every request (owner, 2026-10-27). */
-  test("every tool is on by default", () => {
-    const app = settings();
-
-    for (const tool of agentToolIDs) expect(app.isEnabled(tool)).toBe(true);
-    expect(switchableAgentToolIDs).toEqual(["edit", "compose"]);
-    expect(app.dictation(null).enabledTools).toEqual(["edit", "compose"]);
-  });
-
-  /** A user who switched Answer off in an earlier version gets it back: the stored switch is never
-   * read, and agent mode offers Answer with Edit and Compose both off too. */
-  test("Answer switched off by an earlier version is offered again", () => {
-    const tools = settings(new MemoryStore({ disabledAgentTools: ["answer", "compose", "edit"] })).dictation(null).enabledTools;
-    expect(tools).toEqual([]);
-    expect(DesktopAgent.tools(null, tools)).toEqual(["answer"]);
-  });
-
-  /** Thunderbird's tool is offered to no dictation until its native connector (ADR-DESK-037), on or
-   * off; a switch stored for it is kept for then, whatever other switches change meanwhile. */
-  test("Thunderbird's tool is not offered, and its stored switch is kept", () => {
-    const store = new MemoryStore();
+/** Compose, Edit and TabMail Voice's own Settings tool have no switch (owner, 2026-12-22). */
+describe("tools with no switch", () => {
+  /** A person who had switched one off in an earlier version has it back: what that version stored is
+   * no longer read, and nothing rewrites it. An app switched off beside them stays off. */
+  test("what an earlier version stored switched off is on again", () => {
+    const stored = { disabledAgentTools: ["compose", "edit"], disabledConnectors: ["notes", "settings"] };
+    const store = new MemoryStore(stored);
     const app = settings(store);
-    expect(offeredAgentToolIDs).not.toContain("thunderbird");
-    expect(app.enabledTools).not.toContain("thunderbird");
 
-    app.setEnabled("thunderbird", false);
-    app.setEnabled("compose", false);
-    app.setEnabled("compose", true);
-    expect(store.get("disabledAgentTools")).toEqual(["thunderbird"]);
-    expect(settings(store).isEnabled("thunderbird")).toBe(false);
-    expect(settings(store).dictation(null).enabledTools).toEqual(["edit", "compose"]);
+    expect(app.isConnectorEnabled("settings")).toBe(true);
+    expect(app.dictation(null).enabledConnectors).toEqual(connectorIDs.filter((connector) => connector !== "notes"));
+    expect({ disabledAgentTools: store.get("disabledAgentTools"), disabledConnectors: store.get("disabledConnectors") }).toEqual(stored);
   });
 
-  /** A tool turned off is left out of every dictation from then on, and stays off after a relaunch;
-   * turned back on, it is offered again. */
-  test.each(switchableAgentToolIDs)("%s turned off stays off", (tool) => {
-    const store = new MemoryStore();
-    const changes: number[] = [];
-    const app = settings(store);
-    app.observe(() => changes.push(changes.length));
-    app.setEnabled(tool, false);
-    expect(changes).toHaveLength(1);
-
-    const relaunched = settings(store);
-    expect(relaunched.isEnabled(tool)).toBe(false);
-    expect(relaunched.dictation(null).enabledTools).toEqual(switchableAgentToolIDs.filter((other) => other !== tool));
-
-    relaunched.setEnabled(tool, true);
-    expect(settings(store).dictation(null).enabledTools).toEqual(switchableAgentToolIDs);
-  });
-
-  /** Turning off two tools keeps both off; turning one off twice lists it once. */
-  test("tools turned off add up", () => {
-    const store = new MemoryStore();
-    const app = settings(store);
-    app.setEnabled("thunderbird", false);
-    app.setEnabled("compose", false);
-    app.setEnabled("compose", false);
-
-    expect(store.get("disabledAgentTools")).toEqual(["compose", "thunderbird"]);
-    expect(app.enabledTools).toEqual(["edit"]);
-  });
-
-  /** A stored name no longer an agent tool, or a stored value of another type, is ignored rather
-   * than turning anything off. */
-  test.each<[unknown, string[]]>([
-    [["compose", "retired-tool"], ["edit"]],
-    ["compose", ["edit", "compose"]],
-    [[7, null], ["edit", "compose"]],
-  ])("a stored %j turns off only known tools", (stored, enabled) => {
-    expect(settings(new MemoryStore({ disabledAgentTools: stored })).dictation(null).enabledTools).toEqual(enabled);
-  });
-
-  /** A switch changed after that stores only tools: a name no longer a tool is dropped. */
-  test("a switch changed stores only tools", () => {
-    const store = new MemoryStore({ disabledAgentTools: ["answer", "retired-tool", 7] });
-    settings(store).setEnabled("edit", false);
-
-    expect(store.get("disabledAgentTools")).toEqual(["answer", "edit"]);
+  /** Every app of the computer's and the web keep their switch. */
+  test("only Settings among the connectors has no switch", () => {
+    expect(connectorIDs.filter((connector) => !isSwitchableConnectorID(connector))).toEqual(["settings"]);
+    expect(isSwitchableConnectorID("retired-app")).toBe(false);
   });
 });

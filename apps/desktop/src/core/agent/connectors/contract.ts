@@ -28,7 +28,7 @@ export interface ConnectorTool {
   readonly name: string;
   /** A completed handler ends the request when set; ordinary lookups continue the loop. */
   readonly terminal?: boolean;
-  /** The app it reaches, whose switch in Settings and the welcome wizard turns it on and off. */
+  /** The app it reaches, whose switch in Settings and the welcome wizard, if it has one, turns it on and off. */
   readonly connector: ConnectorID;
   /** What the chat window says while it runs ("Checking your calendar"). */
   readonly progressLabel: string;
@@ -135,7 +135,7 @@ export interface ConnectorServices {
 
 /**
  * An app on this computer the Answer prompt's tools reach (`ConnectorTool.connector`), a switch in
- * Settings and the welcome wizard, on by default (owner, 2026-09-26). The OS asks for access the
+ * Settings and the welcome wizard, on by default (owner, 2026-09-26), unless `alwaysOn`. The OS asks for access the
  * first time a request needs it. Each connector declares the platforms its services support.
  * Each is declared in its own file in this folder with `defineConnector`, and
  * `scripts/gen-registries.mts` lists them in `registry.ts` (ADR-DESK-044).
@@ -149,6 +149,9 @@ export interface Connector {
   readonly displayName: string;
   /** What it does, under its switch. */
   readonly settingsDescription: string;
+  /** Set for a tool of TabMail Voice's own (Settings): it connects to no app of the computer's, so it
+   * has no switch and is always on (owner, 2026-12-22). */
+  readonly alwaysOn?: true;
   /** The backend's own tools it brings, listed in `available_tools` beside its tools while it is on
    * (ADR-DESK-030): the web's search runs on the server. */
   readonly serverTools?: readonly string[];
