@@ -297,6 +297,25 @@ fn zero_width_characters_stay_where_they_are() {
     assert_eq!(boxed(&rows), caret(&["$ echo one"], "$ ", "", &[]));
 }
 
+/// A soft hyphen takes the column a terminal draws it in, though Unicode's width table gives it none:
+/// before the border on the cursor's row or on another one, the borders still line up. A Khmer
+/// subscript (coeng and consonant) takes a column of its own.
+#[test]
+fn a_soft_hyphen_and_a_khmer_subscript_take_a_column() {
+    for left in ["co\u{AD}op ", "\u{1780}\u{17D2}\u{1781} ok "] {
+        let row = format!("{left}│ $ echo one");
+        let rows = ["build │ $ ls", row.as_str(), "ok    │ $ ‸"];
+        assert_eq!(
+            boxed(&rows),
+            caret(&[" $ ls", " $ echo one"], " $ ", "", &[]),
+            "{left}"
+        );
+        let row = format!("{left}│ $ ‸");
+        let rows = ["build │ $ ls", row.as_str()];
+        assert_eq!(boxed(&rows), caret(&[" $ ls"], " $ ", "", &[]), "{left}");
+    }
+}
+
 /// Symbols Unicode leaves ambiguous (box drawing, a bullet, an arrow) take one column, as a terminal
 /// outside an East Asian setting draws them; an emoji made so by its presentation selector takes two.
 #[test]

@@ -179,7 +179,7 @@ offsets count the cleaned text.
 
 The box around a terminal's cursor (`src/terminal_box.rs`) is cut from this
 redacted result by the column on screen: pinned `unicode-width` gives each
-grapheme its width (two for CJK and emoji), so the borders of a row holding one
+grapheme its width (two for CJK and emoji), but a soft hyphen one, so the borders of a row holding one
 line up with the cursor's; the cursor's column comes from the same graphemes.
 
 The result preserves surface/run identity and whitespace, returns only redacted
