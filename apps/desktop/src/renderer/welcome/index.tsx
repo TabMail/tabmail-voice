@@ -5,14 +5,13 @@
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { alphabetical } from "../../core/agent/bubbleOrder.js";
-import { connectorByID, isConnectorID } from "../../core/agent/connectors/index.js";
-import { switchableAgentToolIDs, agentTools } from "../../core/agent/tools.js";
+import { connectorByID, isSwitchableConnectorID } from "../../core/agent/connectors/index.js";
 import * as config from "../../core/config.js";
 import { WelcomeWizard } from "../../core/onboarding/welcomeWizard.js";
 import type { WelcomeState } from "../../shared/ipc.js";
 import icon from "../../../resources/icon.png";
 import { send, useWindowState } from "../shared/bridge.js";
-import { BookIcon, ConnectorIcon, HistoryIcon, LockShieldIcon, MicrophoneIcon, SparklesLineIcon, ToolIcon, ViewfinderIcon } from "../shared/icons.js";
+import { BookIcon, ConnectorIcon, HistoryIcon, LockShieldIcon, MicrophoneIcon, SparklesLineIcon, ViewfinderIcon } from "../shared/icons.js";
 import { NameField } from "../shared/nameField.js";
 import { applyPalette } from "../shared/theme.js";
 import "../shared/form.css";
@@ -81,32 +80,19 @@ function Page({ state }: { state: WelcomeState }) {
           </label>
           {state.readsScreen && !state.accessibilityTrusted && <span className="caption">Screen reading needs Accessibility access.</span>}
           <hr />
-          <span>Agent mode ({state.keyboardPermission?.agentShortcut ?? "press Space while dictating"}) can:</span>
-          {alphabetical([...switchableAgentToolIDs, ...state.connectors]).map((key) =>
-            isConnectorID(key) ? (
-              <label key={key} className="check">
-                <input type="checkbox" checked={state.enabledConnectors.includes(key)} onChange={(event) => void send({ type: "setConnectorEnabled", connector: key, value: event.target.checked })} />
-                <span className="stack-text">
-                  <span className="labeled-icon">
-                    <ConnectorIcon connector={key} size={config.settingsToolIconSize} />
-                    {connectorByID[key].displayName}
-                  </span>
-                  <span className="caption">{connectorByID[key].settingsDescription}</span>
+          <span>Agent mode ({state.keyboardPermission?.agentShortcut ?? "press Space while dictating"}) writes and edits text as you ask. It can also use:</span>
+          {alphabetical(state.connectors.filter(isSwitchableConnectorID)).map((connector) => (
+            <label key={connector} className="check">
+              <input type="checkbox" checked={state.enabledConnectors.includes(connector)} onChange={(event) => void send({ type: "setConnectorEnabled", connector, value: event.target.checked })} />
+              <span className="stack-text">
+                <span className="labeled-icon">
+                  <ConnectorIcon connector={connector} size={config.settingsToolIconSize} />
+                  {connectorByID[connector].displayName}
                 </span>
-              </label>
-            ) : (
-              <label key={key} className="check">
-                <input type="checkbox" checked={state.enabledTools.includes(key)} onChange={(event) => void send({ type: "setAgentToolEnabled", tool: key, value: event.target.checked })} />
-                <span className="stack-text">
-                  <span className="labeled-icon">
-                    <ToolIcon tool={key} size={config.settingsToolIconSize} />
-                    {agentTools[key].displayName}
-                  </span>
-                  <span className="caption">{agentTools[key].settingsDescription}</span>
-                </span>
-              </label>
-            ),
-          )}
+                <span className="caption">{connectorByID[connector].settingsDescription}</span>
+              </span>
+            </label>
+          ))}
         </StepPage>
       );
   }

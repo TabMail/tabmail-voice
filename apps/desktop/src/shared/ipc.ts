@@ -4,9 +4,9 @@
 
 import type { AgentChat } from "../core/agent/chat.js";
 import type { BubbleKey } from "../core/agent/bubbleOrder.js";
-import { type ConnectorID, isConnectorID } from "../core/agent/connectors/index.js";
+import { type ConnectorID, isSwitchableConnectorID } from "../core/agent/connectors/index.js";
 import { isEventDuration } from "../core/agent/connectors/settings.js";
-import { type AgentToolID, switchableAgentToolIDs } from "../core/agent/tools.js";
+import type { AgentToolID } from "../core/agent/tools.js";
 import type { Phase } from "../core/dictation/controller.js";
 import { type DictationHotkey, type DictationMode, type Hotkey, type HotkeyLoss, isDictationHotkey } from "../core/hotkey/bindings.js";
 import type { HotkeyRecorderState } from "../core/hotkey/recording.js";
@@ -130,8 +130,6 @@ export interface SettingsState {
   hasTabMail: boolean;
   /** Whether the default email app takes mail requests (`EmailClient.resolve`). */
   defaultEmailAppIsSupported: boolean;
-  /** Agent mode's tools switched on. */
-  enabledTools: AgentToolID[];
   /** The apps the Answer tool can reach on this computer (none but on macOS), and those switched on. */
   connectors: ConnectorID[];
   enabledConnectors: ConnectorID[];
@@ -208,8 +206,6 @@ export interface WelcomeState {
   /** Whether the native helper supports local correction learning. */
   canLearnWords: boolean;
   readsScreen: boolean;
-  /** Agent mode's tools switched on. */
-  enabledTools: AgentToolID[];
   /** The apps the Answer tool can reach on this computer (none but on macOS), and those switched on. */
   connectors: ConnectorID[];
   enabledConnectors: ConnectorID[];
@@ -272,7 +268,6 @@ export type Command =
   | { type: "excludeSite"; site: string }
   | { type: "removeExcludedSite"; host: string }
   | { type: "setEmailClient"; bundleIdentifier: string | null }
-  | { type: "setAgentToolEnabled"; tool: AgentToolID; value: boolean }
   | { type: "setConnectorEnabled"; connector: ConnectorID; value: boolean }
   | { type: "setOpenAtLogin"; value: boolean }
   | { type: "setDebugMode"; value: boolean }
@@ -449,11 +444,8 @@ export function isCommand(value: unknown): value is Command {
       return typeof command.url === "string";
     case "answerConfirmation":
       return typeof command.confirmed === "boolean";
-    case "setAgentToolEnabled":
-      // Answer has no switch.
-      return (switchableAgentToolIDs as readonly unknown[]).includes(command.tool) && typeof command.value === "boolean";
     case "setConnectorEnabled":
-      return isConnectorID(command.connector) && typeof command.value === "boolean";
+      return isSwitchableConnectorID(command.connector) && typeof command.value === "boolean";
     case "pointerOver":
       return typeof command.over === "boolean";
     case "dismissTip":

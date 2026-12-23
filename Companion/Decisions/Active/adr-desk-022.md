@@ -1,5 +1,8 @@
 ## ADR-DESK-022: The Answer tool, the chat window, and agent tools switched on and off
 
+> **Amended 2026-12-22:** only the connectors have a switch. Edit, Compose, Answer and the Settings tool are
+> always on (the last amendment below).
+
 > ⚠️ **Amended by ADR-DESK-036 (owner 2026-09-28):** the chat window no longer replaces the pill or
 > opens at the caret's line (`chatFrame`, `chatOpensUpward`): it opens over the pill, which stays
 > where it was with its bubbles (under them only without room over them), and rests there as a small
@@ -141,3 +144,26 @@ Edit and Compose both off, Answer alone is offered: a request is never left with
 `AgentError("noToolEnabled")` and its "Turn on an agent tool in Settings." are gone. The apps Answer
 reaches (`enabledConnectors`), its date tools and the web search are therefore always offered while
 their own switches are on. Supersedes voice issue #279.
+
+**Amendment 2026-12-22 (owner): Edit, Compose and the Settings tool have no switch either.** Owner: "Compose
+and Edit must have no switch: they are basic functions that always exist. The same for internal things
+such as Settings ... Switches only for connectors to the system's apps." Replaces the switches of
+2026-09-26 for these three.
+- **What has a switch:** Calendar, Reminders, Contacts, Files, Email, Notes and Messages (apps of the
+  computer's) and the Web (it reaches the internet). Voice's Reminders are always the system's: it has
+  none of its own.
+- **What has none:** Edit, Compose and Answer (`offeredAgentToolIDs`; the selection still decides between
+  Edit and Compose) and the Settings connector, which declares `alwaysOn`. `isSwitchableConnectorID` is
+  what Settings, the welcome wizard, `AppSettings` and the IPC boundary ask; `setConnectorEnabled` for
+  `settings` is refused there. `switchableAgentToolIDs`, `enabledTools`, `setAgentToolEnabled` and
+  `AppSettings.setEnabled` are gone.
+- **A person who had switched one off has it back:** the stored value is no longer read, and nothing
+  migrates it (`disabledAgentTools` stays in the file as it was; `settings` leaves `disabledConnectors`
+  the next time a switch changes).
+- **The wizard's Features step** says above the apps that agent mode writes and edits text, which the two
+  checkboxes said before.
+- Every request can now write, so the writing style goes with every request (ADR-DESK-063, amendment of
+  the same date).
+
+Trade-off: a person who wants agent mode only to answer can no longer keep it from writing into the app;
+what it writes goes in only when they ask for text.

@@ -32,3 +32,7 @@ Compose), drawn from `offeredAgentToolIDs` without Answer, which is always on an
 (ADR-DESK-022 amendment of that date); `AppSettings.enabledTools` reads that list, and
 `setAgentToolEnabled` accepts only it, so Thunderbird's tool is refused there too. Bringing
 Thunderbird's tool back is still offering it in `offeredAgentToolIDs`.
+
+**Amendment 2026-12-22:** no agent tool has a switch now (ADR-DESK-022 amendment of that date), so a switch
+stored for Thunderbird's tool is no longer read. `offeredAgentToolIDs` alone decides whether it is
+offered; bringing it back decides then whether, as a link to another app, it gets a switch.

@@ -76,7 +76,7 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
   }
 
   test.each(screens)("%s through the agent's message", (name, rendered) => {
-    const message = DesktopAgent.message("Read it", screen({ appName: "Example Notes", renderedText: rendered }), false, "", "", { knowledgeBase: "", writingStyle: "" }, []);
+    const message = DesktopAgent.message("Read it", screen({ appName: "Example Notes", renderedText: rendered }), false, "", "", { knowledgeBase: "", writingStyle: "" });
     const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine())));
     withinBudget(`${name}, message`, () => loop.prepare(message, [], ["screen_text"]));
   }, TEST_TIMEOUT_MS);
@@ -91,7 +91,7 @@ describe.runIf(measuring)("the privacy filter's cost on a full screen read", () 
   // then the message sent once more for the next turn (the chain's check of every text it sent). Each step is one
   // synchronous block on the main process, so each is held to the budget on its own.
   test.each(screens)("%s through a whole tool round: message, screen_read round, resend", (name, rendered) => {
-    const message = DesktopAgent.message("Read it", screen({ appName: "Example Notes", renderedText: rendered }), false, "", "", { knowledgeBase: "", writingStyle: "" }, []);
+    const message = DesktopAgent.message("Read it", screen({ appName: "Example Notes", renderedText: rendered }), false, "", "", { knowledgeBase: "", writingStyle: "" });
     const loop = new PrivacyToolLoop(PrivacyLoopScope.session(new PrivacySessionContext(keyedEngine())));
     if (!withinBudget(`${name}, sequence message`, () => loop.prepare(message, [], ["screen_text"]))) return;
     if (!withinBudget(`${name}, sequence round`, () => loop.round([rendered], loop.recorder(), [0]))) return;

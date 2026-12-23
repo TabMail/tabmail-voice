@@ -17,6 +17,12 @@ export function isConnectorID(name: unknown): name is ConnectorID {
 
 export const connectorByID = Object.fromEntries(connectors.map((connector) => [connector.id, connector])) as Record<ConnectorID, Connector>;
 
+/** Whether `name` is a connector with a switch in Settings and the welcome wizard: every one but
+ * TabMail Voice's own (`Connector.alwaysOn`). */
+export function isSwitchableConnectorID(name: unknown): name is ConnectorID {
+  return isConnectorID(name) && connectorByID[name].alwaysOn !== true;
+}
+
 /** Only advertise tools whose service implementation exists on this platform. */
 export function connectorsForPlatform(platform: string): readonly Connector[] {
   return connectors.filter((connector) => connector.platforms.some((supported) => supported === platform));

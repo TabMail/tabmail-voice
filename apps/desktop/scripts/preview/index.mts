@@ -111,7 +111,7 @@ const settings = {
   builtInExcludedApps: [{ bundleIdentifier: "com.1password.1password", name: "1Password" }],
   userName: "Alex Example",
   suggestedName: "Alex Example",
-  enabledTools: ["edit", "compose"], connectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"], enabledConnectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"],
+  connectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"], enabledConnectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"],
   memory: { sizeLimit: gigabyte, usage: null, unavailable: false, query: "", entries: [], searchFailed: null, status: null },
   personalization: {
     writingStyle: [
@@ -146,7 +146,7 @@ const memory = {
   searchFailed: null,
   status: null,
 };
-const welcome = { step: "consent", index: 0, categoryIndex: 0, isFirstStep: true, isLastStep: false, canAdvance: false, hasConsented: false, canLearnWords: true, readsScreen: true, microphoneGranted: false, accessibilityTrusted: false, vscodeFix: "notNeeded", userName: null, suggestedName: "Alex Example", enabledTools: ["edit", "compose"], connectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"], enabledConnectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"] };
+const welcome = { step: "consent", index: 0, categoryIndex: 0, isFirstStep: true, isLastStep: false, canAdvance: false, hasConsented: false, canLearnWords: true, readsScreen: true, microphoneGranted: false, accessibilityTrusted: false, vscodeFix: "notNeeded", userName: null, suggestedName: "Alex Example", connectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"], enabledConnectors: ["calendar", "reminders", "contacts", "files", "email", "notes", "messages", "web", "settings"] };
 
 /** The paste history: a short entry, a long one clipped to its lines, and an older one. */
 const history = {
@@ -323,7 +323,7 @@ const shots: { name: string; page: string; size: { width: number; height: number
   { name: "settings-signin-waiting", page: "settings/index.html", size: settingsWindowSize, state: { ...settings, signIn: { waiting: true, problem: null } } },
   { name: "settings-signed-in", page: "settings/index.html", size: settingsWindowSize, state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },
   { name: "settings-dark", page: "settings/index.html", size: settingsWindowSize, dark: true, state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },
-  // Agent mode's tool and app switches, every app on.
+  // Agent mode's app switches, every app on.
   { name: "settings-agent-mode", page: "settings/index.html", size: settingsWindowSize, section: "Agent mode", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },
   { name: "settings-acknowledgements", page: "settings/index.html", size: settingsWindowSize, section: "Acknowledgements", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },
   { name: "settings-acknowledgements-dark", page: "settings/index.html", size: settingsWindowSize, dark: true, section: "Acknowledgements", state: { ...settings, email: "user@example.com", hotkey: "rightOption", accessibilityTrusted: true } },

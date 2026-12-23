@@ -167,7 +167,6 @@ const commandWrites: Record<Command["type"], StoredFile | null> = {
   excludeSite: "settings",
   removeExcludedSite: "settings",
   setEmailClient: "settings",
-  setAgentToolEnabled: "settings",
   setConnectorEnabled: "settings",
   setOpenAtLogin: null,
   setDebugMode: "settings",
@@ -599,7 +598,6 @@ function launch(): void {
       installedEmailApps: emailApps.installed.map(({ bundleIdentifier, name }) => ({ bundleIdentifier, name })),
       hasTabMail: hasTabMail(),
       defaultEmailAppIsSupported: EmailClient.resolve(null, systemDefault?.bundleIdentifier ?? null, true) !== null,
-      enabledTools: settings.enabledTools,
       connectors: availableConnectors,
       enabledConnectors: settings.enabledConnectors,
       userName: settings.userName,
@@ -669,7 +667,6 @@ function launch(): void {
       hasConsented: settings.hasConsented,
       canLearnWords: nativeAudio,
       readsScreen: settings.readsScreen,
-      enabledTools: settings.enabledTools,
       connectors: availableConnectors,
       enabledConnectors: settings.enabledConnectors,
       userName: settings.userName,
@@ -1365,9 +1362,6 @@ function launch(): void {
       }
       case "removeExcludedSite":
         if (!settings.removeExcludedSite(command.host)) throw new Error(removalUnsaved);
-        return;
-      case "setAgentToolEnabled":
-        settings.setEnabled(command.tool, command.value);
         return;
       case "setConnectorEnabled":
         settings.setConnectorEnabled(command.connector, command.value);
