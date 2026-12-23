@@ -2152,6 +2152,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
       app.appEvents.get("before-quit")?.({ preventDefault() {} });
       await vi.waitFor(() => expect(relays().at(-1)).toBe(`${config.deviceSyncURL} closed`));
+      await vi.waitFor(() => expect(app.quits).toBe(1));
     } finally {
       vi.useRealTimers();
     }
@@ -2698,6 +2699,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     app.appEvents.get("before-quit")?.({ preventDefault() {} });
     await vi.waitFor(() => expect(reader.lifecycle).toEqual(["start", "stop"]));
+    await vi.waitFor(() => expect(app.quits).toBe(1));
   });
 
   /** A dictation's text reaches the settings, marking the dictionary's words in it used (ADR-DESK-038,
@@ -2876,6 +2878,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     app.appEvents.get("before-quit")?.({ preventDefault() {} });
     await vi.waitFor(() => expect(reader.lifecycle).toEqual(["start", "stop"]));
+    await vi.waitFor(() => expect(app.quits).toBe(1));
   });
 
   test("Windows privacy picks an executable and passes native IDs through screen and correction reads", async () => {
@@ -3613,6 +3616,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
 
     app.appEvents.get("before-quit")?.({ preventDefault() {} });
     await vi.waitFor(() => expect(app.memory?.stops).toBe(1));
+    await vi.waitFor(() => expect(app.quits).toBe(1));
   });
 
   /** ADR-DESK-061 (ADR-DESK-049's tip): what's new is a tip shown at a dictation until its "Don't show
@@ -4268,6 +4272,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
         expect(app.dialogs).toEqual([expect.objectContaining({ message: "TabMail Voice 9.9.9 is ready.", buttons: ["Restart Now", "Later"] })]);
         app.trayActions?.installUpdate();
         expect(updater?.installedWith).toEqual([true, true]);
+        await vi.waitFor(() => expect(app.quits).toBe(1));
       } finally {
         vi.doUnmock("../../src/main/native/windows/update.js");
       }
