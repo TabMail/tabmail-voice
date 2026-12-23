@@ -159,7 +159,7 @@ describe("the browser test pages", () => {
       ...(["short", "long"] as const).map((size) => `${browser} ${page} ${size}-document identity`),
       ...cases(page).flatMap(({ name }) => ["readScreen", "focusedFieldValue", "caretAnchor"].map((kind) => `${browser} ${page} ${name} ${kind}`)),
     ])));
-    expect(Object.keys(knownFailures).sort()).toEqual(["darwin", "linux", "win32"]);
+    expect(Object.keys(knownFailures).sort()).toEqual(["darwin", "linux"]);
     for (const [system, recorded] of Object.entries(knownFailures)) {
       expect(Object.keys(recorded).length, system).toBeGreaterThan(0);
       for (const [name, issue] of Object.entries(recorded)) {

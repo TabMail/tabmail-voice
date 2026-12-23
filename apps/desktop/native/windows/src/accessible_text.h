@@ -8,11 +8,13 @@
 #include "../vendor/ia2/AccessibleText.h"
 #include "accessible_hypertext.h"
 #include "com.h"
+#include "helper_config.h"
 #include "text.h"
 #include "../../shared/context/CaretSource.h"
 #include "../../shared/context/walk.h"
 #include <optional>
 #include <array>
+#include <functional>
 #include <algorithm>
 #include <iostream>
 
@@ -81,7 +83,7 @@ public:
     }
 
     CaretSource caret() const {
-        if (AccessibleHypertextSource::hasLinks(text.Get())) return richCaret(text.Get(), [this] { return valid(); });
+        if (AccessibleHypertextSource::hasLinks(text.Get())) return richCaret(text.Get(), [this] { return valid(); }, [this] { return caretLinePoint(drawnCaret(window)); });
         return read(text.Get(), [this] { return valid(); });
     }
 
@@ -97,8 +99,35 @@ public:
         return result;
     }
 
+    // Where the window's own caret object draws the caret (MSAA, screen pixels); none while it is hidden.
+    static std::optional<RECT> drawnCaret(HWND window) {
+        GUITHREADINFO info{sizeof(GUITHREADINFO)};
+        if (!GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &info) || !info.hwndFocus ||
+            GetAncestor(info.hwndFocus, GA_ROOT) != window) return {};
+        ComPtr<IAccessible> caret;
+        if (FAILED(AccessibleObjectFromWindow(info.hwndFocus, static_cast<DWORD>(OBJID_CARET), IID_PPV_ARGS(&caret))) || !caret) return {};
+        VARIANT self{}; self.vt = VT_I4; self.lVal = CHILDID_SELF;
+        VARIANT state{};
+        const HRESULT status = caret->get_accState(self, &state);
+        const bool visible = SUCCEEDED(status) && state.vt == VT_I4 && !(state.lVal & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_OFFSCREEN));
+        VariantClear(&state);
+        long x = 0, y = 0, width = 0, height = 0;
+        if (!visible || FAILED(caret->accLocation(&x, &y, &width, &height, self)) || width < 0 || height <= 0 ||
+            GetForegroundWindow() != window) return {};
+        return RECT{x, y, x + width, y + height};
+    }
+    // The point on the caret's own line: Firefox draws a caret on an empty line over the line above
+    // too, and only its bottom is right (#380).
+    static std::optional<POINT> caretLinePoint(const std::optional<RECT>& caret) {
+        if (!caret) return {};
+        return POINT{caret->left + HelperConfig::caretLinePointRight, caret->bottom - HelperConfig::caretLinePointAbove};
+    }
+
     // The caret window of a rich editor, from its joined elements (as Linux's `caretText`).
-    template<class StillValid> static CaretSource richCaret(IAccessibleText* text, StillValid&& stillValid) {
+    // `drawnPoint` gives a point on the line the caret is drawn on; asked only when the field selects
+    // nothing and none of its elements holds the caret (#402).
+    template<class StillValid> static CaretSource richCaret(IAccessibleText* text, StillValid&& stillValid,
+            const std::function<std::optional<POINT>()>& drawnPoint = {}) {
         // What the field's own text says of its size, caret and selection, compared before and
         // after the elements are read.
         const auto initial = AccessibleHypertextSource::state(text);
@@ -106,8 +135,12 @@ public:
         // A caret (no selection, or an empty one) selects nothing.
         const bool selectsText = count == 1 && initial[3] < initial[4];
         if (count > 1) return CaretSource::unread(true);
-        const auto rich = hypertext(text);
+        auto rich = hypertext(text);
         if (!rich.complete) return CaretSource::unread(selectsText);
+        if (count == 0 && !rich.caret && drawnPoint) {
+            if (const auto point = drawnPoint()) rich = hypertext(text, point);
+            if (!rich.complete) return CaretSource::unread(false);
+        }
         // A selection the elements' parts lost is not read as none.
         if (selectsText && rich.selection && rich.selection->first == rich.selection->second) return CaretSource::unread(true);
         // The field's selection is in its own offsets; the elements' own parts place it.
@@ -137,12 +170,12 @@ private:
     // paragraphs or lines are embedded objects in the field's own text, whose breaks the core puts
     // back. One the read can't take (too many bytes, too deep, malformed, a stopped screen read, an
     // element read that changed before the last was) is not complete, and none of it is read.
-    static Hypertext hypertext(IAccessibleText* text) {
+    static Hypertext hypertext(IAccessibleText* text, std::optional<POINT> drawnCaret = std::nullopt) {
         static const auto limits = core::request({{"limits", true}}, voice_core_context_json);
         const auto bytes = limits.at("caretSourceBytes").get<size_t>();
         const Hypertext incomplete{{}, 0, std::nullopt, std::nullopt, false};
         try {
-            AccessibleHypertextSource elements(bytes);
+            AccessibleHypertextSource elements(bytes, drawnCaret);
             auto result = flattenHypertext(elements, AccessibleHypertextSource::nodeOf(text), bytes, limits.at("hypertextDepth").get<size_t>());
             if (result.complete && !elements.unchanged()) {
                 std::cerr << "debug accessible text: an element changed during the read\n";

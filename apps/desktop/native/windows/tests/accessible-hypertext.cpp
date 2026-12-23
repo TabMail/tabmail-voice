@@ -24,6 +24,7 @@ struct Element final : IAccessibleHypertext, IAccessibleHyperlink, IAccessible2 
     long roleId = ROLE_SYSTEM_GROUPING;
     bool hasText = true;
     long start = 0;  // where its parent's text holds it
+    std::optional<RECT> box;  // on screen; none: not told
     unsigned textReads = 0;
     // Run when its text is read: an editor that changes while the read goes on.
     std::function<void()> onTextRead;
@@ -134,7 +135,11 @@ struct Element final : IAccessibleHypertext, IAccessibleHyperlink, IAccessible2 
     HRESULT STDMETHODCALLTYPE get_accSelection(VARIANT*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE get_accDefaultAction(VARIANT, BSTR*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE accSelect(long, VARIANT) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE accLocation(long*, long*, long*, long*, VARIANT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE accLocation(long* x, long* y, long* width, long* height, VARIANT) override {
+        if (!box) return E_NOTIMPL;
+        *x = box->left; *y = box->top; *width = box->right - box->left; *height = box->bottom - box->top;
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE accNavigate(long, VARIANT, VARIANT*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE accHitTest(long, long, VARIANT*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE accDoDefaultAction(VARIANT) override { return E_NOTIMPL; }
@@ -265,6 +270,45 @@ static void richReads() {
     two.attributes = L"display:block;";
 }
 
+// A caret no element holds (Firefox's, on a code editor's empty line, #402) is placed by where it is
+// drawn: over the empty line and the line above it, its bottom on its own.
+static void drawnCaretReads() {
+    Element one(L"Line one"), empty(L"\n"), three(L"Line three"), blank;
+    one.box = RECT{20, 300, 520, 320}; empty.box = RECT{20, 320, 520, 340};
+    three.box = RECT{20, 340, 520, 360}; blank.box = RECT{20, 360, 520, 380};
+    Element field(objectChar + objectChar + objectChar + objectChar);
+    field.links = {{0, &one}, {1, &empty}, {2, &three}, {3, &blank}};
+    unsigned asked = 0;
+    const auto drawnAt = [&](std::optional<RECT> caret) {
+        return AccessibleText::richCaret(textOf(field), [] { return true; }, [&] { ++asked; return AccessibleText::caretLinePoint(caret); });
+    };
+    auto caret = drawnAt(RECT{30, 302, 31, 338});
+    expect(caret.parts[0] == "Line one\n" && caret.parts[1].empty() && caret.parts[2] == "\nLine three\n", "a caret no element holds is placed on the empty line it is drawn on");
+    caret = drawnAt(RECT{30, 342, 31, 378});
+    expect(caret.parts[0] == "Line one\n\nLine three\n" && caret.parts[2].empty(), "an empty line with no text of its own gets the caret drawn on it");
+    // Never on a line with text, on none, or without a caret drawn or a line's box.
+    expect(unreadCaret(drawnAt(RECT{30, 340, 31, 358})), "a caret drawn on a line with text is not placed");
+    expect(unreadCaret(drawnAt(RECT{30, 500, 31, 518})), "a caret drawn on no line is not placed");
+    expect(unreadCaret(drawnAt(std::nullopt)), "no caret drawn places none");
+    empty.box.reset();
+    expect(unreadCaret(drawnAt(RECT{30, 302, 31, 338})), "a line that doesn't say where it is gets no caret");
+    empty.box = RECT{20, 320, 520, 340};
+    // An empty line that fills while the lines are read is not one any more.
+    asked = 0;
+    three.onTextRead = [&] { if (asked) empty.text = L"typed"; };
+    expect(unreadCaret(drawnAt(RECT{30, 302, 31, 338})), "a caret drawn on a line that changed during the read is not placed");
+    three.onTextRead = nullptr; empty.text = L"\n";
+    // What an element says of the caret or the field of a selection is kept, and the drawn caret not asked for.
+    asked = 0;
+    one.caret = 4;
+    caret = drawnAt(RECT{30, 302, 31, 338});
+    expect(caret.parts[0] == "Line" && asked == 0, "a caret an element holds is never placed by its drawing");
+    one.caret = -1;
+    field.selection = std::pair{0L, 1L}; one.selection = std::pair{0L, 8L};
+    caret = drawnAt(RECT{30, 302, 31, 338});
+    expect(caret.parts[1] == "Line one" && asked == 0, "a selection is never placed by a drawn caret");
+}
+
 int main() {
     try {
         // A code editor's lines in Firefox (Overleaf-like): each line an element in the field's text
@@ -365,6 +409,7 @@ int main() {
         expect(AccessibleHypertextSource::attribute(L"display:inline", L"display") == std::wstring(L"inline"), "the last pair needs no `;`");
 
         richReads();
+        drawnCaretReads();
         // An offset inside a surrogate pair, or past the text, is the provider's error.
         const std::wstring pair = L"\U0001F600";
         expect(AccessibleHypertextSource::scalars(pair, 2) == 1, "a whole pair is one scalar");
