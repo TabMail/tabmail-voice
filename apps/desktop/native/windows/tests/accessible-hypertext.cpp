@@ -282,7 +282,8 @@ static void drawnCaretReads() {
     const auto drawnAt = [&](std::optional<RECT> caret) {
         return AccessibleText::richCaret(textOf(field), [] { return true; }, [&] { ++asked; return AccessibleText::caretLinePoint(caret); });
     };
-    auto caret = drawnAt(RECT{30, 302, 31, 338});
+    // Its bottom may lie just past its line: the point is a little above it.
+    auto caret = drawnAt(RECT{30, 302, 31, 341});
     expect(caret.parts[0] == "Line one\n" && caret.parts[1].empty() && caret.parts[2] == "\nLine three\n", "a caret no element holds is placed on the empty line it is drawn on");
     caret = drawnAt(RECT{30, 342, 31, 378});
     expect(caret.parts[0] == "Line one\n\nLine three\n" && caret.parts[2].empty(), "an empty line with no text of its own gets the caret drawn on it");
