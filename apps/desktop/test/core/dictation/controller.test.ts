@@ -3936,6 +3936,36 @@ describe("DictationController", { timeout: 20_000 }, () => {
         expect(withoutClock(completions.requests[2]?.body ?? "{}")).not.toContain("482193");
       });
 
+      test.each([["digits", "482193"], ["a no-break space between its digits", "482\u00a0193"]])("a question answered aloud goes to the model on one line, a hidden value with %s as its id", async (_, code) => {
+        const tag = `[CODE_${keyedId(testPrivacyKey, "CODE", code, bundledEngine().config.id)}]`;
+        expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), [`${code} is my verification code.`])).toBe(true);
+        transcription.enqueue(200, { text: "forget my verification code" });
+        completions.enqueue(200, Fixtures.toolCalls([{ id: "kb", name: "kb_del", arguments: JSON.stringify({ statement: `${tag} is my verification code` }) }]));
+        completions.enqueue(200, Fixtures.toolCalls([{ id: "yes", name: config.confirmationTool, arguments: JSON.stringify({ question_id: "q1", confirmed: true }) }]));
+        completions.enqueue(200, reply("Forgotten."));
+        let made: DictationController | undefined;
+        const asked = carryOut(selectionScreen(""), undefined, (controller) => {
+          made = controller;
+          controller.confirmationMinimumDisplay = 0;
+        });
+        expect(await eventually(() => made?.chat?.confirmation === `Remove this from your knowledge base?\n${code} is my verification code.`)).toBe(true);
+        transcription.enqueue(200, { text: `Yes, the code\n${code}.` });
+        made?.handle("start");
+        await sleep(config.minimumHoldDuration + 50);
+        made?.handle("finish");
+        await asked;
+        expect(completions.requests.length).toBe(3);
+        expect(completions.requests[1]?.body).toContain(`Remove this from your knowledge base? ${tag} is my verification code.`);
+        for (const { body } of completions.requests) expect(withoutClock(body)).not.toMatch(/482\s?193/);
+        expect(prompts.knowledgeBase).not.toContain("is my verification code");
+      });
+
+      test("every line break and tab in a question answered aloud and in its answer is a space, and quotes stay escaped", () => {
+        const text = config.connectorToolAnsweredAloud('Send "this"?\r\nCode:\t482193\rnow', 'Yes,\tthe "code"\r\n482193', "q1");
+        expect(text).toContain(String.raw`"Send \"this\"? Code: 482193 now"`);
+        expect(text).toContain(String.raw`"Yes, the \"code\" 482193"`);
+      });
+
       test("keeps two requests as two rows", async () => {
         transcription.enqueue(200, { text: "write we ship friday" });
         completions.enqueue(200, writes("compose", "We ship on Friday."));

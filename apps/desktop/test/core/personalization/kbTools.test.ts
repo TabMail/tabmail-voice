@@ -187,10 +187,13 @@ describe("KBTools", () => {
     expect(question("kb_add", "prefers TEA")).toBeNull();
     expect(question("kb_add", " ")).toBeNull();
     expect(question("kb_del", "not kept")).toBeNull();
+    // The knowledge base is empty after this.
     expect(prompts.removeKnowledge(prompts.captureKnowledgeBase().bullets ?? [], { section: "", text: "[Pinned] Prefers tea." }).outcome).not.toBe("unchanged");
     expect(question("kb_del", "[Pinned] Prefers tea")).toBeNull();
     expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["Edited in Settings."])).toBe(true);
     expect(question("kb_add", "Prefers coffee")).toBeNull();
+    // A line the request saw, gone since the save in Settings.
+    expect(question("kb_del", "[Pinned] Prefers tea")).toBeNull();
   });
 
   test("a call without a statement is refused", () => {

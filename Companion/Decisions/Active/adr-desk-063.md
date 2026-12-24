@@ -353,8 +353,10 @@ chat window before they save, as every connector tool that changes something doe
 tools of the same names do. The question is the connectors' own (`runAskingTool`): a click, or an answer spoken
 aloud and read by the model, and a question left unanswered is declined. It shows the line as it will be stored,
 or for `kb_del` the stored line that will be removed, never the model's wording of it, with hidden values shown
-(`KBTools.question`). A call that would change nothing (a duplicate, a statement not kept, a knowledge base
+(`KBTools.question`). A call that would change nothing (a duplicate, a line the request didn't see, a knowledge base
 edited since key-down) asks nothing and tells the model why. The checks run again at the yes, so a change saved
-in Settings while the question waits is kept and the model is told. `confirmation_answer` is therefore offered
-with every request, with a connector on or not. No question is stored. Tested in
+in Settings while the question waits is kept and the model is told. A line removed some other way since the request
+began is still asked about; the yes then finds nothing to remove. `confirmation_answer` is therefore offered
+with every request, with a connector on or not. No question is stored. For the model, a question answered aloud and
+the answer are quoted on one line (`config.connectorToolAnsweredAloud`). Tested in
 `core/personalization/kbTools.test.ts` and `core/dictation/controller.test.ts`.

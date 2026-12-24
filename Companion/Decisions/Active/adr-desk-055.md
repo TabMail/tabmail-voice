@@ -52,7 +52,7 @@ the chat window opens only when the agent has something to show the user, its re
 question. So:
 - The loop thinks under no bubble (`Phase` `running` with `tool: null`); an app's bubble runs while
   its tool does, and Answer's only once the agent replies.
-- A tool opens the chat window only to ask its question (`runConnectorTool`); one that just runs
+- A tool opens the chat window only to ask its question (`runAskingTool`); one that just runs
   shows nothing but its app's bubble, and its progress label shows only in a window already open (a
   follow-up's). This replaces ADR-DESK-023's "the chat window opens for the first tool".
 - The working pill is an empty circle in agent mode as in dictation, its rim or arc circling, no

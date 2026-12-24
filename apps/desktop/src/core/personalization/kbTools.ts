@@ -59,7 +59,7 @@ export class KBTools {
   ) {}
 
   /** What the chat window asks before `run` with the same arguments saves anything: the line as it is stored, not the
-   * model's wording of it. Null when `run` would save nothing. */
+   * model's wording of it. Null when `run` would find nothing to save. */
   question(name: string, args: Record<string, unknown>, forwarded?: Record<string, unknown>, privacy?: Pick<PrivacyToolLoop, "values">): string | null {
     const change = this.change(name, args, forwarded, privacy);
     return "question" in change ? change.question : null;
@@ -115,7 +115,6 @@ export class KBTools {
     // Matched decoded: `statement` is the model's words restored, and a bullet keeps its ids.
     const match = captured.find((bullet) => bullet.section === "" && deletionKey(decodedText(bullet.text, bullet.values ?? [])) === wanted);
     if (match === undefined) return { why: "found nothing", answer: { error: "failed to delete from knowledge base (statement not found)" } };
-    if (!this.prompts.shown("kb", "").some((bullet) => bullet.stored === match.text)) return { why: "unchanged", answer: { error: "statement not found in knowledge base" } };
     return {
       question: `Remove this from your knowledge base?\n${decodedText(match.text, match.values ?? [])}`,
       save: () => {
