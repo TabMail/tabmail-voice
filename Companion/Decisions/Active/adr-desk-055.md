@@ -14,7 +14,7 @@ later, so earlier builds keep the chooser and the backend can ship first.
 - One backend prompt, `system_prompt_desktop_agent_loop` (backend ADR-023 amendment "one tool loop"),
   run by `DesktopAgent.run`. The backend versions it, and the `compose`/`edit` tools, at `v0.2.0`, and
   the app is 0.2.0 (`X-Client-Version`), which is what makes them resolve. Its `available_tools` (`DesktopAgent.loopTools`) are, with Answer on, the
-  backend's date tools, its web search while the Web switch is on, `confirmation_answer` when an app is on, every connector's name, and
+  backend's date tools, its web search while the Web switch is on, `confirmation_answer` (with every request since 2026-12-24, ADR-DESK-063), every connector's name, and
   the writing tool; with Answer off, the writing tool alone, and no app's tool runs even when the
   model calls one anyway (the backend passes on every call it makes, so the app is the only gate;
   found in review). The writing tool is Edit when text is

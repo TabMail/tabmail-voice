@@ -51,10 +51,11 @@ function setup(knowledgeBase?: string) {
     changes += 1;
   });
   const run = (name: string, statement: unknown) => JSON.parse(tools.run(name, { statement })) as unknown;
+  const question = (name: string, statement: unknown) => tools.question(name, { statement });
   const request = () => {
     tools = new KBTools(prompts, prompts.captureKnowledgeBase());
   };
-  return { store, prompts, run, request, changes: () => changes };
+  return { store, prompts, run, question, request, changes: () => changes };
 }
 
 /** The agent's knowledge-base tools answer as Thunderbird's of the same names. */
@@ -164,6 +165,32 @@ describe("KBTools", () => {
     const { prompts, run } = setup("- alpha.");
     expect(run("kb_add", "Shares \uFB01les in \uFF21\uFF22\uFF23")).toBe("Added to knowledge base.");
     expect(prompts.knowledgeBase).toBe("- alpha.\n- [Pinned] Shares files in ABC.");
+  });
+
+  /** What the chat window asks before anything is saved: the line as it is stored or removed, not the model's wording. */
+  test("the question shows the line it would store or remove, and saves nothing", () => {
+    const { store, prompts, question, request, changes } = setup("- alpha.");
+    expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha.", "[Pinned] Uses the \u201CWeekly\u201D label."])).toBe(true);
+    request();
+    const stored = structuredClone(store.snapshot());
+    const before = changes();
+
+    expect(question("kb_add", "Prefers\nmorning meetings")).toBe("Add this to your knowledge base?\n[Pinned] Prefers morning meetings.");
+    expect(question("kb_del", '- [pinned] uses the "weekly" label')).toBe("Remove this from your knowledge base?\n[Pinned] Uses the \u201CWeekly\u201D label.");
+    expect(store.snapshot()).toEqual(stored);
+    expect(changes()).toBe(before);
+  });
+
+  /** Nothing is asked about a call that would save nothing: the model is told why at once. */
+  test("a call that would save nothing asks nothing", () => {
+    const { prompts, question } = setup("- [Pinned] Prefers tea.");
+    expect(question("kb_add", "prefers TEA")).toBeNull();
+    expect(question("kb_add", " ")).toBeNull();
+    expect(question("kb_del", "not kept")).toBeNull();
+    expect(prompts.removeKnowledge(prompts.captureKnowledgeBase().bullets ?? [], { section: "", text: "[Pinned] Prefers tea." }).outcome).not.toBe("unchanged");
+    expect(question("kb_del", "[Pinned] Prefers tea")).toBeNull();
+    expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["Edited in Settings."])).toBe(true);
+    expect(question("kb_add", "Prefers coffee")).toBeNull();
   });
 
   test("a call without a statement is refused", () => {
@@ -324,6 +351,8 @@ describe("KBTools", () => {
       const { prompts, store } = setup();
       const { privacy, token } = chain();
       const tools = new KBTools(prompts, prompts.captureKnowledgeBase());
+      // The user reads the value; the id is what is stored.
+      expect(tools.question("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy)).toBe(`Add this to your knowledge base?\n[Pinned] Door code is ${code}.`);
       const said = tools.run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy);
       expect(JSON.parse(said)).toBe("Added to knowledge base.");
       expect(prompts.knowledgeBase).toContain(`[Pinned] Door code is ${token}`);
@@ -359,7 +388,9 @@ describe("KBTools", () => {
       const { prompts } = setup();
       const { privacy, token } = chain();
       new KBTools(prompts, prompts.captureKnowledgeBase()).run("kb_add", { statement: `Door code is ${code}` }, { statement: `Door code is ${token}` }, privacy);
-      const said = new KBTools(prompts, prompts.captureKnowledgeBase()).run("kb_del", { statement: `[Pinned] Door code is ${code}` });
+      const tools = new KBTools(prompts, prompts.captureKnowledgeBase());
+      expect(tools.question("kb_del", { statement: `[pinned] door code is ${code}` })).toBe(`Remove this from your knowledge base?\n[Pinned] Door code is ${code}.`);
+      const said = tools.run("kb_del", { statement: `[Pinned] Door code is ${code}` });
       expect(JSON.parse(said)).toBe("Removed from knowledge base.");
       expect(prompts.knowledgeBase).not.toContain(token);
     });

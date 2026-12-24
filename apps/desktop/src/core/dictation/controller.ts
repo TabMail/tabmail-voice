@@ -332,7 +332,7 @@ export class DictationController extends Observable {
    * declines it for them (`config.confirmationTool`), naming the question by its `id`; `question` is
    * the one the chat window keeps, ticked with what the model answers. Dropped by any other call, and
    * with its request (`dropAnsweredAloud`). */
-  private answeredAloud: { tool: ConnectorTool; args: Record<string, unknown>; round: number; id: string; question: number | null } | null = null;
+  private answeredAloud: { tool: AskingTool; args: Record<string, unknown>; round: number; id: string; question: number | null } | null = null;
   /** How many questions have been answered aloud, for each its own id. */
   private questionsAnsweredAloud = 0;
 
@@ -1296,10 +1296,10 @@ export class DictationController extends Observable {
     const definitions: RegisteredTool[] = [
       ...config.answerServerTools.map((name) => ({ name, terminal: false })),
       ...connectors.filter((connector) => connectorTools.some((tool) => tool.connector === connector.id)).flatMap((connector) => (connector.serverTools ?? []).map((name) => ({ name, terminal: false, bubble: connector.id }))),
-      ...(connectorTools.length === 0 ? [] : [{ name: config.confirmationTool, terminal: false, preservesConfirmation: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConfirmationTool(call, round, (tool, args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) }]),
-      ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runConnectorTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) })),
+      { name: config.confirmationTool, terminal: false, preservesConfirmation: true, run: (call, round, recorder) => this.runConfirmationTool(call, round, (tool, args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) },
+      ...connectorTools.map((tool) => ({ name: tool.name, terminal: tool.terminal ?? false, bubble: tool.connector, progressLabel: tool.progressLabel, deferredActivity: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => this.runAskingTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(tool.name, () => this.runTool(tool, args, settings, signal, recorder), tool.progressLabelFor?.(args))) })),
       ...MemoryTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, progressLabel: config.memoryToolProgressLabel, run: (call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runMemoryTool(call, memory, recorder) })),
-      ...KBTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, run: async (call: ToolCall) => this.runKBTool(call, privacy) })),
+      ...KBTools.names.map((name) => ({ name, terminal: false, bubble: memoryBubble, deferredActivity: true, run: (call: ToolCall, round: number, recorder: PrivacyToolRound) => { const tool = this.knowledgeTool(call, privacy); return this.runAskingTool(tool, call, round, settings, isCurrent, signal, (args) => registry.perform(name, () => this.runTool(tool, args, settings, signal, recorder))); } })),
       ...(windowRead !== null && context !== null ? [{ name: config.screenReadTool, terminal: false, bubble: screenReadBubble, progressLabel: config.screenReadProgressLabel, run: (_call: ToolCall, _round: number, recorder: PrivacyToolRound) => this.runScreenRead(windowRead, recorder, privacy) }] : []),
       ...offered.map((name) => {
         const definition = agentTools[name];
@@ -1339,7 +1339,7 @@ export class DictationController extends Observable {
    * the call that asked runs as the user was shown it. The confirmation names the question it answers
    * (its `question_id`), so it never runs another. Any other call drops the waiting one and is asked
    * about as usual. */
-  private async runConfirmationTool(call: ToolCall, round: number, run: (tool: ConnectorTool, args: Record<string, unknown>) => Promise<string>): Promise<string> {
+  private async runConfirmationTool(call: ToolCall, round: number, run: (tool: AskingTool, args: Record<string, unknown>) => Promise<string>): Promise<string> {
     const waiting = this.answeredAloud;
     const answer = parsedJSON(call.function.arguments);
     if (waiting === null) {
@@ -1369,7 +1369,7 @@ export class DictationController extends Observable {
     return answer.confirmed ? run(waiting.tool, waiting.args) : config.connectorToolDeclined;
   }
 
-  private async runConnectorTool(tool: ConnectorTool, call: ToolCall, round: number, settings: ToolSettings, isCurrent: () => boolean, signal: AbortSignal, run: (args: Record<string, unknown>) => Promise<string>): Promise<string> {
+  private async runAskingTool(tool: AskingTool, call: ToolCall, round: number, settings: ToolSettings, isCurrent: () => boolean, signal: AbortSignal, run: (args: Record<string, unknown>) => Promise<string>): Promise<string> {
     const args = parsedJSON(call.function.arguments);
     if (!isJSONObject(args)) {
       log.error(`DictationController: ${tool.name} called with arguments that aren't a JSON object`);
@@ -1439,18 +1439,17 @@ export class DictationController extends Observable {
     return sent;
   }
 
-  /** Runs a knowledge-base tool: it edits only the user's own knowledge base, so it asks nothing.
-   * Memory's bubble runs for it (`requestTools`); it runs at once, so the chat window shows no activity
-   * for it, and Settings shows the change. */
-  private runKBTool(call: ToolCall, privacy: PrivacyToolLoop): string {
-    const args = parsedJSON(call.function.arguments);
-    if (!isJSONObject(args)) {
-      log.error(`DictationController: ${call.function.name} called with arguments that aren't a JSON object`);
-      return "Error: the arguments were not a JSON object.";
-    }
-    log.debug(`DictationController: running ${call.function.name}`);
-    // The call as the loop prepared it: `kb_add` stores the model's form of a restored statement, with its entries.
-    return new KBTools(this.deps.prompts, this.dictationKBCapture).run(call.function.name, args, (call as PreparedToolCall).forwardedArguments, privacy);
+  /** The knowledge-base tool `call` names, as a tool that asks first: the question shows the line it stores or removes.
+   * It keeps the call as the loop prepared it: `kb_add` stores the model's form of a restored statement, with its entries. */
+  private knowledgeTool(call: ToolCall, privacy: PrivacyToolLoop): AskingTool {
+    const { name } = call.function;
+    const forwarded = (call as PreparedToolCall).forwardedArguments;
+    const tools = new KBTools(this.deps.prompts, this.dictationKBCapture);
+    return {
+      name,
+      confirmation: (args) => tools.question(name, args, forwarded, privacy),
+      run: async (args) => tools.run(name, args, forwarded, privacy),
+    };
   }
 
   /** Keeps an agent-mode request and what came of it (`agent`, stored AI text with the entries `values`) in memory,
@@ -1469,7 +1468,7 @@ export class DictationController extends Observable {
 
   /** Runs `tool`, confirmed if it asks: the chat window says what it does, and its app's bubble runs. A tool that
    * fails drops what it recorded on `recorder`: its error, not its text, is what the model reads. */
-  private async runTool(tool: ConnectorTool, args: Record<string, unknown>, settings: ToolSettings, signal: AbortSignal, recorder: PrivacyToolRound): Promise<string> {
+  private async runTool(tool: AskingTool, args: Record<string, unknown>, settings: ToolSettings, signal: AbortSignal, recorder: PrivacyToolRound): Promise<string> {
     log.debug(`DictationController: running ${tool.name}`);
     const recorded = recorder.registrationCount;
     try {
@@ -2166,6 +2165,9 @@ export function isResting(phase: Phase): boolean {
 }
 
 type Timer = ReturnType<typeof setTimeout>;
+
+/** A tool that may ask the user before it runs: a connector's, or one that changes the knowledge base. */
+type AskingTool = Pick<ConnectorTool, "name" | "confirmation" | "run" | "progressLabelFor">;
 
 /** How the chat window's question ended: the user confirmed or declined it (a question left
  * unanswered for `confirmationTimeout` is declined), or answered it aloud (`spoken`, the words). */

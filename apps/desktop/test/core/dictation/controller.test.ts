@@ -3747,7 +3747,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       expect(phases).toContainEqual(running("edit"));
       expect(completions.requests).toHaveLength(1);
       expect(completionsVars(0)?.content).toBe("system_prompt_desktop_agent_loop");
-      expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "memory_search", "memory_read", "kb_add", "kb_del", "edit"]);
+      expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "memory_search", "memory_read", "kb_add", "kb_del", "edit"]);
       expect(completionsVars(0)?.user_request).toBe(request);
       expect(completionsVars(0)?.selected_text).toBe("Ship it Friday or else.\n");
     });
@@ -3762,7 +3762,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         controller.captureWindow = async () => selectionScreen("Ship it Friday or else.");
       });
 
-      expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "memory_search", "memory_read", "kb_add", "kb_del", "screen_read", "edit"]);
+      expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "memory_search", "memory_read", "kb_add", "kb_del", "screen_read", "edit"]);
     });
 
     /** Agent mode logs the request, the text its tool wrote (fitted to the selection) and the paste. */
@@ -3847,7 +3847,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
         completions.enqueue(200, writes(tool, "The launch budget is 500."));
         const { pastes } = await carryOut(selectionScreen(selected));
         expect(pastes).toEqual(["The launch budget is 500."]);
-        expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "memory_search", "memory_read", "kb_add", "kb_del", tool]);
+        expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "memory_search", "memory_read", "kb_add", "kb_del", tool]);
         const toolResults = (i: number) =>
           (completions.body(i).conversation_state as { harmony_messages: { role: string; content: string }[] }).harmony_messages.filter((m) => m.role === "tool").map((m) => m.content);
         const searched = JSON.parse(toolResults(1)[0] ?? "{}") as Record<string, unknown>;
@@ -3914,7 +3914,15 @@ describe("DictationController", { timeout: 20_000 }, () => {
         transcription.enqueue(200, { text: "Your verification code is 482193, remember it" });
         completions.enqueue(200, Fixtures.toolCalls([{ id: "kb", name: "kb_add", arguments: JSON.stringify({ statement: `Verification code is ${tag}` }) }]));
         completions.enqueue(200, reply("Noted."));
-        const { controller } = await carryOut(selectionScreen(""));
+        let made: DictationController | undefined;
+        const asked = carryOut(selectionScreen(""), undefined, (controller) => {
+          made = controller;
+          controller.confirmationMinimumDisplay = 0;
+        });
+        // The user is asked about the words, not the id.
+        expect(await eventually(() => made?.chat?.confirmation === "Add this to your knowledge base?\n[Pinned] Verification code is 482193.")).toBe(true);
+        made?.answerConfirmation(true);
+        const { controller } = await asked;
         controller.closeChat();
         expect(prompts.knowledgeBase).toContain(`- [Pinned] Verification code is ${tag}.`);
         expect(prompts.knowledgeBase).not.toContain("482193");
@@ -4018,7 +4026,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       const { controller, pastes } = await carryOut(selectionScreen(selected), new FakeThunderbird());
 
       expect(controller.tools).toEqual([tool, "answer"]);
-      expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "memory_search", "memory_read", "kb_add", "kb_del", tool]);
+      expect(completions.body(0).available_tools).toEqual(["date_to_day", "time_delta", "confirmation_answer", "memory_search", "memory_read", "kb_add", "kb_del", tool]);
       expect(completions.requests).toHaveLength(2);
       expect(JSON.stringify(completions.body(1).conversation_state)).toContain(`there is no tool named ${other}`);
       expect(pastes).toEqual(["Here."]);
@@ -5958,8 +5966,24 @@ describe("DictationController", { timeout: 20_000 }, () => {
             return completions.requests.filter((_, index) => completionsVars(index)?.content === "system_prompt_kb_refine").length;
           }
 
+          /** Answers each question as soon as it shows, keeping what it asked in `questions`. */
+          function answeringEach(confirmed: boolean, questions: string[] = []): (controller: DictationController) => void {
+            return (controller) => {
+              let shown: string | null = null;
+              controller.observe(() => {
+                const now = controller.chat?.confirmation ?? null;
+                if (now === shown) return;
+                shown = now;
+                if (now === null) return;
+                questions.push(now);
+                queueMicrotask(() => controller.answerConfirmation(confirmed));
+              });
+            };
+          }
+          const saying = answeringEach(true);
+
           test("kb_add keeps the statement, and the next request carries it", async () => {
-            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Prefers morning meetings" })]), reply("Noted.")]);
+            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Prefers morning meetings" })]), reply("Noted.")], saying);
             const { controller } = await done;
             expect(JSON.parse(told(1)[0] ?? "null")).toBe("Added to knowledge base.");
             expect(completionsVars(0)?.user_kb_content).toBe(defaultKnowledgeBase);
@@ -5993,7 +6017,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
             completions.gate = async () => {
               if (completions.requests.length === 1) change();
             };
-            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Prefers morning meetings" })]), reply("Noted.")]);
+            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Prefers morning meetings" })]), reply("Noted.")], saying);
             const { controller } = await done;
             completions.gate = async () => {};
             expect(JSON.parse(told(1)[0] ?? "null")).toEqual({ error: config.kbChangedSinceRequest });
@@ -6012,7 +6036,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
            * 2026-10-19: "let the loop finish"). */
           test("kb_add called with Compose keeps the statement, then pastes the draft", async () => {
             const pasted: string[] = [];
-            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })], ["compose", JSON.stringify({ text: "Lunch is at noon." })]), reply("Saved, and pasted.")], () => {}, {
+            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })], ["compose", JSON.stringify({ text: "Lunch is at noon." })]), reply("Saved, and pasted.")], saying, {
               paste: async (text) => {
                 pasted.push(text);
               },
@@ -6043,7 +6067,10 @@ describe("DictationController", { timeout: 20_000 }, () => {
            * It stops when the tool ends, so Answer's bubble runs alone for the reply. */
           test("memory's bubble runs for kb_add", async () => {
             const running: (string | null)[] = [];
-            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })]), reply("Saved.")], (controller) => controller.observe(() => running.push(controller.runningBubble)));
+            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })]), reply("Saved.")], (controller) => {
+              saying(controller);
+              controller.observe(() => running.push(controller.runningBubble));
+            });
             const { controller } = await done;
             const ran = running.indexOf("memory");
             const answered = running.indexOf("answer", ran);
@@ -6056,16 +6083,83 @@ describe("DictationController", { timeout: 20_000 }, () => {
 
           test("kb_del removes the statement", async () => {
             prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha.", "[Pinned] Prefers morning meetings."]);
-            const { done } = await ask([], [calling(["kb_del", JSON.stringify({ statement: "[Pinned] prefers morning meetings" })]), reply("Forgotten.")]);
+            const { done } = await ask([], [calling(["kb_del", JSON.stringify({ statement: "[Pinned] prefers morning meetings" })]), reply("Forgotten.")], saying);
             await done;
             expect(JSON.parse(told(1)[0] ?? "null")).toBe("Removed from knowledge base.");
             expect(prompts.knowledgeBase).toBe("- alpha.");
           });
 
+          /** A change to the knowledge base is saved only once the user has confirmed the line it stores or removes. */
+          test.each([
+            ["kb_add", "Lunch is at noon", "Add this to your knowledge base?\n[Pinned] Lunch is at noon.", "- alpha.\n- [Pinned] Prefers tea.\n- [Pinned] Lunch is at noon.", "Added to knowledge base."],
+            ["kb_del", "[pinned] prefers TEA", "Remove this from your knowledge base?\n[Pinned] Prefers tea.", "- alpha.", "Removed from knowledge base."],
+          ])("%s asks first, and saves nothing unless confirmed", async (tool, statement, asked, saved, answered) => {
+            for (const confirmed of [false, true]) {
+              prompts.editKnowledgeBase(prompts.shown("kb", ""), ["alpha.", "[Pinned] Prefers tea."]);
+              const before = prompts.knowledgeBase;
+              const first = completions.requests.length;
+              const { controller, done } = await ask([], [calling([tool, JSON.stringify({ statement })]), reply(answer)]);
+              expect(await eventually(() => controller.chat?.confirmation === asked)).toBe(true);
+              // Nothing runs while the question waits.
+              expect(controller.runningBubble).toBeNull();
+              await sleep(50);
+              expect(prompts.knowledgeBase).toBe(before);
+
+              controller.answerConfirmation(confirmed);
+              await done;
+              expect(told(first + 1)).toEqual([confirmed ? JSON.stringify(answered) : config.connectorToolDeclined]);
+              expect(prompts.knowledgeBase).toBe(confirmed ? saved : before);
+              controller.closeChat();
+            }
+          });
+
+          /** The question may be answered aloud with no connector on: the tool the model answers through is always offered,
+           * and a yes saves the line that was shown. */
+          test("a question about the knowledge base can be answered aloud", async () => {
+            const { controller, done } = await ask([], [
+              calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })]),
+              calling([config.confirmationTool, JSON.stringify({ question_id: "q1", confirmed: true })]),
+              reply(answer),
+            ]);
+            const asked = "Add this to your knowledge base?\n[Pinned] Lunch is at noon.";
+            expect(await eventually(() => controller.chat?.confirmation === asked)).toBe(true);
+            transcription.enqueue(200, { text: "Yes, please." });
+            controller.handle("start");
+            await sleep(config.minimumHoldDuration + 50);
+            controller.handle("finish");
+            await done;
+            expect(completions.body(0).available_tools).toContain(config.confirmationTool);
+            expect(told(1)).toEqual([config.connectorToolAnsweredAloud(asked, "Yes, please.", "q1")]);
+            expect(told(2).at(-1)).toBe(JSON.stringify("Added to knowledge base."));
+            expect(prompts.knowledgeBase).toBe(`${defaultKnowledgeBase}\n- [Pinned] Lunch is at noon.`);
+          });
+
+          /** What is saved is checked again at the yes: a change saved from Settings while the question waits wins. */
+          test("a knowledge base changed in Settings while the question waits is left as it is", async () => {
+            const { controller, done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Lunch is at noon" })]), reply(answer)]);
+            expect(await eventually(() => controller.chat?.confirmation != null)).toBe(true);
+            expect(prompts.editKnowledgeBase(prompts.shown("kb", ""), ["Edited in Settings."])).toBe(true);
+            controller.answerConfirmation(true);
+            await done;
+            expect(JSON.parse(told(1)[0] ?? "null")).toEqual({ error: config.kbChangedSinceRequest });
+            expect(prompts.knowledgeBase).toBe("- Edited in Settings.");
+          });
+
+          /** Nothing is asked about a statement already kept, or one not found. */
+          test("a call that would change nothing asks nothing", async () => {
+            prompts.editKnowledgeBase(prompts.shown("kb", ""), ["[Pinned] Prefers tea."]);
+            const questions: string[] = [];
+            const { done } = await ask([], [calling(["kb_add", JSON.stringify({ statement: "Prefers tea" })], ["kb_del", JSON.stringify({ statement: "Prefers coffee" })]), reply(answer)], answeringEach(true, questions));
+            await done;
+            expect(questions).toEqual([]);
+            expect(told(1)).toEqual([JSON.stringify("No change (duplicate or unchanged)."), JSON.stringify({ error: "failed to delete from knowledge base (statement not found)" })]);
+          });
+
           /** DS-CAPTURE: what a request may remove is captured afresh at each key-down, so a fact added
            * after the app started (in Settings, or from another device) can be removed by voice. */
           test("kb_del removes a statement added after the app started", async () => {
-            const { done } = await ask([], [calling(["kb_del", JSON.stringify({ statement: "Added after launch" })]), reply("Forgotten.")], () => {
+            const { done } = await ask([], [calling(["kb_del", JSON.stringify({ statement: "Added after launch" })]), reply("Forgotten.")], (controller) => {
+              saying(controller);
               prompts.addKnowledge("Added after launch.");
             });
             await done;
