@@ -806,6 +806,7 @@ extension EventKitTests {
             await #expect(throws: EventKitStore.Failure.calendarReadOnly.helperError) { try await events.checkEdit(id: "event-2", occurrence: nil, changes: renaming) }
             await #expect(throws: EventKitStore.Failure.calendarNoInvitations.helperError) { try await events.checkEdit(id: "event-3", occurrence: nil, changes: inviting) }
             await #expect(throws: EventKitStore.Failure.noSuchEvent.helperError) { try await events.checkEdit(id: "series-1", occurrence: nil, changes: droppingNone) }
+            await #expect(throws: EventKitStore.Failure.noSuchEvent.helperError) { try await events.checkEdit(id: "series-1", occurrence: start + 3 * 86_400, changes: renaming) }
             // An event that happens once has no occurrence to delete, even at its own start.
             var droppingOnly = renaming
             droppingOnly.exclude = [start]
@@ -825,6 +826,36 @@ extension EventKitTests {
 
             #expect(fake.writes.isEmpty && fake.saved.isEmpty && fake.commits == 0)
             #expect(series.title == "Sync" && second.title == "Sync second")
+        }
+
+        /// On a macOS without the inviting methods, inviting or removing someone is refused by the check, and
+        /// by the write before it deletes the occurrence the same change leaves out.
+        @Test
+        func withoutTheInvitingMethodsInvitingIsRefusedBeforeAnythingIsWritten() async throws {
+            let fake = FakeEventStore()
+            let series = fake.occurrence("Sync", id: "series-1", start: start)
+            fake.byID = ["series-1": series]
+            fake.events = [series, fake.occurrence("Sync", id: "series-1", start: start + 7 * 86_400)]
+            let events = EventKitStore(store: fake, status: { _ in .fullAccess }, canInvite: false)
+            var added = CalendarEvent(title: "Planning", start: start, end: start + 1800, isAllDay: false, calendar: "", location: nil, notes: nil)
+            var plain = EventChanges()
+            plain.exclude = [start + 7 * 86_400]
+            var inviting = plain
+            inviting.invite = [EventAttendee(email: "sam@example.com", name: nil)]
+            var removing = plain
+            removing.uninvite = ["alex@example.com"]
+
+            try await events.checkAdd(added)
+            try await events.checkEdit(id: "series-1", occurrence: nil, changes: plain)
+            added.attendees = inviting.invite
+            await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { try await events.checkAdd(added) }
+            await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { _ = try await events.add(added) }
+            for changes in [inviting, removing] {
+                await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { try await events.checkEdit(id: "series-1", occurrence: nil, changes: changes) }
+                await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { _ = try await events.edit(id: "series-1", occurrence: nil, scope: .all, changes: changes) }
+            }
+
+            #expect(fake.writes.isEmpty && fake.saved.isEmpty && fake.commits == 0)
         }
 
         /// Each write asked with `check` answers `{}` or the refusal by name, and writes nothing; one whose

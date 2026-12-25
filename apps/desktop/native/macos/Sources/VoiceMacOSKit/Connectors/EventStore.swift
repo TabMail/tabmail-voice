@@ -293,11 +293,14 @@ final class EventKitStore {
 
     private let store: EKEventStore
     private let status: (EKEntityType) -> EKAuthorizationStatus
+    private let canInvite: Bool
 
-    /// `store` and `status` are EventKit's own; a test gives stand-ins, never the user's calendars.
-    init(store: EKEventStore = EKEventStore(), status: @escaping (EKEntityType) -> EKAuthorizationStatus = EKEventStore.authorizationStatus(for:)) {
+    /// `store`, `status` and `canInvite` (whether this macOS has the inviting methods) are EventKit's own;
+    /// a test gives stand-ins, never the user's calendars.
+    init(store: EKEventStore = EKEventStore(), status: @escaping (EKEntityType) -> EKAuthorizationStatus = EKEventStore.authorizationStatus(for:), canInvite: Bool = Invitations.available) {
         self.store = store
         self.status = status
+        self.canInvite = canInvite
     }
 
     /// The events overlapping `start` to `end`, oldest first.
@@ -364,7 +367,7 @@ final class EventKitStore {
         let named = try find(id: id, occurrence: occurrence)
         try requireEditable(named)
         if !changes.invite.isEmpty { try requireInvitations(in: named.calendar) }
-        if !changes.uninvite.isEmpty && !Invitations.available { throw Failure.invitationsUnavailable.helperError }
+        if !changes.uninvite.isEmpty && !canInvite { throw Failure.invitationsUnavailable.helperError }
         // Each still an occurrence of this series, all found before any is deleted: a refusal deletes
         // none, and an occurrence named before the event stopped repeating deletes nothing.
         return try changes.exclude.map { start in
@@ -509,7 +512,7 @@ final class EventKitStore {
 
     /// Invitations need EventKit's own inviting methods, and a calendar with a server to send them.
     private func requireInvitations(in calendar: EKCalendar?) throws {
-        guard Invitations.available else { throw Failure.invitationsUnavailable.helperError }
+        guard canInvite else { throw Failure.invitationsUnavailable.helperError }
         guard let calendar, calendar.type == .calDAV || calendar.type == .exchange else { throw Failure.calendarNoInvitations.helperError }
     }
 
