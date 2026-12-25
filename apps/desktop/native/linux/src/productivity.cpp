@@ -1022,19 +1022,13 @@ Rule ruleFrom(const JSON& value) {
     list("positions", "BYSETPOS", -366, 366);
     return result;
 }
-// Replaces `component`'s rule: UNTIL is UTC for a timed event (RFC 5545 with a zoned start), the
-// day for an all-day one.
-// The week start, which the app doesn't read, is kept as stored: weekly rules every other week and
-// week numbers count from it.
+// Gives the new event `component` its rule: UNTIL is UTC for a timed event (RFC 5545 with a zoned
+// start), the day for an all-day one.
 void setRule(ICalComponent* component, const Rule& rule, bool allDay) {
-    Object<ICalProperty> stored(i_cal_component_get_first_property(component, I_CAL_RRULE_PROPERTY), g_object_unref);
-    Object<ICalRecurrence> before(stored ? i_cal_property_get_rrule(stored.get()) : nullptr, g_object_unref);
-    removeAll(component, I_CAL_RRULE_PROPERTY);
     auto encoded = rule.text;
     if (!rule.until.is_null()) encoded += ";UNTIL=" + ridText(rule.until.get<int64_t>(), allDay);
     Object<ICalRecurrence> recurrence(i_cal_recurrence_new_from_string(encoded.c_str()), g_object_unref);
     if (!recurrence) throw std::runtime_error("invalid rule");
-    if (before) i_cal_recurrence_set_week_start(recurrence.get(), i_cal_recurrence_get_week_start(before.get()));
     i_cal_component_take_property(component, i_cal_property_new_rrule(recurrence.get()));
 }
 void clearRule(ICalComponent* component) {
@@ -1164,43 +1158,10 @@ void requireEditableSeries(const Found& found) {
         if (range) refuse("unsupportedRecurrence");
     }
 }
-// EDS doesn't carry an occurrence changed on its own into the series a split starts: its local backend
-// deletes one at or after the split, its server backends leave it to the old series, past its new end.
-// So a split with one there not dropped in the same change is refused, before anything is written.
-void requireNothingChangedAfter(const Found& found, const std::vector<std::string>& excluded) {
-    for (const auto& component : found.series) {
-        Object<ICalProperty> rid(i_cal_component_get_first_property(component.get(), I_CAL_RECURRENCEID_PROPERTY), g_object_unref);
-        if (!rid || std::find(excluded.begin(), excluded.end(), recurrenceIDText(component.get())) != excluded.end()) continue;
-        Object<ICalTime> date(i_cal_property_get_recurrenceid(rid.get()), g_object_unref);
-        if (dateToWire(date.get(), rid.get(), found.client.get()) >= found.occurrence) refuse("unsupportedRecurrence");
-    }
-}
 // A timed start with neither a zone nor UTC: read, as EDS reads it, in the user's zone.
 bool floating(ICalComponent* component) {
     Object<ICalTime> start(i_cal_component_get_dtstart(component), g_object_unref);
     return start && !i_cal_time_is_null_time(start.get()) && !i_cal_time_is_date(start.get()) && !i_cal_time_is_utc(start.get()) && !i_cal_time_get_timezone(start.get());
-}
-// A split's recurrence id: the occurrence named, in the series' own zone. EDS's server backends make
-// that the new series' start as it is, without the conversion its local one makes.
-Object<ICalProperty> splitRecurrenceID(int64_t occurrence, bool allDay, ICalTimezone* zone) {
-    auto rid = dateFromWire(occurrence, !allDay);
-    if (!zone || allDay) return Object<ICalProperty>(i_cal_property_new_recurrenceid(rid.get()), g_object_unref);
-    rid.reset(i_cal_time_new_from_timet_with_zone(occurrence / 1000, FALSE, zone));
-    i_cal_time_set_timezone(rid.get(), zone);
-    Object<ICalProperty> property(i_cal_property_new_recurrenceid(rid.get()), g_object_unref);
-    i_cal_property_take_parameter(property.get(), i_cal_parameter_new_tzid(i_cal_timezone_get_tzid(zone)));
-    return property;
-}
-// EDS changes the whole series for a split at its first occurrence, as it counts one (an excluded
-// start doesn't count, and it looks only within a day of the start). Asked as EDS decides it: from
-// the recurrence id as its backend parses it off the wire.
-bool firstInstance(const Found& found, ICalProperty* rid) {
-    String text(i_cal_property_as_ical_string(rid), g_free);
-    Object<ICalComponent> parsed(i_cal_component_new_from_string(("BEGIN:VEVENT\r\n" + std::string(text.get()) + "END:VEVENT\r\n").c_str()), g_object_unref);
-    Object<ICalTime> time(parsed ? i_cal_component_get_recurrenceid(parsed.get()) : nullptr, g_object_unref);
-    Object<ECalComponent> series(e_cal_component_new_from_icalcomponent(i_cal_component_clone(found.master)), g_object_unref);
-    if (!time || i_cal_time_is_null_time(time.get()) || !series) throw std::runtime_error("invalid series");
-    return e_cal_util_is_first_instance(series.get(), time.get(), e_cal_client_tzlookup_cb, found.client.get());
 }
 // Invitations need a calendar whose server sends them (Google, Nextcloud), and the user's address
 // on it: a calendar on this computer has neither.
@@ -1313,34 +1274,6 @@ void removeOccurrence(ECalClient* client, const std::string& uid, const char* ri
     error.check(ok);
 }
 
-// The series in `before`'s calendar, other than its own, that start at `start`: the one a change to
-// an occurrence and every one after it splits off is among them, under a uid EDS gives it.
-std::set<std::string> seriesStarting(const Found& before, int64_t start) {
-    const auto client = before.client.get();
-    auto from = dateFromWire(start - 1000, true), to = dateFromWire(start + 1000, true);
-    String fromText(i_cal_time_as_ical_string(from.get()), g_free), toText(i_cal_time_as_ical_string(to.get()), g_free);
-    // Only generated date strings and the zone's name enter this expression; days count in the
-    // user's zone, as calendarEvents counts them.
-    String location(e_cal_util_get_system_timezone_location(), g_free);
-    if (!location) throw std::runtime_error("no local timezone");
-    auto encodedZone = g_string_new(nullptr);
-    e_sexp_encode_string(encodedZone, location.get());
-    const auto query = std::string("(occur-in-time-range? (make-time \"") + fromText.get() + "\") (make-time \"" + toText.get() + "\") " + encodedZone->str + ")";
-    g_string_free(encodedZone, TRUE);
-    GSList* raw = nullptr;
-    Error error;
-    const auto ok = e_cal_client_get_object_list_sync(client, query.c_str(), &raw, nullptr, &error.value);
-    std::unique_ptr<GSList, void(*)(GSList*)> objects(raw, [](GSList* list) { g_slist_free_full(list, g_object_unref); });
-    error.check(ok);
-    std::set<std::string> result;
-    for (auto node = objects.get(); node; node = node->next) {
-        const auto component = I_CAL_COMPONENT(node->data);
-        const auto uid = bounded(i_cal_component_get_uid(component));
-        if (uid != before.uid && !i_cal_component_count_properties(component, I_CAL_RECURRENCEID_PROPERTY)) result.insert(uid);
-    }
-    return result;
-}
-
 // Saves `edited` over the occurrences `mod` covers, with a higher sequence: attendees' calendars
 // take a change by it.
 void save(const Found& found, ICalComponent* edited, ECalObjModType mod, ICalTimezone* zone) {
@@ -1362,7 +1295,7 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
     const auto id = text(input, "id");
     const JSON occurrence = input.at("occurrence").is_null() ? JSON(nullptr) : JSON(milliseconds(input.at("occurrence")));
     const auto scope = text(input, "scope");
-    if (scope != "all" && scope != "thisOnly" && scope != "thisAndFollowing") throw std::runtime_error("invalid scope");
+    if (scope != "all" && scope != "thisOnly") throw std::runtime_error("invalid scope");
     const auto given = [&](const char* key) { return input.contains(key) && !input.at(key).is_null(); };
     std::optional<std::string> title, location, notes, availability;
     if (given("title")) { title = text(input, "title"); if (title->empty()) throw std::runtime_error("empty title"); }
@@ -1377,10 +1310,6 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
     if (given("start")) { start = milliseconds(input.at("start")); end = milliseconds(input.at("end")); if (*end < *start) throw std::runtime_error("invalid times"); }
     std::optional<bool> allDay;
     if (given("isAllDay")) { if (!input.at("isAllDay").is_boolean()) throw std::runtime_error("invalid all day"); allDay = input.at("isAllDay").get<bool>(); }
-    // Absent keeps how the event repeats; null ends it.
-    const bool ruleChanges = input.contains("recurrence");
-    std::optional<Rule> rule;
-    if (given("recurrence")) rule = ruleFrom(input.at("recurrence"));
     const auto invited = invitees(input.at("invite"));
     std::set<std::string> uninvited;
     if (!input.at("uninvite").is_array()) throw std::runtime_error("invalid uninvite");
@@ -1396,8 +1325,6 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
     requireEditableSeries(found);
     // Removing someone tells them too, so it needs a calendar that sends invitations as adding does.
     if (!invited.empty() || !uninvited.empty()) requireInvitations(found.client.get(), found.calendar);
-    // One occurrence can't repeat on its own: the app never asks it.
-    if (ruleChanges && (!found.rid.empty() || (found.generated && scope == "thisOnly"))) throw std::runtime_error("invalid rule change");
     // Each still an occurrence of this series, all found before any is deleted: a refusal deletes none.
     // One changed on its own is deleted as itself, by its recurrence id.
     std::vector<std::string> excluded;
@@ -1406,9 +1333,7 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
         if (named.rid.empty() && !(repeating(named.master) && named.row["occurrence"].is_number())) refuse("noSuchEvent");
         excluded.push_back(named.rid.empty() ? ridText(named.occurrence, named.row["isAllDay"].get<bool>()) : named.rid);
     }
-    const auto asked = title || location || notes || availability || start || allDay || ruleChanges || !invited.empty() || !uninvited.empty();
-    // From the series' own start the whole series changes; from a later occurrence it may be split.
-    if (asked && found.generated && scope == "thisAndFollowing" && !found.atStart) requireNothingChangedAfter(found, excluded);
+    const auto asked = title || location || notes || availability || start || allDay || !invited.empty() || !uninvited.empty();
     if (check) return JSON::object();
     // Each committed as it goes.
     for (const auto& rid : excluded) removeOccurrence(found.client.get(), found.uid, rid.c_str(), E_CAL_OBJ_MOD_THIS);
@@ -1423,41 +1348,19 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
     auto zone = startZone(found.stored, client);
     // Times written for a floating start are written in the user's zone, as they were read.
     if (!zone && floating(found.stored)) zone = localZone();
-    Object<ICalProperty> split(found.generated && scope == "thisAndFollowing" ? splitRecurrenceID(found.occurrence, rowAllDay, zone) : Object<ICalProperty>(nullptr, g_object_unref));
-    // Changed for every following occurrence from the first, the whole series changes.
-    const bool alone = found.generated && (scope == "thisOnly" || (split && !firstInstance(found, split.get())));
-    ECalObjModType mod = detached || (alone && scope == "thisOnly") ? E_CAL_OBJ_MOD_THIS : alone ? E_CAL_OBJ_MOD_THIS_AND_FUTURE : E_CAL_OBJ_MOD_ALL;
+    const bool alone = found.generated && scope == "thisOnly";
+    const auto mod = detached || alone ? E_CAL_OBJ_MOD_THIS : E_CAL_OBJ_MOD_ALL;
     Object<ICalComponent> edited(i_cal_component_clone(found.stored), g_object_unref);
     if (alone) {
-        // The occurrence named, as it is.
+        // The occurrence named, as it is, without the series' rule.
         removeAll(edited.get(), I_CAL_RECURRENCEID_PROPERTY);
-        if (split) i_cal_component_take_property(edited.get(), i_cal_property_clone(split.get()));
-        else i_cal_component_set_recurrenceid(edited.get(), dateFromWire(found.occurrence, !rowAllDay).get());
+        i_cal_component_set_recurrenceid(edited.get(), dateFromWire(found.occurrence, !rowAllDay).get());
         setTimes(edited.get(), rowStart, rowEnd, rowAllDay, zone);
+        clearRule(edited.get());
     }
-    if (mod == E_CAL_OBJ_MOD_THIS_AND_FUTURE) {
-        // EDS counts the new series' COUNT from the series it ends, and puts back a start that still
-        // falls on one of its occurrences: so the series is split as it is, and the change is then made
-        // to the new series, the one starting there that wasn't before.
-        const auto existing = seriesStarting(found, rowStart);
-        save(found, edited.get(), mod, zone);
-        auto split = seriesStarting(found, rowStart);
-        for (const auto& uid : existing) split.erase(uid);
-        if (split.size() != 1) throw std::runtime_error("split series not found");
-        auto change = input;
-        change["id"] = eventID(found.calendar.id, *split.begin());
-        change["occurrence"] = nullptr;
-        change["scope"] = "all";
-        change["exclude"] = JSON::array();
-        return calendarEdit(registry, change);
-    }
-    if (alone) clearRule(edited.get());
     const bool isAllDay = allDay.value_or(rowAllDay);
-    if (ruleChanges) {
-        if (rule) setRule(edited.get(), *rule, isAllDay);
-        else clearRule(edited.get());
-    } else if (isAllDay != rowAllDay) {
-        // Its end alone is written as its start now is, a date or a time (RFC 5545 3.3.10).
+    if (isAllDay != rowAllDay) {
+        // Of its rule, only the end is written anew: as its start now is, a date or a time (RFC 5545 3.3.10).
         Object<ICalProperty> property(i_cal_component_get_first_property(edited.get(), I_CAL_RRULE_PROPERTY), g_object_unref);
         Object<ICalRecurrence> recurrence(property ? i_cal_property_get_rrule(property.get()) : nullptr, g_object_unref);
         Object<ICalTime> until(recurrence ? i_cal_recurrence_get_until(recurrence.get()) : nullptr, g_object_unref);
@@ -1469,9 +1372,9 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
             i_cal_property_set_rrule(property.get(), recurrence.get());
         }
     }
-    // A timed event made to repeat (or a day made timed) keeps its time of day in the user's zone across
-    // a daylight-saving change; a series stored in UTC is left as it is.
-    const bool rezone = !zone && !isAllDay && mod != E_CAL_OBJ_MOD_THIS && repeating(edited.get()) && ((rule && !repeating(found.stored)) || rowAllDay);
+    // A series of days made timed keeps its time of day in the user's zone across a daylight-saving
+    // change; a series stored in UTC is left as it is.
+    const bool rezone = !zone && !isAllDay && mod != E_CAL_OBJ_MOD_THIS && repeating(edited.get()) && rowAllDay;
     if (rezone) zone = localZone();
     if (start || allDay || rezone) {
         const auto newStart = start.value_or(rowStart), newEnd = end.value_or(rowEnd);

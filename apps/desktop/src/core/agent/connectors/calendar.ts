@@ -6,7 +6,7 @@ import * as config from "../../config.js";
 import { LocalDateTime } from "../../util/localDateTime.js";
 import { CancellationError } from "../../util/timeout.js";
 import type { EventQuestion, EventQuestionLine } from "../chat.js";
-import { makeRepeatRefused, type OccurrencesMeant, repeatRuleRefused, SeriesQuestion } from "./calendarSeries.js";
+import { makeRepeatRefused, repeatRuleRefused, SeriesQuestion } from "./calendarSeries.js";
 import { Arguments, type ConnectorServices, type ConnectorTool, defineConnector, isJSONObject, ToolArgumentError, type ToolConversation, type ToolSettings } from "./contract.js";
 import { isAddress } from "./email.js";
 
@@ -78,9 +78,9 @@ export interface EventCalendar {
   isDefault: boolean;
 }
 
-/** Which occurrences of a repeating event a change covers: the series, the one named, or the one
- * named and every one after it (split off as a series of its own). */
-export type EventScope = "all" | "thisOnly" | "thisAndFollowing";
+/** What a change or a deletion covers: every occurrence (an event that happens once has one), or the
+ * one named. */
+export type EventScope = "all" | "thisOnly";
 
 /** What a change to an event sets; an absent field is left as it is. */
 export interface EventChanges {
@@ -93,8 +93,6 @@ export interface EventChanges {
   location?: string;
   notes?: string;
   availability?: Availability;
-  /** Null: no longer repeats. */
-  recurrence?: EventRecurrence | null;
   invite: EventAttendee[];
   /** Lowercased emails. */
   uninvite: string[];
@@ -634,7 +632,7 @@ function describeEventInFull(event: CalendarEvent): string {
 interface EditPlan {
   id: string;
   occurrence: Date | null;
-  scope: OccurrencesMeant;
+  scope: EventScope;
   current: CalendarEvent;
   changes: EventChanges;
 }
@@ -707,7 +705,7 @@ export class CalendarEventEditTool implements ConnectorTool {
     const repeats = Boolean(current.recurrence) && !current.isDetached;
     const exclude = excludedOccurrences(args, repeats);
     // Dates taken out of a series name themselves: nothing to ask.
-    let scope: OccurrencesMeant = "all";
+    let scope: EventScope = "all";
     const [firstExcluded] = exclude;
     if (firstExcluded) {
       occurrence = null;

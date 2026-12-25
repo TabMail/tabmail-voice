@@ -35,11 +35,10 @@ import VoiceHelperSupport
 ///   `calendarAdd {title, start, end, isAllDay, location, notes, calendarId, availability, recurrence,
 ///   attendees}` → the event as saved, in the default calendar unless `calendarId` is given, its
 ///   attendees invited; `calendarEdit {id, occurrence, scope, title, start, end, isAllDay, location,
-///   notes, availability, recurrence, invite, uninvite, exclude}` → the event as saved: an absent field
-///   is left, a null `recurrence` ends the repeating, and `scope` (`all`, `thisOnly`,
-///   `thisAndFollowing`) says which occurrences change; `calendarDelete {id}` → `{}`, every occurrence
-///   of a repeating event. Each of the three with `check: true` runs the write's own checks and
-///   writes nothing: `{}`, or the refusal the write would get, asked before the user is.
+///   notes, availability, invite, uninvite, exclude}` → the event as saved: an absent field is left,
+///   and `scope` (`all`, `thisOnly`) says which occurrences change; `calendarDelete {id}` → `{}`,
+///   every occurrence of a repeating event. Each of the three with `check: true` runs the write's own
+///   checks and writes nothing: `{}`, or the refusal the write would get, asked before the user is.
 ///   `reminders {dueBefore}` → `{reminders}`: the open ones, due before `dueBefore` unless
 ///   null; `reminderAdd {title, due, dueHasTime, notes}` → the reminder as saved in the default list.
 ///   Times are milliseconds since 1970 (`EventWire`); the first request asks macOS for access, and one
@@ -220,7 +219,6 @@ public enum MacService {
             changes.location = params["location"]?.string
             changes.notes = params["notes"]?.string
             changes.availability = params["availability"]?.string
-            if let recurrence = params["recurrence"] { changes.recurrence = recurrence == .null ? .clear : .set(try eventRecurrence(recurrence)) }
             let invite = (params["invite"]?.array ?? []).map(eventAttendee)
             guard !invite.contains(nil) else { throw HelperError("calendarEdit needs an email for every invitee") }
             changes.invite = invite.compactMap { $0 }

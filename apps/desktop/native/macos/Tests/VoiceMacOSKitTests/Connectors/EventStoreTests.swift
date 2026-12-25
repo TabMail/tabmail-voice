@@ -673,8 +673,8 @@ extension EventKitTests {
         }
 
         /// For the whole series, the first occurrence moves by as much as the one named, saved for every
-        /// one; for one occurrence, that one alone; from one on, that one for the rest.
-        @Test(arguments: [(EventScope.all, EKSpan.futureEvents), (.thisOnly, .thisEvent), (.thisAndFollowing, .futureEvents)])
+        /// one; for one occurrence, that one alone.
+        @Test(arguments: [(EventScope.all, EKSpan.futureEvents), (.thisOnly, .thisEvent)])
         func aRepeatingEventChangesOverTheScopeAsked(scope: EventScope, span: EKSpan) async throws {
             let fake = FakeEventStore()
             let first = fake.occurrence("Sync", id: "series-1", start: start, hours: 0.5)
@@ -694,10 +694,10 @@ extension EventKitTests {
             #expect(fake.spans == [span])
         }
 
-        /// A new rule, or none, is saved for the series even for one occurrence asked (EventKit rewrites a
-        /// rule saved for one as a daily one); the occurrences dropped go first, committed, by their starts.
+        /// The occurrences dropped go first, committed, by their starts; the change asked with them is saved
+        /// after, for the series, whose rule stays.
         @Test
-        func repeatingChangesAndOccurrencesAreDropped() async throws {
+        func occurrencesAreDroppedBeforeTheChange() async throws {
             let fake = FakeEventStore()
             let first = fake.occurrence("Sync", id: "series-1", start: start)
             let second = fake.occurrence("Sync second", id: "series-1", start: start + 7 * 86_400)
@@ -705,21 +705,16 @@ extension EventKitTests {
             fake.byID = ["series-1": first]
             fake.events = [first, second, third]
             var changes = EventChanges()
-            changes.recurrence = .set(EventRecurrence(frequency: "DAILY", interval: 1, count: 4))
+            changes.title = "Standup"
             changes.exclude = [start + 7 * 86_400, start + 14 * 86_400]
 
             let saved = try await store(fake).edit(id: "series-1", occurrence: nil, scope: .all, changes: changes)
 
             #expect(fake.removed.map(\.title) == ["Sync second", "Sync third"])
-            #expect(fake.writes == ["remove Sync second", "remove Sync third", "save Sync"])
+            #expect(fake.writes == ["remove Sync second", "remove Sync third", "save Standup"])
             // Each committed as it goes: none left pending for a later save to commit.
             #expect(fake.removed.allSatisfy { $0.span == .thisEvent && $0.commit } && fake.commits == 0)
-            #expect(saved.recurrence == EventRecurrence(frequency: "DAILY", interval: 1, count: 4) && fake.spans == [.futureEvents])
-
-            var ending = EventChanges()
-            ending.recurrence = .clear
-            _ = try await store(fake).edit(id: "series-1", occurrence: start, scope: .thisOnly, changes: ending)
-            #expect(first.recurrenceRules?.isEmpty != false && fake.spans == [.futureEvents, .futureEvents])
+            #expect(saved.title == "Standup" && saved.recurrence != nil && fake.spans == [.futureEvents])
         }
 
         /// People are invited once each (by email, any case) and removed by email.
@@ -1310,7 +1305,7 @@ extension EventKitTests {
         }
 
         /// The single-event requests carry their fields to the store: an absent change is left as it is,
-        /// a null recurrence ends the repeating; a malformed request is refused before the store.
+        /// a malformed request is refused before the store.
         @Test
         func theSingleEventRequestsReachTheStore() async throws {
             let fake = FakeEventStore()
@@ -1326,11 +1321,11 @@ extension EventKitTests {
                 #"{"id":1,"method":"calendarEvent","params":{"id":"series-1","occurrence":\#(ms(start))}}"#,
                 #"{"id":2,"method":"calendars","params":{}}"#,
                 #"{"id":10,"method":"calendarEdit","params":{"id":"series-1","occurrence":null,"scope":"all","invite":[],"uninvite":[],"exclude":[\#(ms(start + 7 * 86_400))]}}"#,
-                #"{"id":3,"method":"calendarEdit","params":{"id":"series-1","occurrence":null,"scope":"all","title":"Standup","location":"","recurrence":{"frequency":"DAILY","interval":1,"count":3,"until":null,"days":[],"monthDays":[],"months":[]},"invite":[],"uninvite":[],"exclude":[]}}"#,
-                #"{"id":4,"method":"calendarEdit","params":{"id":"series-1","occurrence":null,"scope":"all","recurrence":null,"invite":[],"uninvite":[],"exclude":[]}}"#,
+                #"{"id":3,"method":"calendarEdit","params":{"id":"series-1","occurrence":null,"scope":"all","title":"Standup","location":"","invite":[],"uninvite":[],"exclude":[]}}"#,
                 #"{"id":5,"method":"calendarDelete","params":{"id":"series-1"}}"#,
+                #"{"id":4,"method":"calendarEdit","params":{"id":"series-1","occurrence":null,"scope":"thisAndFollowing","title":"Later","invite":[],"uninvite":[],"exclude":[]}}"#,
                 #"{"id":6,"method":"calendarEdit","params":{"id":"series-1","scope":"sometimes"}}"#,
-                #"{"id":7,"method":"calendarEdit","params":{"id":"series-1","scope":"all","recurrence":{"frequency":"HOURLY","interval":1}}}"#,
+                #"{"id":7,"method":"calendarAdd","params":{"title":"Offsite","start":\#(ms(start)),"end":\#(ms(start)),"isAllDay":false,"availability":"busy","recurrence":{"frequency":"HOURLY","interval":1},"attendees":[]}}"#,
                 #"{"id":8,"method":"calendarAdd","params":{"title":"Offsite","start":\#(ms(start)),"end":\#(ms(start)),"isAllDay":false,"availability":"busy","attendees":[{"name":"Alex"}]}}"#,
                 #"{"id":9,"method":"calendarEdit","params":{"id":"series-1","scope":"all","invite":[{"name":"Alex"}]}}"#,
                 #"{"id":11,"method":"calendarEdit","params":{"id":"series-1","scope":"all","uninvite":[3]}}"#,
@@ -1346,17 +1341,15 @@ extension EventKitTests {
             #expect((results[1]?["calendars"] as? [[String: Any]])?.map { $0["title"] as? String } == ["Work", "Team"])
             #expect(results[2]?["id"] as? String == "series-1")
             #expect(results[3]?["title"] as? String == "Standup" && results[3]?["location"] is NSNull)
-            #expect(results[4]?["recurrence"] is NSNull && first.recurrenceRules?.isEmpty != false)
             // The occurrence the request named is deleted, and only it, before the series' own deletion.
             #expect(fake.removed.map(\.title) == ["Sync second", "Standup"])
-            for index in 6..<requests.count { #expect(replies[index]["error"] != nil, "request \(index + 1) is refused") }
-            #expect(fake.saved.count == 3)
+            for index in 5..<requests.count { #expect(replies[index]["error"] != nil, "request \(index + 1) is refused") }
+            #expect(fake.saved.count == 2 && first.hasRecurrenceRules)
             withExtendedLifetime(service) {}
         }
 
         /// A `calendarEdit` request carries every change to the event saved: its title, times, place,
-        /// notes, free time, a counted rule (never one repeating for ever) and the people invited and
-        /// removed.
+        /// notes, free time and the people invited and removed.
         @Test
         func anEditRequestCarriesEveryField() async throws {
             let fake = FakeEventStore()
@@ -1369,7 +1362,7 @@ extension EventKitTests {
             let service = MacService.register(on: channel, eventStore: store(fake), contactStore: ContactsFrameworkStore(store: FakeContactStore(), status: { _ in .authorized }))
             let ms = { (date: Date) in Int(date.timeIntervalSince1970 * 1000) }
             let moved = start + 86_400
-            let request = #"{"id":1,"method":"calendarEdit","params":{"id":"event-1","occurrence":null,"scope":"all","title":"Planning, moved","start":\#(ms(moved)),"end":\#(ms(moved + 5400)),"isAllDay":false,"location":"Room 9","notes":"the agenda","availability":"free","recurrence":{"frequency":"WEEKLY","interval":2,"count":4,"until":null,"days":[{"weekday":3,"week":0}],"monthDays":[],"months":[]},"invite":[{"email":"sam@example.com","name":"Sam"}],"uninvite":["Alex@Example.com"],"exclude":[]}}"#
+            let request = #"{"id":1,"method":"calendarEdit","params":{"id":"event-1","occurrence":null,"scope":"all","title":"Planning, moved","start":\#(ms(moved)),"end":\#(ms(moved + 5400)),"isAllDay":false,"location":"Room 9","notes":"the agenda","availability":"free","invite":[{"email":"sam@example.com","name":"Sam"}],"uninvite":["Alex@Example.com"],"exclude":[]}}"#
 
             await channel.handle(line: Data(request.utf8))
 
@@ -1377,19 +1370,14 @@ extension EventKitTests {
             let result = try #require(reply["result"] as? [String: Any])
             #expect(own.title == "Planning, moved" && own.startDate == moved && own.endDate == moved + 5400 && !own.isAllDay)
             #expect(own.location == "Room 9" && own.notes == "the agenda" && own.availability == .free)
-            let rule = try #require(own.recurrenceRules?.first)
-            #expect(rule.frequency == .weekly && rule.interval == 2 && rule.recurrenceEnd?.occurrenceCount == 4)
-            #expect(rule.daysOfTheWeek?.map(\.dayOfTheWeek) == [.tuesday])
             #expect(Set((own.attendees ?? []).compactMap(Invitations.email(of:))) == ["sam@example.com"])
-            #expect(fake.saved.count == 1 && fake.spans == [.futureEvents])
-            let recurrence = try #require(result["recurrence"] as? [String: Any])
-            #expect((recurrence["count"] as? NSNumber)?.intValue == 4 && (recurrence["interval"] as? NSNumber)?.intValue == 2)
+            #expect(fake.saved.count == 1 && fake.spans == [.thisEvent])
             #expect(((result["attendees"] as? [[String: Any]]) ?? []).compactMap { $0["email"] as? String } == ["sam@example.com"])
             withExtendedLifetime(service) {}
         }
 
-        /// The requests name the occurrence and the occurrences covered: a later one is read, changed
-        /// alone to all day, and with the following ones, and the first is left as it was.
+        /// The requests name the occurrence and the occurrences covered: a later one is read, and changed
+        /// alone to all day, and the first is left as it was.
         @Test
         func theRequestsNameTheOccurrenceAndScope() async throws {
             let fake = FakeEventStore()
@@ -1404,7 +1392,6 @@ extension EventKitTests {
             let requests = [
                 #"{"id":1,"method":"calendarEvent","params":{"id":"series-1","occurrence":\#(later)}}"#,
                 #"{"id":2,"method":"calendarEdit","params":{"id":"series-1","occurrence":\#(later),"scope":"thisOnly","isAllDay":true,"invite":[],"uninvite":[],"exclude":[]}}"#,
-                #"{"id":3,"method":"calendarEdit","params":{"id":"series-1","occurrence":\#(later),"scope":"thisAndFollowing","title":"Sync later","invite":[],"uninvite":[],"exclude":[]}}"#,
             ]
             for request in requests { await channel.handle(line: Data(request.utf8)) }
 
@@ -1412,8 +1399,8 @@ extension EventKitTests {
             #expect(replies.count == requests.count)
             guard replies.count == requests.count else { return }
             #expect((replies[0]["result"] as? [String: Any])?["title"] as? String == "Sync second")
-            #expect(second.isAllDay && second.title == "Sync later" && !first.isAllDay && first.title == "Sync")
-            #expect(fake.saved.count == 2 && fake.saved.allSatisfy { $0 === second } && fake.spans == [.thisEvent, .futureEvents])
+            #expect(second.isAllDay && second.title == "Sync second" && !first.isAllDay && first.title == "Sync")
+            #expect(fake.saved.count == 1 && fake.saved.first === second && fake.spans == [.thisEvent])
             withExtendedLifetime(service) {}
         }
 
@@ -1431,7 +1418,7 @@ extension EventKitTests {
 
         /// An occurrence changed on its own, which carries its series' rule, is saved alone whatever scope
         /// is asked: saved for the following events, every later occurrence would take its changes.
-        @Test(arguments: [EventScope.all, .thisAndFollowing, .thisOnly])
+        @Test(arguments: [EventScope.all, .thisOnly])
         func aDetachedOccurrenceChangesAlone(scope: EventScope) async throws {
             let fake = FakeEventStore()
             let moved = fake.occurrence("Sync moved", id: "series-1/RID=1", start: start + 8 * 86_400, occurrence: start + 7 * 86_400)
@@ -1460,24 +1447,6 @@ extension EventKitTests {
             floating.timeZone = nil
             #expect(EventKitStore.calendarEvent(zoned).timeZone == "Asia/Kolkata")
             #expect(EventKitStore.calendarEvent(floating).timeZone == nil)
-        }
-
-        /// A single event made to repeat is saved for the following events: saved for itself, EventKit
-        /// rewrites the new rule as a daily one.
-        @Test
-        func aSingleEventMadeToRepeatIsSavedForTheFollowingEvents() async throws {
-            let fake = FakeEventStore()
-            let single = fake.occurrence("Planning", id: "event-1", start: start, repeats: false)
-            fake.byID = ["event-1": single]
-            fake.events = [single]
-            var changes = EventChanges()
-            let weekly = EventRecurrence(frequency: "WEEKLY", interval: 1, count: 4)
-            changes.recurrence = .set(weekly)
-
-            _ = try await store(fake).edit(id: "event-1", occurrence: nil, scope: .all, changes: changes)
-
-            #expect(fake.saved.count == 1 && fake.saved.first === single && fake.spans == [.futureEvents])
-            #expect(single.recurrenceRules?.first.flatMap(EventRecurrence.init) == weekly)
         }
 
         /// A room, reached by a URL that is no email address, is no attendee the model can name or remove.

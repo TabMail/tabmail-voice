@@ -51,10 +51,8 @@ itself invites with, which EventKit keeps to itself. The owner chose the last, c
   moved (Apple documents its `occurrenceDate` as its original start; the live test read its moved
   start, and the lookup depends on neither). A single event is found only at its own start: an
   occurrence named while it still repeated names nothing once it stopped.
-- **Scope.** `edit_scope` `this_only` (the default with `recurrence_id`) saves with `.thisEvent`;
-  `this_and_following` with `.futureEvents` from that occurrence (EventKit splits the series); `all`
-  (the default without) edits the series from its first occurrence with `.futureEvents`, any new
-  times moved by as much as the target occurrence's. A recurrence change always saves `.futureEvents`.
+- **Scope.** `thisOnly` saves with `.thisEvent`; `all` edits the series from its first occurrence with `.futureEvents`, any new
+  times moved by as much as the target occurrence's.
   Moving the series moves every occurrence by as many calendar days as the target moves, to its new
   time of day, never by a number of seconds: across a daylight-saving change that would land an hour
   off, or an all-day series on the day before. The occurrence named itself takes the start and end
@@ -71,8 +69,8 @@ itself invites with, which EventKit keeps to itself. The owner chose the last, c
   `.futureEvents` would save it over every later occurrence. It takes only `this_only` changes.
   `exdates_add` removes the occurrences named before the rest of the edit, once the edit is checked
   (the event editable, invitations possible) and every one of them found as an occurrence of the
-  series: a refusal removes none. It is refused with new times for the series (`all`,
-  `this_and_following`): the move would bring the deleted occurrences straight back (RFC 5545 excludes
+  series: a refusal removes none. It is refused with new times for the series
+  (`all`): the move would bring the deleted occurrences straight back (RFC 5545 excludes
   only start times the moved rule still makes), so the model moves the series first, reads it, and
   deletes the occurrences at their new times. Each removal commits at once (`.thisEvent`, `commit: true`), so none
   is left pending in the helper's long-lived `EKEventStore` for a later save to commit. A save that
@@ -108,8 +106,7 @@ itself invites with, which EventKit keeps to itself. The owner chose the last, c
   at run time turns removal into a refusal the model reports; a changed signature would not be
   caught, so each macOS release is checked by hand (TESTS.md).
 - Measured on Google: renaming a series renames its detached occurrences, which keep their times;
-  deleting a series deletes them; a series split with `this_and_following` survives a later move of
-  the original.
+  deleting a series deletes them.
 
 **Amendment 2026-10-18: the question draws the event, and an invitation is refused before it.**
 Owner: "Some of the contents are not really that apparent in the calendar entries. The iOS ones look
@@ -165,38 +162,17 @@ without an editor (voice #229: its app calendar is invisible to the user and has
   deleted in the user's calendar app; an occurrence of it changed on its own is still edited alone.
   A series the app reads only in part is refused for changes too (deleting it is allowed): dates
   added by RDATE or removed by EXRULE, which a change would leave behind, and a series with an
-  occurrence another app changed with all after it (a RANGE recurrence id). A split ("this and
-  following" from a later occurrence) is refused the same way, before anything is written, while an
-  occurrence at or after it was changed on its own and isn't dropped in the same change: EDS doesn't
-  carry it into the new series (its local backend deletes it, its server backends leave it to the old
-  series past its new end), where EventKit keeps it. From the series' own start, and for `all`, the
-  whole series changes and keeps such an occurrence, as before.
+  occurrence another app changed with all after it (a RANGE recurrence id).
 - An event's id is its source's uid and the component's uid, `|`-separated (each with `%` and `|`
   escaped), plus the recurrence id of a detached occurrence. An occurrence is found as on the Mac:
   within `eventOccurrenceToleranceMs` of the start asked, searched over
   `eventOccurrenceSearchSpanMs`, through the same expansion `calendarEvents` reads, so a detached or
   RANGE-moved occurrence is the one shown.
 - `thisOnly` stores a detached occurrence (the master's copy with its rules removed, under the
-  occurrence's recurrence id); `thisAndFollowing` is EDS's THIS_AND_FUTURE, which ends the series and
-  starts a new one under a new uid; on the first occurrence, and for `all`, the whole series changes.
-  The first occurrence is EDS's own (`e_cal_util_is_first_instance`, which skips excluded dates but
-  looks only within a day of the series' start), asked with the split's recurrence id as the backend
-  parses it off the wire, so the helper and EDS agree on it: a split from the first occurrence left
-  after an excluded start a day before, or from a floating series' first occurrence, changes the whole
-  series; one further from the start is a split, as EDS makes it. The split's recurrence id is written in the
-  series' zone with its TZID: EDS's server backends start the new series there as it is, without the
-  conversion its local backend makes. A series with a floating start is read in the user's zone, as
+  occurrence's recurrence id). A series with a floating start is read in the user's zone, as
   EDS reads it, so moving it keeps its local time of day.
-  The split is made with the series as it is, and the change then goes to the new series (the one
-  starting there that wasn't before) as an `all` change: EDS counts a split's COUNT from the series it
-  ends and puts back a start that still falls on one of its occurrences, so a split carrying the
-  change stored a new counted rule shortened or unbounded and a start moved back by whole repeats not
-  at all. A series moved with `all` keeps its days apart and its length; an event made to repeat is
-  written in the local zone with its TZID, so its wall time holds across daylight saving, and a
-  series another app stored in UTC stays in UTC when its rule changes. A series with an end made all
-  day, or timed, has only its UNTIL rewritten, as a date or a time to match (RFC 5545 3.3.10); a rule
-  written anew keeps the stored week start (WKST), which the app doesn't read and which weekly rules
-  every other week and week numbers count from.
+  A series moved with `all` keeps its days apart and its length. A series with an end made all
+  day, or timed, has only its UNTIL rewritten, as a date or a time to match (RFC 5545 3.3.10).
 - Invitations need a calendar whose backend sends them (`save-schedules`) and knows the user's own
   address; otherwise adding or removing people is refused as `calendarNoInvitations` (a local
   calendar): removing someone tells them, as adding does. An event is an invitation when it has attendees and an organizer other than the user;
@@ -225,6 +201,7 @@ default event duration no longer applies to edits (ADR-DESK-062). The tool texts
 backend's Voice files at protocol 1.11.4 (ADR-DESK-064).
 
 **Amendment 2026-11-17: "this and following" at an occurrence changed on its own cuts where it is shown now (voice #429).**
+*No longer in force: from 2026-12-25 the assistant refuses "this and following", and no helper can split a series (below).*
 Decided 2026-11-12 for every TabMail calendar client, the same rule as iOS: a "this and following" change named at
 an occurrence moved on its own changes that occurrence and every one shown after it, and leaves every one shown
 before it untouched. The cut is the occurrence's current start (or the next date of the rule on or after it); an
@@ -253,7 +230,7 @@ change. Now the app asks the helper first, with the write's own request:
   a read-only one named by its id is said to be read-only, not to be unknown.
 - No rule is written twice, and a check added to a write comes before the question by itself. A list of refusals sent
   with each event was considered and not chosen: it repeats every rule in a second place, and can't cover a refusal that
-  depends on the change (a split past an occurrence changed on its own, an occurrence to delete that isn't there).
+  depends on the change (an occurrence to delete that isn't there).
 - Still refused after the question: an invitation EventKit turns down while the event is being filled, which is known
   only by doing it, and whatever changed or failed since the check.
 - Windows has no editor, so its adds aren't checked.
@@ -278,6 +255,8 @@ a series. Replaced: `edit_scope`, and every sentence above that says the assista
   named one by one, so nothing is asked, and the card lists them and says the rest stays. The deletion tool with one
   occurrence does the same, through the helper's `exclude`.
 - No tool takes a time zone, so none can be ignored; one added later has to say what it does to a series.
-- The helpers can still split a series and write a rule to an existing event. Nothing asks them to; they lose it in a change
-  of its own.
+- **The helpers can't do it either.** They take the scopes `all` and `thisOnly` and refuse any other, and an edit has no
+  `recurrence`. What the split needed went with it on Linux: EDS's THIS_AND_FUTURE, finding the new series, refusing
+  occurrences changed on their own after the cut, and keeping a new rule's week start. Moving a series by days stays: an
+  all-day event's length, a clock change and another zone need it.
 - Texts: the backend's Voice files at protocol 2.0.2 (ADR-DESK-064).

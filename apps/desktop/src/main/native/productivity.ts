@@ -172,7 +172,7 @@ function plainEvent(event: CalendarEvent): Record<string, unknown> {
 }
 /** A change as `calendarEdit` takes it, to make it or to ask whether it could be. */
 function editParams(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Record<string, unknown> {
-  const params: Record<string, unknown> = {
+  return {
     id,
     occurrence: occurrence?.getTime() ?? null,
     scope,
@@ -187,9 +187,6 @@ function editParams(id: string, occurrence: Date | null, scope: EventScope, chan
     uninvite: changes.uninvite,
     exclude: changes.exclude.map((date) => date.getTime()),
   };
-  // Absent leaves the repeating as it is; null ends it.
-  if (changes.recurrence !== undefined) params.recurrence = changes.recurrence === null ? null : recurrenceJSON(changes.recurrence);
-  return params;
 }
 
 /** Single events read, changed and deleted through Evolution Data Server in the Linux helper

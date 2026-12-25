@@ -115,8 +115,7 @@ describe("helper wire contract", () => {
     const editor = mac.eventStore.editor;
     await editor?.event("event-1", now);
     await editor?.calendars();
-    const recurrence: EventRecurrence = { frequency: "WEEKLY", interval: 1, count: null, until: now, days: [], monthDays: [], months: [], positions: [], yearWeeks: [], yearDays: [] };
-    await editor?.edit("event-1", now, "all", { title: "Example", start: now, end: now, isAllDay: false, location: "", notes: "", availability: "free", recurrence, invite: [], uninvite: [], exclude: [] });
+    await editor?.edit("event-1", now, "all", { title: "Example", start: now, end: now, isAllDay: false, location: "", notes: "", availability: "free", invite: [], uninvite: [], exclude: [] });
     await editor?.delete("event-1");
     await mac.eventStore.openReminders(null);
     await mac.eventStore.addReminder({ title: "Example", list: "", due: null, dueHasTime: false, notes: null });
@@ -265,11 +264,8 @@ describe("helper wire contract", () => {
     expect(await editor.event("event-1", start)).toEqual(read);
     expect(await editor.event("event-1", null)).toEqual(read);
     expect(await editor.calendars()).toEqual(calendars);
-    expect(await editor.edit("event-1", start, "thisAndFollowing", changes)).toEqual(read);
-    expect(await editor.edit("event-1", null, "all", { invite: [], uninvite: [], exclude: [], title: "Kickoff", recurrence: null })).toEqual(read);
-    expect(await editor.edit("event-1", null, "all", { invite: [], uninvite: [], exclude: [], recurrence })).toEqual(read);
-    // A rule with a count and no last day goes with its end null, never a number read as a last day.
-    expect(await editor.edit("event-1", null, "all", { invite: [], uninvite: [], exclude: [], recurrence: { ...recurrence, count: 4, until: null } })).toEqual(read);
+    expect(await editor.edit("event-1", start, "thisOnly", changes)).toEqual(read);
+    expect(await editor.edit("event-1", null, "all", { invite: [], uninvite: [], exclude: [], title: "Kickoff" })).toEqual(read);
     expect(await editor.edit("event-1", null, "all", { invite: [{ email: "sam@example.com", name: "Sam Lee" }], uninvite: [], exclude: [], isAllDay: true, availability: "free" })).toEqual(read);
     // A new place and notes cleared ("" removes them) go as confirmed.
     expect(await editor.edit("event-1", null, "all", { invite: [], uninvite: [], exclude: [], location: "Room 5", notes: "" })).toEqual(read);
@@ -277,7 +273,7 @@ describe("helper wire contract", () => {
     // Asked first whether it would do each write, the helper gets the write's own request.
     const asked = { ...event, calendarId: "calendar-1", availability: "free" as const, recurrence, attendees: [{ email: "sam@example.com", name: null, status: "pending" }] };
     await editor.checkAdd(asked);
-    await editor.checkEdit("event-1", start, "thisAndFollowing", { ...changes, recurrence: null });
+    await editor.checkEdit("event-1", start, "thisOnly", changes);
     await editor.checkDelete("event-1");
     expect(await store.openReminders(end)).toEqual([
       { ...reminder, due: start },
@@ -299,19 +295,17 @@ describe("helper wire contract", () => {
       { method: "calendars", params: {}, timeout },
       {
         method: "calendarEdit",
-        params: { ...unchanged, id: "event-1", occurrence: start.getTime(), scope: "thisAndFollowing", start: start.getTime(), end: end.getTime(), invite: [{ email: "sam@example.com", name: null }], uninvite: ["alex@example.com"], exclude: [until.getTime()] },
+        params: { ...unchanged, id: "event-1", occurrence: start.getTime(), scope: "thisOnly", start: start.getTime(), end: end.getTime(), invite: [{ email: "sam@example.com", name: null }], uninvite: ["alex@example.com"], exclude: [until.getTime()] },
         timeout,
       },
-      { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", title: "Kickoff", recurrence: null }, timeout },
-      { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", recurrence: helperRecurrence }, timeout },
-      { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", recurrence: { ...helperRecurrence, count: 4, until: null } }, timeout },
+      { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", title: "Kickoff" }, timeout },
       { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", isAllDay: true, availability: "free", invite: [{ email: "sam@example.com", name: "Sam Lee" }] }, timeout },
       { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", location: "Room 5", notes: "" }, timeout },
       { method: "calendarDelete", params: { id: "event-1" }, timeout },
       { method: "calendarAdd", params: { ...added, calendarId: "calendar-1", availability: "free", recurrence: helperRecurrence, attendees: [{ email: "sam@example.com", name: null }], check: true }, timeout },
       {
         method: "calendarEdit",
-        params: { ...unchanged, id: "event-1", occurrence: start.getTime(), scope: "thisAndFollowing", start: start.getTime(), end: end.getTime(), invite: [{ email: "sam@example.com", name: null }], uninvite: ["alex@example.com"], exclude: [until.getTime()], recurrence: null, check: true },
+        params: { ...unchanged, id: "event-1", occurrence: start.getTime(), scope: "thisOnly", start: start.getTime(), end: end.getTime(), invite: [{ email: "sam@example.com", name: null }], uninvite: ["alex@example.com"], exclude: [until.getTime()], check: true },
         timeout,
       },
       { method: "calendarDelete", params: { id: "event-1", check: true }, timeout },
@@ -320,8 +314,6 @@ describe("helper wire contract", () => {
       { method: "reminderAdd", params: { title: "Send the deck", due: start.getTime(), dueHasTime: true, notes: "the short one" }, timeout },
       { method: "reminderAdd", params: { title: "Call back", due: null, dueHasTime: false, notes: null }, timeout },
     ]);
-    // Absent, the repeating is left as it is.
-    expect(calls.filter((call) => call.method === "calendarEdit").map((call) => Object.hasOwn(call.params as object, "recurrence"))).toEqual([false, true, true, true, false, false, true]);
 
     for (const kind of ["calendarNoAccess", "remindersNoAccess", "noDefaultCalendar", "noDefaultList", "noSuchEvent", "notOrganizer"] as const) {
       failure = new HelperError("failed", "calendarEvents", kind);
