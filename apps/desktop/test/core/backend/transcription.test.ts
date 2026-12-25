@@ -50,7 +50,7 @@ describe("TranscriptionClient", () => {
     expect(request?.headers.Authorization).toBe("Bearer token-abc");
     expect(request?.headers["X-Client-Type"]).toBe("voice");
     expect(request?.headers["X-Client-Version"]).toBe("0.1.0");
-    expect(request?.headers["X-Client-Protocol"]).toBe("2.0.0");
+    expect(request?.headers["X-Client-Protocol"]).toBe("2.0.2");
     expect(stub.body(0)).toEqual({ format: "flac", audio: Buffer.from(flac).toString("base64") });
   });
 
@@ -67,7 +67,7 @@ describe("TranscriptionClient", () => {
     expect(request?.headers.Authorization).toBe("Bearer token-abc");
     expect(request?.headers["X-Client-Type"]).toBe("voice");
     expect(request?.headers["X-Client-Version"]).toBe("0.1.0");
-    expect(request?.headers["X-Client-Protocol"]).toBe("2.0.0");
+    expect(request?.headers["X-Client-Protocol"]).toBe("2.0.2");
     expect(request?.body).toBe("");
   });
 

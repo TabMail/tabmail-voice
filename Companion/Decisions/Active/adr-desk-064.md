@@ -50,3 +50,10 @@ later (its `redacted_placeholders` instruction). No Voice prompt or tool file ha
 and 2.0.0, and Voice's own tool files still shadow the common ones they adapt, so every prompt and tool resolves as at
 1.11.4. The backend's 2.0.0 instruction is on production before a Voice build that sends 2.0.0 is released. Tests:
 the same two, at 2.0.0.
+
+**Amendment 2026-12-25: the protocol is 2.0.2.** The app makes fewer calendar changes (ADR-DESK-060's amendment of the same
+day), so `calendar_event_edit` and `calendar_event_delete` have new texts and take `which_ones`: the backend carries them as
+new Voice tool files at 2.0.2, the number at which Thunderbird's and iOS's own texts say the same. Between 2.0.0 and 2.0.2
+every other new file is in Thunderbird's or iOS's folder, so nothing else this app resolves changes (a backend test pins it). Builds on 2.0.0
+keep the texts they follow. The backend change deploys before a Voice build that sends 2.0.2 is released, and is never rolled
+back below it after. Tests: the same two, at 2.0.2.

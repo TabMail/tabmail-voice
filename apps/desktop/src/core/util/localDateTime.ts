@@ -67,6 +67,11 @@ export const LocalDateTime = {
     return date.toLocaleString(cardLocale, { weekday: "short", month: "short", day: "numeric", ...yearOf(date), ...(withTime ? { hour: "numeric", minute: "2-digit" } : {}) });
   },
 
+  /** `date`'s day in words, for a sentence the model says to the user: "Thursday, December 31". */
+  dayInWords(date: Date): string {
+    return date.toLocaleString(cardLocale, { weekday: "long", month: "long", day: "numeric" });
+  },
+
   /** Whether `date` is in this year, when a question's card can leave its year out. */
   inThisYear(date: Date): boolean {
     return date.getFullYear() === new Date().getFullYear();

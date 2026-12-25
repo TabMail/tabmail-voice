@@ -6643,8 +6643,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
           controller.answerConfirmation(true);
           await done;
           expect(prefs.value.eventDuration).toBe(changed);
-          expect(tool.askedWith).toEqual([{ eventDuration: config.eventDurationDefault }]);
-          expect(tool.ranWith).toEqual([{ eventDuration: config.eventDurationDefault }]);
+          expect(tool.askedWith).toMatchObject([{ eventDuration: config.eventDurationDefault }]);
+          expect(tool.ranWith).toMatchObject([{ eventDuration: config.eventDurationDefault }]);
 
           controller.onPhaseChange = undefined;
           tool.question = null;
@@ -6653,8 +6653,51 @@ describe("DictationController", { timeout: 20_000 }, () => {
           completions.enqueue(200, reply(answer));
           await holdAndRelease(controller, "agent");
           expect(await eventually(() => tool.runs.length === 2)).toBe(true);
-          expect(tool.askedWith.at(-1)).toEqual({ eventDuration: changed });
-          expect(tool.ranWith.at(-1)).toEqual({ eventDuration: changed });
+          expect(tool.askedWith.at(-1)).toMatchObject({ eventDuration: changed });
+          expect(tool.ranWith.at(-1)).toMatchObject({ eventDuration: changed });
+        });
+
+        /** A tool is told which chat its request is in: one object for every question and run of the
+         * request, with the turns finished before it, and the window until the chat is closed. */
+        test("a tool is told which chat its request is in", async () => {
+          const tool = new FakeLoopTool();
+          const call = calling(["example_create", '{"title":"Launch review"}']);
+          const { controller, done } = await ask([tool], [call, call, reply(answer)]);
+          await done;
+          const first = tool.askedWith[0]!.conversation;
+          expect([...tool.askedWith, ...tool.ranWith].map(({ conversation }) => conversation === first)).toEqual([true, true, true, true]);
+          expect(first.turns).toEqual([]);
+
+          const again = async (runs: number) => {
+            transcription.enqueue(200, { text: toolRequest });
+            completions.enqueue(200, call);
+            completions.enqueue(200, reply(answer));
+            await holdAndRelease(controller, "agent");
+            expect(await eventually(() => tool.runs.length === runs && settled(controller))).toBe(true);
+            return tool.ranWith.at(-1)!.conversation;
+          };
+          const second = await again(3);
+          expect(second).not.toBe(first);
+          expect(second.window).toBe(first.window);
+          expect(second.turns.map((turn) => [turn.request, turn.tool, turn.reply])).toEqual([[toolRequest, "answer", answer]]);
+
+          controller.closeChat();
+          const other = await again(4);
+          expect(other.window).not.toBe(first.window);
+          expect(other.turns).toEqual([]);
+        });
+
+        /** How long the user waits for a question's card is in the debug log, by the tool's name alone. */
+        test("how long a question took is logged without its content", async () => {
+          const file: string[] = [];
+          configureLog({ isDebugBuild: true, sinks: { file: (level, text) => file.push(`${level} ${text}`), error: () => {} } });
+          onTestFinished(() => configureLog({ isDebugBuild: false, sinks: { error: () => {} } }));
+          const tool = Object.assign(new FakeLoopTool(), { question: confirmationQuestion });
+          const { controller, done } = await ask([tool], [calling(["example_create", '{"title":"Launch review"}']), reply(answer)]);
+          expect(await eventually(() => controller.chat?.confirmation === confirmationQuestion)).toBe(true);
+          controller.answerConfirmation(true);
+          await done;
+          expect(file.filter((line) => line.includes("question ready"))).toEqual([expect.stringMatching(/^debug DictationController: example_create question ready in \d+ ms$/u)]);
         });
 
         /** Declined, the tool doesn't run; the model is told, and answers. */
@@ -7026,8 +7069,8 @@ describe("DictationController", { timeout: 20_000 }, () => {
             await done;
 
             expect(tool.runs).toEqual([{ title: "Launch review", day: "friday" }]);
-            expect(tool.askedWith).toEqual([{ eventDuration: config.eventDurationDefault }]);
-            expect(tool.ranWith).toEqual([{ eventDuration: config.eventDurationDefault }]);
+            expect(tool.askedWith).toMatchObject([{ eventDuration: config.eventDurationDefault }]);
+            expect(tool.ranWith).toMatchObject([{ eventDuration: config.eventDurationDefault }]);
           });
 
           /** The model declining for the user runs nothing, and reads that the user declined. */

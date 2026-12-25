@@ -46,8 +46,8 @@ the user's zone. First built in the Swift app; built here in the Electron app (A
 - `calendar_read` refuses a range longer than `config.calendarReadMaxDays` (four years of 365
   days): EventKit reads at most four years of events for one request and silently drops the rest,
   so a longer read would report events missing. The model is told to read it in parts.
-- `EventKitStore` takes its `EKEventStore` and authorization status (EventKit's own by default),
-  and `MacService.register` its `EventKitStore`, so the helper's tests read and save through a
+- `EventKitStore` takes its `EKEventStore`, its authorization status and whether this macOS can invite
+  (EventKit's own by default), and `MacService.register` its `EventKitStore`, so the helper's tests read and save through a
   stand-in `EKEventStore` subclass, never the user's calendars.
 - The helper asks for full access on first use (`requestFullAccessToEvents`/`…ToReminders`); the
   packaged app carries the usage strings (`NSCalendarsFullAccessUsageDescription`,

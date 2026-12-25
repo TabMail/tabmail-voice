@@ -300,7 +300,7 @@ export class FakeScriptRunner implements ScriptRunner {
 }
 
 /** The settings a request gives its tools, as a request started with Settings untouched would. */
-export const toolSettings: ToolSettings = { eventDuration: config.eventDurationDefault };
+export const toolSettings: ToolSettings = { eventDuration: config.eventDurationDefault, conversation: { window: {}, turns: [] } };
 
 /** Whether `digits` pass the Luhn check: a run of 13 to 19 of them is then a card number to the privacy filter, which a
  * millisecond timestamp of today (13 digits) is about one time in ten. */
