@@ -43,13 +43,11 @@ its reset when another account signs in) comes next, in the same release.
   and makes it one line (line breaks become spaces: a statement is one bullet, so a line in it that
   reads ADD or DEL never becomes another edit, which Thunderbird's patch would run; `kb_del` alike),
   adds it `[Pinned]` (once; the refine's prompt keeps pinned bullets), and a duplicate changes nothing;
-  `kb_del` removes the matching bullet, case and a final period aside. They edit only the user's own
-  KB, so they ask nothing first. Called beside Compose or Edit ("remember that and write it") they
+  `kb_del` removes the matching bullet, case and a final period aside. They ask the
+  user first (amendment 2026-12-24). Called beside Compose or Edit ("remember that and write it") they
   still run: the draft waits for the loop to end (ADR-DESK-055, amendment 2026-10-19). Memory's
-  bubble runs for them (ADR-DESK-036, amendment 2026-10-19). They run at
-  once, so the chat window shows no activity for them
-  (the plan had them shown like other tools; a progress line would never be seen); Settings shows the
-  change. They are the common tools Thunderbird and iOS run, offered to Voice only when the app
+  bubble runs for them (ADR-DESK-036, amendment 2026-10-19). Once
+  confirmed they run at once, so the chat window shows no activity for them; Settings shows the change. They are the common tools Thunderbird and iOS run, offered to Voice only when the app
   lists them in `available_tools` (ADR-DESK-064), as this version does; no prompt names them, so
   they need no protocol bump. On the flat tool registry they are `requestTools` entries with
   memory's bubble and no progress label.
@@ -349,3 +347,16 @@ switch any more (ADR-DESK-022, amendment of that date), so every request can wri
 (`email_compose`) follows the style too. `DesktopAgent.message` sends `user_composition_prompt` as it sends
 `user_kb_content`, with no condition on the tools. Settings' line under the intro reads "Sent with agent
 mode's requests; TabMail doesn't keep it."
+
+**Amendment 2026-12-24: the user confirms each change to the knowledge base.** `kb_add` and `kb_del` ask in the
+chat window before they save, as every connector tool that changes something does and as the Thunderbird add-on's
+tools of the same names do. The question is the connectors' own (`runAskingTool`): a click, or an answer spoken
+aloud and read by the model, and a question left unanswered is declined. It shows the line as it will be stored,
+or for `kb_del` the stored line that will be removed, never the model's wording of it, with hidden values shown
+(`KBTools.question`). A call that would change nothing (a duplicate, a line the request didn't see, a knowledge base
+edited since key-down) asks nothing and tells the model why. The checks run again at the yes, so a change saved
+in Settings while the question waits is kept and the model is told. A line removed some other way since the request
+began is still asked about; the yes then finds nothing to remove. `confirmation_answer` is therefore offered
+with every request, with a connector on or not. No question is stored. For the model, a question answered aloud and
+the answer are quoted on one line (`config.connectorToolAnsweredAloud`). Tested in
+`core/personalization/kbTools.test.ts` and `core/dictation/controller.test.ts`.

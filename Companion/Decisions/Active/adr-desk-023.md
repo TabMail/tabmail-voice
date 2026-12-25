@@ -90,7 +90,7 @@ the hotkey answers it (it still starts no new request).
   `config.connectorToolAnsweredAloud`: nothing was done, the question, and the user's words.
 - **The app never reads "yes" itself; the model does**, and answers the question for the user with
   the `confirmation_answer` tool (`config.confirmationTool`, defined in the backend, offered with
-  this computer's tools): `confirmed` true runs the call that asked, exactly as the user was shown
+  every request since 2026-12-24, ADR-DESK-063): `confirmed` true runs the call that asked, exactly as the user was shown
   it; false declines it.
 - **The tool does nothing unless a spoken answer is waiting.** One waits only after the user
   actually spoke while the question showed, for a confirmation in a later round of the same

@@ -423,10 +423,13 @@ export const connectorToolUnanswered = "The user didn't confirm in time, so noth
  * the call that asked (`confirmed` true) or drops it (false). It does nothing unless such an answer
  * is waiting, so the model cannot confirm what the user said nothing to. */
 export const confirmationTool = "confirmation_answer";
+/** `text` in quotes, on one line. Line breaks and control characters become a space; every other character stays as written. */
+const quotedLine = (text: string): string => JSON.stringify(text.replace(/\p{Cc}+/gu, " "));
+
 /** What the model reads when the user answered a tool's question aloud instead of clicking: the
  * question, their words, the question's id (`questionID`), and how to answer the question for them. */
 export const connectorToolAnsweredAloud = (question: string, answer: string, questionID: string): string =>
-  `Nothing was done yet. The user was asked: ${JSON.stringify(question)} and answered aloud: ${JSON.stringify(answer)}. Answer the question for them: if that answer agrees, call ${confirmationTool} with question_id ${JSON.stringify(questionID)} and confirmed true, which runs this as the user was shown it; if it declines, call ${confirmationTool} with question_id ${JSON.stringify(questionID)} and confirmed false. If it asks for a change, call this tool again with the changed arguments: the user is asked about those. If you cannot tell, call nothing and ask the user.`;
+  `Nothing was done yet. The user was asked: ${quotedLine(question)} and answered aloud: ${quotedLine(answer)}. Answer the question for them: if that answer agrees, call ${confirmationTool} with question_id ${JSON.stringify(questionID)} and confirmed true, which runs this as the user was shown it; if it declines, call ${confirmationTool} with question_id ${JSON.stringify(questionID)} and confirmed false. If it asks for a change, call this tool again with the changed arguments: the user is asked about those. If you cannot tell, call nothing and ask the user.`;
 /** What the model reads when it calls `confirmationTool` with no spoken answer waiting under the
  * question_id it gave. */
 export const confirmationToolNothingWaiting = "Error: no question with that question_id is waiting for an answer, so nothing was done. A tool that asks the user must be called first, the user must have answered it aloud, and the confirmation comes in a later turn with the question_id that answer gave. If the user agreed to a question that is no longer waiting, call its tool again and the user is asked again.";

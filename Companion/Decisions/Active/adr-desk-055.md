@@ -14,7 +14,7 @@ later, so earlier builds keep the chooser and the backend can ship first.
 - One backend prompt, `system_prompt_desktop_agent_loop` (backend ADR-023 amendment "one tool loop"),
   run by `DesktopAgent.run`. The backend versions it, and the `compose`/`edit` tools, at `v0.2.0`, and
   the app is 0.2.0 (`X-Client-Version`), which is what makes them resolve. Its `available_tools` (`DesktopAgent.loopTools`) are, with Answer on, the
-  backend's date tools, its web search while the Web switch is on, `confirmation_answer` when an app is on, every connector's name, and
+  backend's date tools, its web search while the Web switch is on, `confirmation_answer` (with every request since 2026-12-24, ADR-DESK-063), every connector's name, and
   the writing tool; with Answer off, the writing tool alone, and no app's tool runs even when the
   model calls one anyway (the backend passes on every call it makes, so the app is the only gate;
   found in review). The writing tool is Edit when text is
@@ -52,7 +52,7 @@ the chat window opens only when the agent has something to show the user, its re
 question. So:
 - The loop thinks under no bubble (`Phase` `running` with `tool: null`); an app's bubble runs while
   its tool does, and Answer's only once the agent replies.
-- A tool opens the chat window only to ask its question (`runConnectorTool`); one that just runs
+- A tool opens the chat window only to ask its question (`runAskingTool`); one that just runs
   shows nothing but its app's bubble, and its progress label shows only in a window already open (a
   follow-up's). This replaces ADR-DESK-023's "the chat window opens for the first tool".
 - The working pill is an empty circle in agent mode as in dictation, its rim or arc circling, no
