@@ -1239,9 +1239,20 @@ JSON calendarEventRead(ESourceRegistry* registry, const JSON& input) {
     return find(registry, text(input, "id"), input.at("occurrence").is_null() ? JSON(nullptr) : JSON(milliseconds(input.at("occurrence")))).row;
 }
 
+// Whether a calendar write is asked only to check itself (`check`): it then runs up to where writing
+// would begin and answers {}, or the refusal the write would get, so the app asks the user only
+// about what can be done.
+bool checkOnly(const JSON& input) {
+    if (!input.contains("check")) return false;
+    // A write asked to check itself in a way that isn't read is refused, never made.
+    if (!input.at("check").is_boolean()) throw std::runtime_error("invalid check");
+    return input.at("check").get<bool>();
+}
+
 // Adds an event to the calendar `calendarId` names, or the default one, inviting `attendees`
 // through the calendar's server; the app sends those fields only where it can edit events.
 JSON calendarAdd(ESourceRegistry* registry, const JSON& input) {
+    const bool check = checkOnly(input);
     const auto title = text(input, "title");
     const auto startMs = milliseconds(input.at("start")), endMs = milliseconds(input.at("end"));
     if (title.empty() || !input.at("isAllDay").is_boolean() || endMs < startMs) throw std::runtime_error("invalid event");
@@ -1264,6 +1275,7 @@ JSON calendarAdd(ESourceRegistry* registry, const JSON& input) {
     requireWritable(client.get());
     const auto calendar = calendarOf(client.get());
     if (!invited.empty()) requireInvitations(client.get(), calendar);
+    if (check) return JSON::object();
     Object<ICalComponent> component(i_cal_component_new_vevent(), g_object_unref);
     String uid(g_uuid_string_random(), g_free);
     i_cal_component_set_uid(component.get(), uid.get());
@@ -1346,6 +1358,7 @@ void save(const Found& found, ICalComponent* edited, ECalObjModType mod, ICalTim
 // occurrences `scope` covers, as the macOS helper does: see `EventKitStore.edit` there. The
 // occurrences `exclude` names are each found before any is deleted, and deleted first.
 JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
+    const bool check = checkOnly(input);
     const auto id = text(input, "id");
     const JSON occurrence = input.at("occurrence").is_null() ? JSON(nullptr) : JSON(milliseconds(input.at("occurrence")));
     const auto scope = text(input, "scope");
@@ -1396,6 +1409,7 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
     const auto asked = title || location || notes || availability || start || allDay || ruleChanges || !invited.empty() || !uninvited.empty();
     // From the series' own start the whole series changes; from a later occurrence it may be split.
     if (asked && found.generated && scope == "thisAndFollowing" && !found.atStart) requireNothingChangedAfter(found, excluded);
+    if (check) return JSON::object();
     // Each committed as it goes.
     for (const auto& rid : excluded) removeOccurrence(found.client.get(), found.uid, rid.c_str(), E_CAL_OBJ_MOD_THIS);
     // Found again: the deletions changed the series.
@@ -1506,9 +1520,11 @@ JSON calendarEdit(ESourceRegistry* registry, const JSON& input) {
 // Deletes the event `id` names, every occurrence of a repeating one; the calendar's server tells
 // its attendees. An occurrence changed on its own has an id of its own, and is deleted alone.
 JSON calendarDelete(ESourceRegistry* registry, const JSON& input) {
+    const bool check = checkOnly(input);
     const auto found = find(registry, text(input, "id"), nullptr);
     requireWritable(found.client.get());
     requireDescribedRule(found);
+    if (check) return JSON::object();
     if (found.rid.empty()) removeOccurrence(found.client.get(), found.uid, nullptr, E_CAL_OBJ_MOD_ALL);
     else removeOccurrence(found.client.get(), found.uid, found.rid.c_str(), E_CAL_OBJ_MOD_THIS);
     return JSON::object();

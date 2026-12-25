@@ -23,10 +23,21 @@ if sys.argv[-1] != "--session":
         sys.exit(subprocess.call(['dbus-run-session', '--', sys.executable, __file__, *sys.argv[1:], '--session'], env=env))
 
 executable = sys.argv[1]
+def answer(method, params):
+    return subprocess.run([executable], input=json.dumps({'method':method, 'params':params})+'\n',
+                          text=True, capture_output=True, timeout=20)
+# Every calendar write below is first asked whether it would be made (`check`), as the app asks it before
+# it asks the user: the answer must be the write's own refusal or {}, and a write a check had already
+# made would fail the assertions on the write after it.
+calendar_writes = {'calendarAdd', 'calendarEdit', 'calendarDelete'}
 def call(method, params, succeeds=True):
-    result = subprocess.run([executable], input=json.dumps({'method':method, 'params':params})+'\n',
-                            text=True, capture_output=True, timeout=20)
+    check = answer(method, {**params, 'check':True}) if method in calendar_writes else None
+    result = answer(method, params)
+    if check and result.returncode == 0:
+        written = json.loads(result.stdout)
+        assert check.returncode == 0 and json.loads(check.stdout) == (written if 'refused' in written else {}), (method, check.stdout, check.stderr, written)
     if not succeeds:
+        assert check is None or (check.returncode != 0 and check.stdout == ''), check.stdout
         assert result.returncode != 0, result.stdout
         assert result.stdout == ''
         assert result.stderr.strip() == 'productivity request failed'
@@ -589,10 +600,15 @@ print('EDS invitations through a calendar that sends them: the user organizes, e
 def answered(method, params, fault):
     result = faulted(method, params, fault)
     assert result.returncode == 0, result.stderr
+    if method in calendar_writes:
+        check = faulted(method, {**params, 'check':True}, fault)
+        assert check.returncode == 0 and check.stdout == result.stdout, (method, fault, check.stdout, check.stderr, result.stdout)
     return json.loads(result.stdout)
 writable = call('calendarAdd', event(title='Writable event', start=week(33), end=week(33)+3600000))
 assert answered('calendars', {}, 'readonly') == []
 assert answered('calendarAdd', event(title='Read only event'), 'readonly') == {'refused':'calendarReadOnly'}
+# Named by its id, it is read-only, not unknown, though the list of calendars leaves it out.
+assert answered('calendarAdd', event(title='Read only event', calendarId=second.get_uid()), 'readonly') == {'refused':'calendarReadOnly'}
 assert answered('calendarEdit', {'id':writable['id'], 'occurrence':None, 'scope':'all', 'title':'Read only event', **unchanged}, 'readonly') == {'refused':'calendarReadOnly'}
 assert answered('calendarDelete', {'id':writable['id']}, 'readonly') == {'refused':'calendarReadOnly'}
 assert answered('calendarAdd', event(title='No default event'), 'nodefault') == {'refused':'noDefaultCalendar'}
@@ -787,6 +803,24 @@ rule_value = lambda text: text.split(':', 1)[1]
 assert rule_value(rule_text(counted_rows[0])) == rule_value(counted_rule) and dates('Week counted') == counted_dates, (counted_rule, rule_text(counted_rows[0]))
 assert call('calendarDelete', {'id':counted_rows[0]['id']}) == {}
 print('EDS a rule with its own week start keeps it made all day and with its rule changed, and an endless one is left as stored, passed')
+
+# A check leaves the calendar exactly as it was, over every scope, with occurrences to delete, a split and
+# a deletion; one that isn't read as true or false is refused, never taken for the write.
+looked = call('calendarAdd', event(title='Looked at', start=at(35, 1), end=at(35, 1, 60), recurrence=rule(count=5)))
+everything = lambda: sorted(component.as_ical_string() for component in calendar_client.get_object_list_sync('#t', None)[1])
+before = everything()
+checks = [('calendarAdd', event(title='Only checked', recurrence=rule(count=2))), ('calendarDelete', {'id':looked['id']})]
+for scope, occurrence in [('all', None), ('all', at(36, 1)), ('thisOnly', at(36, 1)), ('thisAndFollowing', at(36, 1)), ('thisAndFollowing', at(35, 1))]:
+    checks.append(('calendarEdit', {'id':looked['id'], 'occurrence':occurrence, 'scope':scope, 'title':'Only checked', **{**unchanged, 'exclude':[at(38, 1)]}}))
+for method, params in checks:
+    result = answer(method, {**params, 'check':True})
+    assert result.returncode == 0 and json.loads(result.stdout) == {}, (method, params, result.stdout, result.stderr)
+    for bad in ['yes', 1, None]:
+        result = answer(method, {**params, 'check':bad})
+        assert result.returncode != 0 and result.stdout == '', (method, bad, result.stdout)
+assert everything() == before
+assert call('calendarDelete', {'id':looked['id']}) == {}
+print('EDS a check answers for every write and scope and changes nothing, passed')
 
 # Requests the app never sends are refused and change nothing: the helper checks its input behind the app.
 checked = call('calendarAdd', event(title='Checked fields', start=at(33, 1), end=at(33, 1, 60)))

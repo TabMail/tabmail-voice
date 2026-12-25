@@ -768,6 +768,139 @@ extension EventKitTests {
             #expect(fake.saved.isEmpty && fake.removed.isEmpty)
         }
 
+        /// Asked only whether it would do a write, the store refuses what the write would be refused
+        /// with, and what it would take leaves the calendar as it was, occurrences to delete included.
+        @Test
+        func aCheckRefusesAsTheWriteWouldAndWritesNothing() async throws {
+            let fake = FakeEventStore()
+            let series = fake.occurrence("Sync", id: "series-1", start: start, in: fake.sharedCalendar)
+            let second = fake.occurrence("Sync second", id: "series-1", start: start + 7 * 86_400, in: fake.sharedCalendar)
+            let invitation = fake.occurrence("Review", id: "event-1", start: start, repeats: false, in: fake.sharedCalendar)
+            #expect(Invitations.invite("me@example.com", name: nil, to: invitation))
+            invitation.stubOrganizer = participant("pat@example.com")
+            fake.events = [series, second]
+            fake.byID = [
+                "series-1": series, "event-1": invitation,
+                "event-2": fake.occurrence("Holiday", id: "event-2", start: start, repeats: false, in: fake.readOnlyCalendar),
+                "event-3": fake.occurrence("Focus", id: "event-3", start: start, repeats: false),
+            ]
+            let events = store(fake)
+            var added = CalendarEvent(title: "Planning", start: start, end: start + 1800, isAllDay: false, calendar: "", location: nil, notes: nil)
+            var renaming = EventChanges()
+            renaming.title = "Changed"
+            var inviting = renaming
+            inviting.invite = [EventAttendee(email: "sam@example.com", name: nil)]
+            var dropping = renaming
+            dropping.exclude = [start + 7 * 86_400]
+            var droppingNone = renaming
+            droppingNone.exclude = [start + 7 * 86_400, start + 3 * 86_400]
+
+            try await events.checkAdd(added)
+            try await events.checkEdit(id: "series-1", occurrence: nil, changes: dropping)
+            try await events.checkEdit(id: "series-1", occurrence: start + 7 * 86_400, changes: inviting)
+            try await events.checkDelete(id: "series-1")
+            // Deleting an invitation takes it out of the user's calendar, so it goes ahead.
+            try await events.checkDelete(id: "event-1")
+
+            await #expect(throws: EventKitStore.Failure.notOrganizer.helperError) { try await events.checkEdit(id: "event-1", occurrence: nil, changes: renaming) }
+            await #expect(throws: EventKitStore.Failure.calendarReadOnly.helperError) { try await events.checkEdit(id: "event-2", occurrence: nil, changes: renaming) }
+            await #expect(throws: EventKitStore.Failure.calendarNoInvitations.helperError) { try await events.checkEdit(id: "event-3", occurrence: nil, changes: inviting) }
+            await #expect(throws: EventKitStore.Failure.noSuchEvent.helperError) { try await events.checkEdit(id: "series-1", occurrence: nil, changes: droppingNone) }
+            await #expect(throws: EventKitStore.Failure.noSuchEvent.helperError) { try await events.checkEdit(id: "series-1", occurrence: start + 3 * 86_400, changes: renaming) }
+            // An event that happens once has no occurrence to delete, even at its own start.
+            var droppingOnly = renaming
+            droppingOnly.exclude = [start]
+            await #expect(throws: EventKitStore.Failure.noSuchEvent.helperError) { try await events.checkEdit(id: "event-3", occurrence: nil, changes: droppingOnly) }
+            await #expect(throws: EventKitStore.Failure.calendarReadOnly.helperError) { try await events.checkDelete(id: "event-2") }
+            await #expect(throws: EventKitStore.Failure.noSuchEvent.helperError) { try await events.checkDelete(id: "gone") }
+            added.attendees = inviting.invite
+            await #expect(throws: EventKitStore.Failure.calendarNoInvitations.helperError) { try await events.checkAdd(added) }
+            added.calendarId = "calendar-gone"
+            await #expect(throws: EventKitStore.Failure.noSuchCalendar.helperError) { try await events.checkAdd(added) }
+            added.calendarId = fake.readOnlyCalendar.calendarIdentifier
+            await #expect(throws: EventKitStore.Failure.calendarReadOnly.helperError) { try await events.checkAdd(added) }
+            fake.hasDefaults = false
+            added.calendarId = nil
+            await #expect(throws: EventKitStore.Failure.noDefaultCalendar.helperError) { try await events.checkAdd(added) }
+            await #expect(throws: EventKitStore.Failure.calendarNoAccess.helperError) { try await store(fake, .denied).checkDelete(id: "series-1") }
+
+            #expect(fake.writes.isEmpty && fake.saved.isEmpty && fake.commits == 0)
+            #expect(series.title == "Sync" && second.title == "Sync second")
+        }
+
+        /// On a macOS without the inviting methods, inviting or removing someone is refused by the check, and
+        /// by the write before it deletes the occurrence the same change leaves out.
+        @Test
+        func withoutTheInvitingMethodsInvitingIsRefusedBeforeAnythingIsWritten() async throws {
+            let fake = FakeEventStore()
+            let series = fake.occurrence("Sync", id: "series-1", start: start)
+            fake.byID = ["series-1": series]
+            fake.events = [series, fake.occurrence("Sync", id: "series-1", start: start + 7 * 86_400)]
+            let events = EventKitStore(store: fake, status: { _ in .fullAccess }, canInvite: false)
+            var added = CalendarEvent(title: "Planning", start: start, end: start + 1800, isAllDay: false, calendar: "", location: nil, notes: nil)
+            var plain = EventChanges()
+            plain.exclude = [start + 7 * 86_400]
+            var inviting = plain
+            inviting.invite = [EventAttendee(email: "sam@example.com", name: nil)]
+            var removing = plain
+            removing.uninvite = ["alex@example.com"]
+
+            try await events.checkAdd(added)
+            try await events.checkEdit(id: "series-1", occurrence: nil, changes: plain)
+            added.attendees = inviting.invite
+            await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { try await events.checkAdd(added) }
+            await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { _ = try await events.add(added) }
+            for changes in [inviting, removing] {
+                await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { try await events.checkEdit(id: "series-1", occurrence: nil, changes: changes) }
+                await #expect(throws: EventKitStore.Failure.invitationsUnavailable.helperError) { _ = try await events.edit(id: "series-1", occurrence: nil, scope: .all, changes: changes) }
+            }
+
+            #expect(fake.writes.isEmpty && fake.saved.isEmpty && fake.commits == 0)
+        }
+
+        /// Each write asked with `check` answers `{}` or the refusal by name, and writes nothing; one whose
+        /// `check` doesn't read is refused rather than made; `check: false` is the write itself.
+        @Test
+        func aCheckRequestWritesNothing() async throws {
+            let fake = FakeEventStore()
+            let first = fake.occurrence("Sync", id: "series-1", start: start)
+            let second = fake.occurrence("Sync second", id: "series-1", start: start + 7 * 86_400)
+            fake.byID = ["series-1": first, "event-2": fake.occurrence("Holiday", id: "event-2", start: start, repeats: false, in: fake.readOnlyCalendar)]
+            fake.events = [first, second]
+            let lines = OSAllocatedUnfairLock<[Data]>(initialState: [])
+            let channel = HelperChannel(output: { line in lines.withLock { $0.append(line) } })
+            let service = MacService.register(on: channel, eventStore: store(fake), contactStore: ContactsFrameworkStore(store: FakeContactStore(), status: { _ in .authorized }))
+            let ms = { (date: Date) in Int(date.timeIntervalSince1970 * 1000) }
+            let add = { (check: String) in
+                #"{"id":1,"method":"calendarAdd","params":{"title":"Offsite","start":\#(ms(start)),"end":\#(ms(start + 3600)),"isAllDay":false,"location":null,"notes":null,"calendarId":null,"availability":"busy","recurrence":null,"attendees":[],"check":\#(check)}}"#
+            }
+            let edit = { (id: String, check: String) in
+                #"{"id":2,"method":"calendarEdit","params":{"id":"\#(id)","occurrence":null,"scope":"all","title":"Standup","invite":[],"uninvite":[],"exclude":[],"check":\#(check)}}"#
+            }
+            let dropping = #"{"id":3,"method":"calendarEdit","params":{"id":"series-1","occurrence":null,"scope":"all","title":"Standup","invite":[],"uninvite":[],"exclude":[\#(ms(start + 7 * 86_400))],"check":true}}"#
+            let delete = { (id: String, check: String) in #"{"id":4,"method":"calendarDelete","params":{"id":"\#(id)","check":\#(check)}}"# }
+
+            let requests = [
+                add("true"), edit("series-1", "true"), dropping, delete("series-1", "true"),
+                edit("event-2", "true"), delete("event-2", "true"),
+                add(#""yes""#), edit("series-1", "1"), delete("series-1", "null"),
+            ]
+            for request in requests { await channel.handle(line: Data(request.utf8)) }
+
+            let replies = try lines.withLock { $0 }.map { try #require(JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+            #expect(replies.count == requests.count)
+            guard replies.count == requests.count else { return }
+            for reply in replies.prefix(4) { #expect((reply["result"] as? [String: Any])?.isEmpty == true) }
+            let refusals = replies.map { ($0["error"] as? [String: Any])?["message"] as? String }
+            #expect(refusals[4...5].allSatisfy { $0 == "calendarReadOnly" })
+            #expect(refusals[6...].allSatisfy { $0 == "check needs true or false" })
+            #expect(fake.writes.isEmpty && first.title == "Sync")
+
+            for request in [add("false"), edit("series-1", "false"), delete("series-1", "false")] { await channel.handle(line: Data(request.utf8)) }
+            #expect(fake.writes == ["save Offsite", "save Standup", "remove Standup"])
+            withExtendedLifetime(service) {}
+        }
+
         /// Deleting removes every occurrence, committed; an invitation from someone else is removed too.
         @Test
         func anEventIsDeletedWithEveryOccurrence() async throws {

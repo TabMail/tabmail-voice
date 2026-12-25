@@ -6,8 +6,10 @@ import {
   type CalendarEvent,
   type EventAttendee,
   type EventCalendar,
+  type EventChanges,
   type EventEditor,
   type EventRecurrence,
+  type EventScope,
   type EventStore,
   EventStoreError,
   type ReminderItem,
@@ -121,28 +123,18 @@ export class MacSystem {
   private readonly eventEditor: EventEditor = {
     event: async (id, occurrence) => calendarEvent(await this.eventRequest<EventJSON>("calendarEvent", { id, occurrence: occurrence?.getTime() ?? null })),
     calendars: async () => (await this.eventRequest<{ calendars: EventCalendar[] }>("calendars", {})).calendars,
-    edit: async (id, occurrence, scope, changes) => {
-      const params: Record<string, unknown> = {
-        id,
-        occurrence: occurrence?.getTime() ?? null,
-        scope,
-        title: changes.title,
-        start: changes.start?.getTime(),
-        end: changes.end?.getTime(),
-        isAllDay: changes.isAllDay,
-        location: changes.location,
-        notes: changes.notes,
-        availability: changes.availability,
-        invite: changes.invite.map(({ email, name }) => ({ email, name })),
-        uninvite: changes.uninvite,
-        exclude: changes.exclude.map((date) => date.getTime()),
-      };
-      // Absent leaves the repeating as it is; null ends it.
-      if (changes.recurrence !== undefined) params.recurrence = changes.recurrence === null ? null : recurrenceJSON(changes.recurrence);
-      return calendarEvent(await this.eventRequest<EventJSON>("calendarEdit", params));
-    },
+    edit: async (id, occurrence, scope, changes) => calendarEvent(await this.eventRequest<EventJSON>("calendarEdit", editParams(id, occurrence, scope, changes))),
     delete: async (id) => {
       await this.eventRequest("calendarDelete", { id });
+    },
+    checkAdd: async (event) => {
+      await this.eventRequest("calendarAdd", { ...addParams(event), check: true });
+    },
+    checkEdit: async (id, occurrence, scope, changes) => {
+      await this.eventRequest("calendarEdit", { ...editParams(id, occurrence, scope, changes), check: true });
+    },
+    checkDelete: async (id) => {
+      await this.eventRequest("calendarDelete", { id, check: true });
     },
   };
 
@@ -154,21 +146,7 @@ export class MacSystem {
       const { events } = await this.eventRequest<{ events: EventJSON[] }>("calendarEvents", { start: start.getTime(), end: end.getTime() });
       return events.map(calendarEvent);
     },
-    addEvent: async (event) =>
-      calendarEvent(
-        await this.eventRequest<EventJSON>("calendarAdd", {
-          title: event.title,
-          start: event.start.getTime(),
-          end: event.end.getTime(),
-          isAllDay: event.isAllDay,
-          location: event.location,
-          notes: event.notes,
-          calendarId: event.calendarId ?? null,
-          availability: event.availability ?? "busy",
-          recurrence: event.recurrence ? recurrenceJSON(event.recurrence) : null,
-          attendees: (event.attendees ?? []).map(({ email, name }) => ({ email, name })),
-        }),
-      ),
+    addEvent: async (event) => calendarEvent(await this.eventRequest<EventJSON>("calendarAdd", addParams(event))),
     openReminders: async (dueBefore) => {
       const { reminders } = await this.eventRequest<{ reminders: ReminderJSON[] }>("reminders", { dueBefore: dueBefore?.getTime() ?? null });
       return reminders.map(reminderItem);
@@ -273,6 +251,44 @@ function calendarEvent(json: EventJSON): CalendarEvent {
 
 function recurrenceJSON(recurrence: EventRecurrence): RecurrenceJSON {
   return { ...recurrence, until: recurrence.until?.getTime() ?? null };
+}
+
+/** `event` as `calendarAdd` takes it, to add it or to ask whether it could be. */
+function addParams(event: CalendarEvent): Record<string, unknown> {
+  return {
+    title: event.title,
+    start: event.start.getTime(),
+    end: event.end.getTime(),
+    isAllDay: event.isAllDay,
+    location: event.location,
+    notes: event.notes,
+    calendarId: event.calendarId ?? null,
+    availability: event.availability ?? "busy",
+    recurrence: event.recurrence ? recurrenceJSON(event.recurrence) : null,
+    attendees: (event.attendees ?? []).map(({ email, name }) => ({ email, name })),
+  };
+}
+
+/** A change as `calendarEdit` takes it, to make it or to ask whether it could be. */
+function editParams(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Record<string, unknown> {
+  const params: Record<string, unknown> = {
+    id,
+    occurrence: occurrence?.getTime() ?? null,
+    scope,
+    title: changes.title,
+    start: changes.start?.getTime(),
+    end: changes.end?.getTime(),
+    isAllDay: changes.isAllDay,
+    location: changes.location,
+    notes: changes.notes,
+    availability: changes.availability,
+    invite: changes.invite.map(({ email, name }) => ({ email, name })),
+    uninvite: changes.uninvite,
+    exclude: changes.exclude.map((date) => date.getTime()),
+  };
+  // Absent leaves the repeating as it is; null ends it.
+  if (changes.recurrence !== undefined) params.recurrence = changes.recurrence === null ? null : recurrenceJSON(changes.recurrence);
+  return params;
 }
 
 /** A reminder as the helper sends it: its due time in milliseconds since 1970. */

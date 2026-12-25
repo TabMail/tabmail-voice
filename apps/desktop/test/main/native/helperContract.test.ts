@@ -274,6 +274,11 @@ describe("helper wire contract", () => {
     // A new place and notes cleared ("" removes them) go as confirmed.
     expect(await editor.edit("event-1", null, "all", { invite: [], uninvite: [], exclude: [], location: "Room 5", notes: "" })).toEqual(read);
     await editor.delete("event-1");
+    // Asked first whether it would do each write, the helper gets the write's own request.
+    const asked = { ...event, calendarId: "calendar-1", availability: "free" as const, recurrence, attendees: [{ email: "sam@example.com", name: null, status: "pending" }] };
+    await editor.checkAdd(asked);
+    await editor.checkEdit("event-1", start, "thisAndFollowing", { ...changes, recurrence: null });
+    await editor.checkDelete("event-1");
     expect(await store.openReminders(end)).toEqual([
       { ...reminder, due: start },
       { ...reminder, due: null, dueHasTime: false },
@@ -303,13 +308,20 @@ describe("helper wire contract", () => {
       { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", isAllDay: true, availability: "free", invite: [{ email: "sam@example.com", name: "Sam Lee" }] }, timeout },
       { method: "calendarEdit", params: { ...unchanged, id: "event-1", occurrence: null, scope: "all", location: "Room 5", notes: "" }, timeout },
       { method: "calendarDelete", params: { id: "event-1" }, timeout },
+      { method: "calendarAdd", params: { ...added, calendarId: "calendar-1", availability: "free", recurrence: helperRecurrence, attendees: [{ email: "sam@example.com", name: null }], check: true }, timeout },
+      {
+        method: "calendarEdit",
+        params: { ...unchanged, id: "event-1", occurrence: start.getTime(), scope: "thisAndFollowing", start: start.getTime(), end: end.getTime(), invite: [{ email: "sam@example.com", name: null }], uninvite: ["alex@example.com"], exclude: [until.getTime()], recurrence: null, check: true },
+        timeout,
+      },
+      { method: "calendarDelete", params: { id: "event-1", check: true }, timeout },
       { method: "reminders", params: { dueBefore: end.getTime() }, timeout },
       { method: "reminders", params: { dueBefore: null }, timeout },
       { method: "reminderAdd", params: { title: "Send the deck", due: start.getTime(), dueHasTime: true, notes: "the short one" }, timeout },
       { method: "reminderAdd", params: { title: "Call back", due: null, dueHasTime: false, notes: null }, timeout },
     ]);
     // Absent, the repeating is left as it is.
-    expect(calls.filter((call) => call.method === "calendarEdit").map((call) => Object.hasOwn(call.params as object, "recurrence"))).toEqual([false, true, true, true, false, false]);
+    expect(calls.filter((call) => call.method === "calendarEdit").map((call) => Object.hasOwn(call.params as object, "recurrence"))).toEqual([false, true, true, true, false, false, true]);
 
     for (const kind of ["calendarNoAccess", "remindersNoAccess", "noDefaultCalendar", "noDefaultList", "noSuchEvent", "notOrganizer"] as const) {
       failure = new HelperError("failed", "calendarEvents", kind);
@@ -318,6 +330,20 @@ describe("helper wire contract", () => {
     for (const other of [new HelperError("failed", "calendarEvents", "calendarEvents needs start and end"), new HelperError("timeout", "calendarEvents")]) {
       failure = other;
       await expect(store.events(start, end)).rejects.toBe(other);
+    }
+  });
+
+  /** A helper that didn't know `check` would make the write it is asked to check: each one reads it for
+   * all three writes. */
+  test("both helpers with a calendar editor check a write when asked to", () => {
+    const mac = readFileSync(join(root, "native/macos/Sources/VoiceMacOSKit/MacService.swift"), "utf8");
+    const linux = readFileSync(join(root, "native/linux/src/productivity.cpp"), "utf8");
+    for (const method of ["calendarAdd", "calendarEdit", "calendarDelete"]) {
+      const macHandler = mac.split(`channel.on("${method}")`)[1]?.split("channel.on(")[0] ?? "";
+      expect(macHandler).toContain("if try checkOnly(params) {");
+      const linuxHandler = linux.split(`JSON ${method}(`)[1]?.split("\n}\n")[0] ?? "";
+      expect(linuxHandler).toContain("checkOnly(input)");
+      expect(linuxHandler).toContain("if (check) return JSON::object();");
     }
   });
 
