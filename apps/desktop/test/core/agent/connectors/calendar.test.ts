@@ -120,6 +120,12 @@ beforeEach(() => {
 });
 
 describe("dates", () => {
+  /** The weekday and the whole month, which the model gets wrong on its own. A fixed day: its words are
+   * the same whatever day the test runs on. */
+  test("a day in words has its weekday", () => {
+    expect(LocalDateTime.dayInWords(new Date(2099, 0, 15))).toBe("Thursday, January 15");
+  });
+
   /** The backend's date forms parse in the local zone, and say whether they name a time. */
   test("the backend's date forms parse in the local zone", () => {
     expect(new Date().getTimezoneOffset()).toBe(-330);
@@ -1358,6 +1364,27 @@ describe.each(["change", "delete"] as const)("which occurrences a %s means", (ac
     await expect(ask(every, requestIn(window, ...asked, turn(whichOnes)))).resolves.toBeTruthy();
     // In another chat window nothing was asked.
     await expect(ask(every, requestIn({}, ...asked, turn(whichOnes)))).rejects.toThrow(whichOnes);
+  });
+
+  /** After an answer too, only a call that says so means every one. */
+  test.each([undefined, null, "all", 3, "not_said"])("%j after an answer is asked about again", async (which) => {
+    const window = {};
+    await expect(ask(call("every_one"), requestIn(window))).rejects.toThrow(whichOnes);
+    await expect(ask(call(which), requestIn(window, turn(whichOnes)))).rejects.toThrow(whichOnes);
+    expect(editor.checks).toEqual([]);
+  });
+
+  /** An invitation to one occurrence of someone's series can come without the series, so without its
+   * rule: it is one occurrence still. */
+  test("an occurrence without its series' rule is one occurrence", async () => {
+    editor.byID.set("lone", { ...standup(), id: "lone", isDetached: true, recurrence: null });
+    const lone = (which_ones: unknown, extra: Record<string, unknown> = {}) => call(which_ones, { event_id: "lone", ...extra });
+    await expect(ask(lone("every_one"), requestIn({}))).rejects.toThrow("so its event_id names it alone");
+    await expect(ask(lone("from_a_date_on"), requestIn({}))).rejects.toThrow(`a series from one date on, so nothing was ${done}.`);
+    if (action === "change") await expect(ask(lone("one", { recurrence: { frequency: "WEEKLY" } }), requestIn({}))).rejects.toThrow("I can't change when a series repeats");
+    expect(editor.checks).toEqual([]);
+    const question = await ask(lone("not_said"), requestIn({}));
+    expect(question).toMatchObject({ event: { caption: action === "change" ? "Change this occurrence" : "Delete this occurrence" } });
   });
 
   test.each(["¿Solo esta, o todas?", "只改这一个，还是全部？", "هذا فقط أم الكل؟", "Μόνο αυτό ή όλα;", "Μόνο αυτό ή όλα\u037E", "Միայն այս մեկը, թե՞ բոլորը", "ይህ ብቻ ወይስ ሁሉም፧"])("%s is a question", async (question) => {

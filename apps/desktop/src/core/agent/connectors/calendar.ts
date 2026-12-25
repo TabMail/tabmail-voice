@@ -706,7 +706,7 @@ export class CalendarEventEditTool implements ConnectorTool {
     if (args.recurrence !== undefined && args.recurrence !== null) throw new ToolArgumentError(current.recurrence || current.isDetached ? repeatRuleRefused : makeRepeatRefused);
     const repeats = Boolean(current.recurrence) && !current.isDetached;
     const exclude = excludedOccurrences(args, repeats);
-    // Dates taken out of a series name themselves: nothing to ask, whatever occurrence the call names.
+    // Dates taken out of a series name themselves: nothing to ask.
     let scope: OccurrencesMeant = "all";
     const [firstExcluded] = exclude;
     if (firstExcluded) {
