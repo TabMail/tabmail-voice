@@ -950,7 +950,8 @@ export class CalendarEventDeleteTool implements ConnectorTool {
     const occurrence = Arguments.localDate(args, "recurrence_id")?.date ?? null;
     const event = await this.editor.event(id, occurrence);
     const scope = await this.question.occurrencesMeant(args.which_ones, id, event, occurrence, conversation);
-    if (event.isDetached || !event.recurrence) return { id, event, dates: null };
+    // By its own id, whichever named it: the series' id would delete the whole series.
+    if (event.isDetached || !event.recurrence) return { id: event.id ?? id, event, dates: null };
     if (scope === "thisOnly" && occurrence !== null) return { id, event, dates: [occurrence] };
     // The card of the whole series shows its first occurrence, whichever one the call names.
     return { id, event: occurrence === null ? event : await this.editor.event(id, null), dates: null };

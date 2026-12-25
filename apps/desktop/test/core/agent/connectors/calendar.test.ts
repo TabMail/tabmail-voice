@@ -1077,6 +1077,17 @@ describe("calendar_event_edit", () => {
     }
     // The card shows the first date named, as it is there.
     expect(editor.reads.at(-1)).toEqual(["series-1", at(10, 0, 7)]);
+    // Of an all-day series, days without a time; without guests, nobody is told.
+    editor.byID.set("days", { ...standup(), id: "days", title: "Market", start: at(0), end: at(0), occurrence: at(0), isAllDay: true, attendees: [], organizer: null });
+    const days = { event_id: "days", exdates_add: [iso(at(0, 0, 7), false), iso(at(0, 0, 14), false)] };
+    expect((await words(tool.confirmation(days, live, toolSettings)))?.split("\n")).toEqual([
+      "Delete these occurrences?",
+      "Market",
+      LocalDateTime.spoken(at(0, 0, 7), false),
+      LocalDateTime.spoken(at(0, 0, 14), false),
+      "The rest of the series stays.",
+    ]);
+    expect(await tool.run(days, live)).toBe(`Deleted from the series "Market": ${LocalDateTime.describe(at(0, 0, 7), false)}; ${LocalDateTime.describe(at(0, 0, 14), false)}. The rest of the series stays.`);
     const writes = editor.edits.length;
     for (const refused of [{ event_id: "event-1", exdates_add: dropped }, { event_id: "series-1", exdates_add: ["soon"] }, { event_id: "series-1", exdates_add: iso(at(10)) }]) {
       await expect(confirmed(tool, refused, live)).rejects.toBeInstanceOf(ToolArgumentError);
@@ -1121,6 +1132,19 @@ describe("calendar_event_edit", () => {
       expect(editor.edits.at(-1)).toMatchObject({ id, scope: "all", changes: { start: at(16) } });
     }
     expect(editor.edits).toHaveLength(rules.length);
+  });
+
+  test("an all-day series is not moved to another day, but can take more days", async () => {
+    editor.byID.set("days", { ...standup(), id: "days", start: at(0), end: at(0), occurrence: at(0), isAllDay: true });
+    const day = (offset: number) => iso(at(0, 0, offset), false);
+    const moved = { event_id: "days", recurrence_id: day(0), which_ones: "every_one", start_iso: day(1) };
+    const settings = await answered(tool, moved);
+    await expect(tool.confirmation(moved, live, settings)).rejects.toThrow("I can't change when a series repeats");
+    const longer = { ...moved, start_iso: undefined, end_iso: day(1) };
+    await tool.confirmation(longer, live, settings);
+    await tool.run(longer, live);
+    expect(editor.edits).toHaveLength(1);
+    expect(lastChanges()).toMatchObject({ start: at(0), end: at(0, 0, 1) });
   });
 
   /** The day a move lands on is counted in the event's own zone, where Calendar counts its rule's
@@ -1255,6 +1279,22 @@ describe("calendar_event_delete", () => {
     expect(editor.edits).toHaveLength(1);
   });
 
+  /** Read by its series' id and date, an occurrence changed on its own comes with an id of its own
+   * (on Linux): that id is deleted, never the series the call named. */
+  test("an occurrence changed on its own is deleted by its own id, not its series'", async () => {
+    const editor = new FakeEditor();
+    editor.byID.set("series-1", standup());
+    editor.byID.set(`series-1@${at(10, 0, 7).getTime()}`, { ...standup(), id: "series-1/moved", start: at(15, 0, 7), end: at(15, 30, 7), occurrence: at(10, 0, 7), isDetached: true });
+    const tool = new CalendarEventDeleteTool(editor);
+    for (const which_ones of ["one", "not_said", undefined]) {
+      const args = { event_id: "series-1", which_ones, recurrence_id: iso(at(10, 0, 7)) };
+      expect(await words(tool.confirmation(args, live, toolSettings))).toContain("Only this occurrence is deleted");
+      await tool.run(args, live);
+    }
+    expect(editor.checks).toEqual([["series-1/moved"], ["series-1/moved"], ["series-1/moved"]]);
+    expect(editor.deleted).toEqual(["series-1/moved", "series-1/moved", "series-1/moved"]);
+  });
+
   /** The card of a whole series shows its first occurrence, whichever one the call names. */
   test("a whole series is shown from its first occurrence", async () => {
     const editor = new FakeEditor();
@@ -1314,12 +1354,13 @@ describe.each(["change", "delete"] as const)("which occurrences a %s means", (ac
     const asked = [earlier, turn("I couldn't do it."), turn("Shall we meet?", "compose"), turn(whichOnes)];
     // The answer leaves it open still: the model says so, and asks again.
     await expect(ask(call("not_said"), requestIn(window, ...asked))).rejects.toThrow(whichOnes);
+    await expect(ask(every, requestIn(window, ...asked))).rejects.toThrow(whichOnes);
     await expect(ask(every, requestIn(window, ...asked, turn(whichOnes)))).resolves.toBeTruthy();
     // In another chat window nothing was asked.
     await expect(ask(every, requestIn({}, ...asked, turn(whichOnes)))).rejects.toThrow(whichOnes);
   });
 
-  test.each(["¿Solo esta, o todas?", "只改这一个，还是全部？", "هذا فقط أم الكل؟", "Μόνο αυτό ή όλα;"])("%s is a question", async (question) => {
+  test.each(["¿Solo esta, o todas?", "只改这一个，还是全部？", "هذا فقط أم الكل؟", "Μόνο αυτό ή όλα;", "Μόνο αυτό ή όλα\u037E", "Միայն այս մեկը, թե՞ բոլորը", "ይህ ብቻ ወይስ ሁሉም፧"])("%s is a question", async (question) => {
     const window = {};
     await expect(ask(call("every_one"), requestIn(window))).rejects.toThrow(whichOnes);
     await expect(ask(call("every_one"), requestIn(window, turn(question)))).resolves.toBeTruthy();
@@ -1344,6 +1385,23 @@ describe.each(["change", "delete"] as const)("which occurrences a %s means", (ac
     await expect(ask(every, next)).rejects.toThrow(whichOnes);
     // Asked again, a new answer opens it again.
     await expect(ask(every, requestIn(window, ...next.conversation.turns, turn(whichOnes)))).resolves.toBeTruthy();
+  });
+
+  /** Asked about nothing yet, the user sees a card for one occurrence, or for dates: that is no answer
+   * for every one, in this request or by itself later. The user's own answer still counts then. */
+  test("a card for one occurrence is no answer for every one", async () => {
+    const ones = [call("one", { recurrence_id: iso(at(10, 0, 7)) }), ...(action === "change" ? [{ event_id: "series-1", exdates_add: [iso(at(10, 0, 7))] }] : [])];
+    for (const one of ones) {
+      const window = {};
+      const request = requestIn(window);
+      await expect(ask(call("every_one"), request)).rejects.toThrow(whichOnes);
+      await ask(one, request);
+      await expect(ask(call("every_one"), request)).rejects.toThrow(whichOnes);
+      await ask(one, request);
+      await expect(ask(call("every_one"), requestIn(window, turn("Done.")))).rejects.toThrow(whichOnes);
+      await ask(one, requestIn(window, turn("Done.")));
+      await expect(ask(call("every_one"), requestIn(window, turn("Done."), turn(whichOnes)))).resolves.toBeTruthy();
+    }
   });
 
   /** A call refused before its card leaves the answer standing for the corrected one. */
@@ -1382,11 +1440,18 @@ describe.each(["change", "delete"] as const)("which occurrences a %s means", (ac
     const window = {};
     const from = call("from_a_date_on", { recurrence_id: iso(at(10, 0, 7)) });
     const verb = action === "change" ? "change" : "delete";
+    editor.byID.set(`series-1@${at(10, 0, 7).getTime()}`, { ...standup(), start: at(10, 0, 7), end: at(10, 30, 7), occurrence: at(10, 0, 7) });
     const refusal = `"I can't ${verb} a series from one date on, so nothing was ${done}. You can do it in your calendar app: open the event on ${LocalDateTime.dayInWords(at(10, 0, 7))}, ${verb} it there, and choose to ${verb} the later ones too when it asks."`;
     await expect(ask(from, requestIn(window))).rejects.toThrow(refusal);
     await expect(ask(call("every_one"), requestIn(window))).rejects.toThrow(whichOnes);
     await expect(ask(from, requestIn(window, turn(whichOnes)))).rejects.toThrow(refusal);
     await expect(ask(call("from_a_date_on"), requestIn(window, turn(whichOnes)))).rejects.toThrow("open the event on <the date they named>");
+
+    // The first occurrence, moved to another day on its own, is not every one, and the calendar shows it there.
+    editor.byID.set("series-1/moved", { ...standup(), id: "series-1/moved", start: at(15, 0, 1), end: at(15, 30, 1), isDetached: true });
+    for (const named of [{}, { recurrence_id: iso(at(10)) }]) {
+      await expect(ask(call("from_a_date_on", { event_id: "series-1/moved", ...named }), requestIn({}))).rejects.toThrow(`open the event on ${LocalDateTime.dayInWords(at(15, 0, 1))}, ${verb} it there`);
+    }
 
     const first = call("from_a_date_on", { recurrence_id: iso(at(10)) });
     await expect(ask(first, requestIn({}))).rejects.toThrow(whichOnes);

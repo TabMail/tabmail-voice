@@ -54,8 +54,9 @@ export class SeriesQuestion {
   async occurrencesMeant(whichOnes: unknown, id: string, event: CalendarEvent, occurrence: Date | null, conversation: ToolConversation): Promise<OccurrencesMeant> {
     if (!event.recurrence && !event.isDetached) return "all";
     if (whichOnes === "from_a_date_on" && !(await this.isFirst(id, event, occurrence))) {
+      // The day the calendar shows it on, which is another than its recurrence_id's once it was moved.
       // Read without an occurrence, a series is its first one, which is not the date the user named.
-      const from = occurrence ?? (event.isDetached ? event.occurrence : null) ?? null;
+      const from = occurrence !== null || event.isDetached ? event.start : null;
       throw new ToolArgumentError(fromOneDateOnRefused(from, this.action));
     }
     // An occurrence changed on its own has an id of its own, which names it alone.
@@ -74,10 +75,11 @@ export class SeriesQuestion {
   }
 
   /** A card for this series uses the user's answer up, except in the same request: the user can answer
-   * the card aloud ("yes, but at 4"), and the model then calls again. */
+   * the card aloud ("yes, but at 4"), and the model then calls again. Without an answer there is
+   * nothing to use up: a card for one occurrence needs none, and gives none. */
   cardShown(id: string, conversation: ToolConversation): void {
     const asked = this.seriesAsked(conversation).get(id);
-    if (asked) asked.usedIn = conversation;
+    if (asked && this.isAnswered(id, conversation)) asked.usedIn = conversation;
   }
 
   private async isFirst(id: string, event: CalendarEvent, occurrence: Date | null): Promise<boolean> {
