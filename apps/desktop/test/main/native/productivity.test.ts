@@ -209,6 +209,24 @@ describe("Native event editor boundary (Linux)", () => {
     await editor?.edit(row.id, null, "all", { recurrence: { ...weekly, until: null }, invite: [], uninvite: [], exclude: [] });
     expect(run.mock.lastCall?.[1]).toMatchObject({ recurrence: weekly });
   });
+  it("asks whether it would make a write with the write's own request, and writes nothing itself", async () => {
+    const run = vi.fn().mockResolvedValue(row);
+    const store = new NativeEventStore(run, undefined, true);
+    const changes = { title: "Planning", invite: [{ email: "new@example.com", name: null, status: "pending" }], uninvite: [], exclude: [new Date(start + 7 * 86_400_000)] };
+    await store.addEvent({ ...converted });
+    await store.editor?.edit(row.id, new Date(start), "thisOnly", changes);
+    await store.editor?.delete(row.id);
+    const written = run.mock.calls.map(([method, params]) => [method, { ...(params as object), check: true }] as unknown[]);
+    run.mockClear().mockResolvedValue({});
+    await store.editor?.checkAdd({ ...converted });
+    await store.editor?.checkEdit(row.id, new Date(start), "thisOnly", changes);
+    await store.editor?.checkDelete(row.id);
+    expect(run.mock.calls).toStrictEqual(written);
+    run.mockResolvedValue({ refused: "calendarReadOnly" });
+    await expect(store.editor?.checkAdd({ ...converted })).rejects.toThrow(new EventStoreError("calendarReadOnly"));
+    await expect(store.editor?.checkEdit(row.id, null, "all", changes)).rejects.toThrow(new EventStoreError("calendarReadOnly"));
+    await expect(store.editor?.checkDelete(row.id)).rejects.toThrow(new EventStoreError("calendarReadOnly"));
+  });
   it("lists calendars and deletes by id", async () => {
     const calendars = [{ id: "system-calendar", title: "Personal", account: "On This Computer", isDefault: true }, { id: "work", title: "Work", account: "Office", isDefault: false }];
     const run = vi.fn().mockResolvedValueOnce(calendars).mockResolvedValueOnce({}).mockResolvedValueOnce([{ ...calendars[0], isDefault: "yes" }]).mockResolvedValueOnce([null])

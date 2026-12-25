@@ -38,7 +38,9 @@ import VoiceHelperSupport
 ///   notes, availability, recurrence, invite, uninvite, exclude}` → the event as saved: an absent field
 ///   is left, a null `recurrence` ends the repeating, and `scope` (`all`, `thisOnly`,
 ///   `thisAndFollowing`) says which occurrences change; `calendarDelete {id}` → `{}`, every occurrence
-///   of a repeating event. `reminders {dueBefore}` → `{reminders}`: the open ones, due before `dueBefore` unless
+///   of a repeating event. Each of the three with `check: true` runs the write's own checks and
+///   writes nothing: `{}`, or the refusal the write would get, asked before the user is.
+///   `reminders {dueBefore}` → `{reminders}`: the open ones, due before `dueBefore` unless
 ///   null; `reminderAdd {title, due, dueHasTime, notes}` → the reminder as saved in the default list.
 ///   Times are milliseconds since 1970 (`EventWire`); the first request asks macOS for access, and one
 ///   that can't be carried out fails with an `EventKitStore.Failure` name.
@@ -200,6 +202,10 @@ public enum MacService {
                 calendar: "", location: params["location"]?.string, notes: params["notes"]?.string,
                 calendarId: params["calendarId"]?.string, availability: availability, attendees: attendees.compactMap { $0 }, recurrence: recurrence
             )
+            if try checkOnly(params) {
+                try await eventStore.checkAdd(event)
+                return [:]
+            }
             return try await eventStore.add(event).json
         }
         channel.on("calendarEdit") { params in
@@ -224,11 +230,20 @@ public enum MacService {
             guard !uninvite.contains(nil), !exclude.contains(nil) else { throw HelperError("calendarEdit needs an email for every person removed and a time for every occurrence deleted") }
             changes.uninvite = uninvite.compactMap { $0 }
             changes.exclude = exclude.compactMap { $0 }
-            return try await eventStore.edit(id: id, occurrence: params["occurrence"]?.number.map(EventWire.date), scope: scope, changes: changes).json
+            let occurrence = params["occurrence"]?.number.map(EventWire.date)
+            if try checkOnly(params) {
+                try await eventStore.checkEdit(id: id, occurrence: occurrence, changes: changes)
+                return [:]
+            }
+            return try await eventStore.edit(id: id, occurrence: occurrence, scope: scope, changes: changes).json
         }
         channel.on("calendarDelete") { params in
             guard let id = params["id"]?.string else { throw HelperError("calendarDelete needs id") }
-            try await eventStore.delete(id: id)
+            if try checkOnly(params) {
+                try await eventStore.checkDelete(id: id)
+            } else {
+                try await eventStore.delete(id: id)
+            }
             return [:]
         }
         channel.on("reminders") { params in
@@ -289,6 +304,14 @@ public enum MacService {
     /// `{email, name}`; nil without an email.
     private static func eventAttendee(_ json: JSON) -> EventAttendee? {
         json["email"]?.string.map { EventAttendee(email: $0, name: json["name"]?.string) }
+    }
+
+    /// Whether a calendar write is asked only to check itself. Asked in a way that isn't read, it is
+    /// refused, never made.
+    private static func checkOnly(_ params: JSON) throws -> Bool {
+        guard let check = params["check"] else { return false }
+        guard let check = check.bool else { throw HelperError("check needs true or false") }
+        return check
     }
 
     private static func eventRecurrence(_ json: JSON) throws -> EventRecurrence {

@@ -239,3 +239,20 @@ Decided 2026-11-17, the same rule for deleting: "delete this and following" name
 own deletes only that occurrence and every one shown after it; nothing shown before it is deleted or changed. This
 holds on iOS, Thunderbird and Voice alike.
 
+**Amendment 2026-12-25: a write the calendar would refuse is refused before the question (voice #424, #440, in #454).**
+The user confirmed a card and only then heard that the calendar is read-only, can't send invitations, or can't make the
+change. Now the app asks the helper first, with the write's own request:
+- `calendarAdd`, `calendarEdit` and `calendarDelete` take `check: true`: the helper runs every check of the write, up to
+  where writing would begin, and answers `{}` or the refusal the write would get. It writes nothing. A `check` that isn't
+  true or false is refused, never taken for the write.
+- `confirmation` makes that call (`EventEditor.checkAdd`, `checkEdit`, `checkDelete`) with the arguments the write will
+  get, and asks the user only when it isn't refused. The write keeps its checks: the calendar can change while the
+  question is open.
+- A new event's calendar is checked before it is looked up in `calendars`, which lists only those that can be written to:
+  a read-only one named by its id is said to be read-only, not to be unknown.
+- No rule is written twice, and a check added to a write comes before the question by itself. A list of refusals sent
+  with each event was considered and not chosen: it repeats every rule in a second place, and can't cover a refusal that
+  depends on the change (a split past an occurrence changed on its own, an occurrence to delete that isn't there).
+- Still refused after the question: an invitation EventKit turns down while the event is being filled, which is known
+  only by doing it, and whatever changed or failed since the check.
+- Windows has no editor, so its adds aren't checked.

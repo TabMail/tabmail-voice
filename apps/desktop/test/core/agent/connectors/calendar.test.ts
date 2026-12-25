@@ -418,6 +418,27 @@ class FakeEditor implements EventEditor {
   saved: CalendarEvent | null = null;
   /** What the next read throws, once: a helper that exited, a request that timed out. */
   failNext: Error | null = null;
+  /** The arguments of each check, in order, and what the store refuses a check or a write with. */
+  readonly checks: unknown[][] = [];
+  refusesCheck: EventStoreError | null = null;
+  refusesWrite: EventStoreError | null = null;
+
+  private async check(...asked: unknown[]): Promise<void> {
+    this.checks.push(asked);
+    if (this.refusesCheck) throw this.refusesCheck;
+  }
+
+  checkAdd(event: CalendarEvent): Promise<void> {
+    return this.check(event);
+  }
+
+  checkEdit(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Promise<void> {
+    return this.check({ id, occurrence, scope, changes });
+  }
+
+  checkDelete(id: string): Promise<void> {
+    return this.check(id);
+  }
 
   private failOnce(): void {
     const failure = this.failNext;
@@ -443,12 +464,14 @@ class FakeEditor implements EventEditor {
   }
 
   async edit(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Promise<CalendarEvent> {
+    if (this.refusesWrite) throw this.refusesWrite;
     this.edits.push({ id, occurrence, scope, changes });
     // The event saved, not a read: what the app reads is counted in `reads`.
     return this.saved ?? this.find(id, occurrence);
   }
 
   async delete(id: string): Promise<void> {
+    if (this.refusesWrite) throw this.refusesWrite;
     this.deleted.push(id);
   }
 }
@@ -1421,6 +1444,94 @@ describe("a write is never made unasked", () => {
     expect(editor.reads).toHaveLength(reads);
     await expect(tool.run(args, live, toolSettings)).rejects.toThrow("needs a new confirmation");
     expect(written()).toHaveLength(1);
+  });
+});
+
+/** The user is never asked to confirm what the calendar would refuse: the store is asked first, with
+ * what the write will send, and its refusal is what the model reads (voice #424, #440). */
+describe("a refused write is never asked about", () => {
+  type Write = { tool: CalendarEventCreateTool | CalendarEventEditTool | CalendarEventDeleteTool; args: Record<string, unknown>; written: () => unknown[] };
+  const writes: Record<"create" | "edit" | "delete", (editor: FakeEditor, store: FakeEventStore) => Write> = {
+    create: (_editor, store) => ({
+      tool: new CalendarEventCreateTool(store),
+      args: { title: "Planning", start_iso: iso(at(10)), calendar_id: "calendar-work", attendees: [{ email: "sam@example.com" }], recurrence: { freq: "DAILY", count: 3 } },
+      written: () => store.added,
+    }),
+    edit: (editor) => ({
+      tool: new CalendarEventEditTool(editor),
+      args: { event_id: "series-1", recurrence_id: iso(at(9)), edit_scope: "this_and_following", title: "Sync", add_attendees: [{ email: "sam@example.com" }] },
+      written: () => editor.edits,
+    }),
+    delete: (editor) => ({ tool: new CalendarEventDeleteTool(editor), args: { event_id: "series-1" }, written: () => editor.deleted }),
+  };
+  function made(name: keyof typeof writes): Write & { editor: FakeEditor; store: FakeEventStore } {
+    const editor = new FakeEditor();
+    editor.byID.set("series-1", standup());
+    const store = editableStore(editor);
+    return { ...writes[name](editor, store), editor, store };
+  }
+
+  test.each([
+    ["create", "calendarReadOnly"],
+    ["create", "noSuchCalendar"],
+    ["create", "noDefaultCalendar"],
+    ["create", "calendarNoInvitations"],
+    ["create", "calendarNoAccess"],
+    ["edit", "calendarReadOnly"],
+    ["edit", "calendarNoInvitations"],
+    ["edit", "unsupportedRecurrence"],
+    ["edit", "noSuchEvent"],
+    ["delete", "calendarReadOnly"],
+    ["delete", "unsupportedRecurrence"],
+  ] as const)("%s refused as %s shows no card and writes nothing", async (name, kind) => {
+    const { tool, args, written, editor } = made(name);
+    editor.refusesCheck = new EventStoreError(kind);
+
+    await expect(tool.confirmation(args, live, toolSettings)).rejects.toThrow(new EventStoreError(kind));
+
+    expect(editor.checks).toHaveLength(1);
+    // An edit or a deletion never asked about has nothing to run, whatever calls it.
+    if (name !== "create") await expect(tool.run(args, live, toolSettings)).rejects.toThrow("needs a new confirmation");
+    expect(written()).toEqual([]);
+  });
+
+  /** The calendars listed are those that can be written to, so a read-only one is not among them: it
+   * is said to be read-only, never not to exist. */
+  test("a read-only calendar named for a new event is refused as read-only", async () => {
+    const { tool, args, editor } = made("create");
+    editor.calendarList = [];
+    editor.refusesCheck = new EventStoreError("calendarReadOnly");
+    await expect(tool.confirmation(args, live, toolSettings)).rejects.toThrow("read-only");
+  });
+
+  test.each(["create", "edit", "delete"] as const)("%s is checked as it is then written", async (name) => {
+    const { tool, args, written, editor } = made(name);
+    await tool.confirmation(args, live, toolSettings);
+    expect(editor.checks).toHaveLength(1);
+    expect(written()).toEqual([]);
+
+    await tool.run(args, live, toolSettings);
+
+    expect(written()).toHaveLength(1);
+    expect(editor.checks).toEqual([[written()[0]]]);
+  });
+
+  /** An event with nothing but the base fields can still have no calendar to go in. */
+  test("an event for the default calendar is checked too", async () => {
+    const { tool, editor } = made("create");
+    editor.refusesCheck = new EventStoreError("noDefaultCalendar");
+    await expect(tool.confirmation({ title: "Planning", start_iso: iso(at(10)) }, live, toolSettings)).rejects.toThrow(new EventStoreError("noDefaultCalendar"));
+  });
+
+  /** The calendar can change while the card is open: the write's own refusal is still what the model reads. */
+  test.each(["create", "edit", "delete"] as const)("%s refused after the card says why", async (name) => {
+    const { tool, args, written, editor, store } = made(name);
+    await tool.confirmation(args, live, toolSettings);
+    const refusal = new EventStoreError("calendarReadOnly");
+    editor.refusesWrite = refusal;
+    store.failure = refusal;
+    await expect(tool.run(args, live, toolSettings)).rejects.toBe(refusal);
+    expect(written()).toEqual([]);
   });
 });
 

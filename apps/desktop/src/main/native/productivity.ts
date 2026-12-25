@@ -154,6 +154,44 @@ async function eventRequest(runner: ProductivityRunner, method: string, params: 
   return result;
 }
 
+/** `event` as `calendarAdd` takes it, to add it or to ask whether it could be. */
+function addParams(event: CalendarEvent): Record<string, unknown> {
+  return { ...plainEvent(event),
+    calendarId: event.calendarId ?? null,
+    availability: event.availability ?? "busy",
+    recurrence: event.recurrence ? recurrenceJSON(event.recurrence) : null,
+    attendees: (event.attendees ?? []).map(({ email, name }) => ({ email, name })),
+  };
+}
+/** The fields of `event` every helper adds; throws for one no helper takes. */
+function plainEvent(event: CalendarEvent): Record<string, unknown> {
+  const draft = { ...event, start: event.start.getTime(), end: event.end.getTime() };
+  eventRow(draft);
+  const { title, start, end, isAllDay, location, notes } = draft;
+  return { title, start, end, isAllDay, location, notes };
+}
+/** A change as `calendarEdit` takes it, to make it or to ask whether it could be. */
+function editParams(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Record<string, unknown> {
+  const params: Record<string, unknown> = {
+    id,
+    occurrence: occurrence?.getTime() ?? null,
+    scope,
+    title: changes.title,
+    start: changes.start?.getTime(),
+    end: changes.end?.getTime(),
+    isAllDay: changes.isAllDay,
+    location: changes.location,
+    notes: changes.notes,
+    availability: changes.availability,
+    invite: changes.invite.map(({ email, name }) => ({ email, name })),
+    uninvite: changes.uninvite,
+    exclude: changes.exclude.map((date) => date.getTime()),
+  };
+  // Absent leaves the repeating as it is; null ends it.
+  if (changes.recurrence !== undefined) params.recurrence = changes.recurrence === null ? null : recurrenceJSON(changes.recurrence);
+  return params;
+}
+
 /** Single events read, changed and deleted through Evolution Data Server in the Linux helper
  * (ADR-DESK-060's Linux amendment); the calendar's server invites people and tells them of a
  * change or a cancellation. */
@@ -166,27 +204,19 @@ class NativeEventEditor implements EventEditor {
     return providerRows(await eventRequest(this.runner, "calendars", {}), calendarRow);
   }
   async edit(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Promise<CalendarEvent> {
-    const params: Record<string, unknown> = {
-      id,
-      occurrence: occurrence?.getTime() ?? null,
-      scope,
-      title: changes.title,
-      start: changes.start?.getTime(),
-      end: changes.end?.getTime(),
-      isAllDay: changes.isAllDay,
-      location: changes.location,
-      notes: changes.notes,
-      availability: changes.availability,
-      invite: changes.invite.map(({ email, name }) => ({ email, name })),
-      uninvite: changes.uninvite,
-      exclude: changes.exclude.map((date) => date.getTime()),
-    };
-    // Absent leaves the repeating as it is; null ends it.
-    if (changes.recurrence !== undefined) params.recurrence = changes.recurrence === null ? null : recurrenceJSON(changes.recurrence);
-    return editableEventRow(await eventRequest(this.runner, "calendarEdit", params));
+    return editableEventRow(await eventRequest(this.runner, "calendarEdit", editParams(id, occurrence, scope, changes)));
   }
   async delete(id: string): Promise<void> {
     await eventRequest(this.runner, "calendarDelete", { id });
+  }
+  async checkAdd(event: CalendarEvent): Promise<void> {
+    await eventRequest(this.runner, "calendarAdd", { ...addParams(event), check: true });
+  }
+  async checkEdit(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Promise<void> {
+    await eventRequest(this.runner, "calendarEdit", { ...editParams(id, occurrence, scope, changes), check: true });
+  }
+  async checkDelete(id: string): Promise<void> {
+    await eventRequest(this.runner, "calendarDelete", { id, check: true });
   }
 }
 function providerRows<T>(value: unknown, convert: (row: unknown) => T): T[] {
@@ -211,17 +241,8 @@ export class NativeEventStore implements EventStore {
     return rows.sort((a, b) => a.start.getTime() - b.start.getTime());
   }
   async addEvent(event: CalendarEvent): Promise<CalendarEvent> {
-    const draft = { ...event, start: event.start.getTime(), end: event.end.getTime() };
-    eventRow(draft);
-    const { title, start, end, isAllDay, location, notes } = draft;
-    if (!this.editor) return eventRow(await this.runner("calendarAdd", { title, start, end, isAllDay, location, notes }));
-    return editableEventRow(await eventRequest(this.runner, "calendarAdd", {
-      title, start, end, isAllDay, location, notes,
-      calendarId: event.calendarId ?? null,
-      availability: event.availability ?? "busy",
-      recurrence: event.recurrence ? recurrenceJSON(event.recurrence) : null,
-      attendees: (event.attendees ?? []).map(({ email, name }) => ({ email, name })),
-    }));
+    if (!this.editor) return eventRow(await this.runner("calendarAdd", plainEvent(event)));
+    return editableEventRow(await eventRequest(this.runner, "calendarAdd", addParams(event)));
   }
   async openReminders(dueBefore: Date | null): Promise<ReminderItem[]> {
     const before = dueBefore === null ? null : providerDate(dueBefore.getTime()).getTime();

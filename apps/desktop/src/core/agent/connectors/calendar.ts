@@ -114,6 +114,12 @@ export interface EventEditor {
   edit(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Promise<CalendarEvent>;
   /** Deletes the event `id` names: every occurrence of a repeating one. */
   delete(id: string): Promise<void>;
+  /** Whether the store would take this add, edit or delete, as it is asked before the user is: each
+   * goes through the write's own checks with the write's own arguments, throws what the write would
+   * be refused with, and writes nothing. */
+  checkAdd(event: CalendarEvent): Promise<void>;
+  checkEdit(id: string, occurrence: Date | null, scope: EventScope, changes: EventChanges): Promise<void>;
+  checkDelete(id: string): Promise<void>;
 }
 
 /** An open reminder, as the reminders tools read and create them. */
@@ -498,10 +504,14 @@ export class CalendarEventCreateTool implements ConnectorTool {
     this.writeDestination = store.calendarWriteDestination;
   }
 
-  /** Throws for arguments it can't add and for a calendar it can't find, so nothing is added
-   * unasked: the controller tells the model why and runs nothing. */
+  /** Throws for arguments it can't add and for an event the store would refuse, so nothing is added
+   * unasked and the user is never asked about one that can't be: the controller tells the model why
+   * and runs nothing. */
   async confirmation(args: Record<string, unknown>, _signal: AbortSignal, settings: ToolSettings): Promise<{ text: string; event: EventQuestion }> {
     const event = this.draft(args, settings);
+    // Before the calendar is looked up: `calendars` lists only those that can be written to, so a
+    // read-only one would be said not to exist.
+    await this.store.editor?.checkAdd(event);
     let calendar: EventCalendar | undefined;
     if (event.calendarId) {
       calendar = (await this.store.editor?.calendars())?.find((candidate) => candidate.id === event.calendarId);
@@ -642,11 +652,13 @@ export class CalendarEventEditTool implements ConnectorTool {
   private readonly prepared = new WeakMap<Record<string, unknown>, EditPlan>();
   constructor(private readonly editor: EventEditor) {}
 
-  /** Throws for a change it can't make or an event it can't read, so nothing is changed unasked. */
+  /** Throws for a change it can't make, an event it can't read or a change the store would refuse, so
+   * nothing is changed unasked and the user is never asked about a change that can't be made. */
   async confirmation(args: Record<string, unknown>, _signal: AbortSignal, _settings: ToolSettings): Promise<{ text: string; event: EventQuestion }> {
     const plan = await this.plan(args);
+    const { id, current, changes, scope, occurrence } = plan;
+    await this.editor.checkEdit(id, occurrence, scope, changes);
     this.prepared.set(args, plan);
-    const { current, changes, scope, occurrence } = plan;
     const lines = ["Change this event?", current.title, spokenWhen(current)];
     if (current.isDetached) lines.push("Only this occurrence: it was changed on its own");
     else if (current.recurrence && occurrence !== null && scope === "thisOnly") lines.push(`Only the occurrence on ${LocalDateTime.spoken(occurrence, false)}`);
@@ -894,12 +906,14 @@ export class CalendarEventDeleteTool implements ConnectorTool {
   readonly connector = "calendar";
   readonly progressLabel = "Deleting the event";
 
-  private readonly prepared = new WeakMap<Record<string, unknown>, CalendarEvent>();
+  private readonly prepared = new WeakMap<Record<string, unknown>, CalendarEvent & { id: string }>();
   constructor(private readonly editor: EventEditor) {}
 
-  /** Throws for an event it can't read, so nothing is deleted unasked. */
+  /** Throws for an event it can't read or the store would refuse to delete, so nothing is deleted
+   * unasked and the user is never asked about one that can't be. */
   async confirmation(args: Record<string, unknown>): Promise<{ text: string; event: EventQuestion }> {
     const event = await this.target(args);
+    await this.editor.checkDelete(event.id);
     this.prepared.set(args, event);
     const lines = ["Delete this event?", event.title, spokenWhen(event)];
     const card: EventQuestionLine[] = [];
@@ -923,11 +937,11 @@ export class CalendarEventDeleteTool implements ConnectorTool {
     this.prepared.delete(args);
     if (event === undefined) throw new Error("This deletion needs a new confirmation.");
     if (signal.aborted) throw new CancellationError();
-    await this.editor.delete(event.id ?? "");
+    await this.editor.delete(event.id);
     return `Deleted "${event.title}"${event.recurrence && !event.isDetached ? ", every occurrence" : ""}.`;
   }
 
-  private async target(args: Record<string, unknown>): Promise<CalendarEvent> {
+  private async target(args: Record<string, unknown>): Promise<CalendarEvent & { id: string }> {
     const id = Arguments.text(args, "event_id");
     if (id === null) throw ToolArgumentError.missing("event_id");
     return { ...(await this.editor.event(id, null)), id };

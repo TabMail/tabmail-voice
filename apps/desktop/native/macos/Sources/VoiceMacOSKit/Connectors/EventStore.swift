@@ -322,9 +322,11 @@ final class EventKitStore {
         }
     }
 
-    /// Adds `event` to the calendar its `calendarId` names, or the default one, inviting its
-    /// `attendees`, and returns it as saved.
-    func add(_ event: CalendarEvent) async throws -> CalendarEvent {
+    /// Whether `add` would take `event`: throws what it would be refused with, and writes nothing.
+    func checkAdd(_ event: CalendarEvent) async throws { _ = try await calendarForAdding(event) }
+
+    /// Every check of `add`, before anything is made: the calendar `event` goes in.
+    private func calendarForAdding(_ event: CalendarEvent) async throws -> EKCalendar {
         try await requireAccess(to: .event)
         let calendar: EKCalendar
         if let id = event.calendarId {
@@ -334,6 +336,13 @@ final class EventKitStore {
             calendar = fallback
         }
         if !event.attendees.isEmpty { try requireInvitations(in: calendar) }
+        return calendar
+    }
+
+    /// Adds `event` to the calendar its `calendarId` names, or the default one, inviting its
+    /// `attendees`, and returns it as saved.
+    func add(_ event: CalendarEvent) async throws -> CalendarEvent {
+        let calendar = try await calendarForAdding(event)
         let saved = EKEvent(eventStore: store)
         saved.calendar = calendar
         Self.fill(saved, from: event)
@@ -344,12 +353,13 @@ final class EventKitStore {
         return Self.calendarEvent(saved)
     }
 
-    /// Changes the event `id` names (the occurrence at `occurrence` of a repeating one) as `changes`
-    /// says, over the occurrences `scope` covers, and returns it as saved. Its `start` and `end` are
-    /// the named occurrence's, saved as they are: for the whole series, every occurrence moves by as
-    /// many days, to the same time of day, and keeps the length confirmed. The occurrences `changes.exclude` names are deleted first, at the times the
-    /// user read them, once everything the edit needs has been checked.
-    func edit(id: String, occurrence: Date?, scope: EventScope, changes: EventChanges) async throws -> CalendarEvent {
+    /// Whether `edit` would make `changes`: throws what they would be refused with, and writes nothing.
+    func checkEdit(id: String, occurrence: Date?, changes: EventChanges) async throws {
+        _ = try await occurrencesToDelete(id: id, occurrence: occurrence, changes: changes)
+    }
+
+    /// Every check of `edit`, before anything is written: the occurrences `changes.exclude` names.
+    private func occurrencesToDelete(id: String, occurrence: Date?, changes: EventChanges) async throws -> [EKEvent] {
         try await requireAccess(to: .event)
         let named = try find(id: id, occurrence: occurrence)
         try requireEditable(named)
@@ -357,11 +367,20 @@ final class EventKitStore {
         if !changes.uninvite.isEmpty && !Invitations.available { throw Failure.invitationsUnavailable.helperError }
         // Each still an occurrence of this series, all found before any is deleted: a refusal deletes
         // none, and an occurrence named before the event stopped repeating deletes nothing.
-        let excluded = try changes.exclude.map { start in
+        return try changes.exclude.map { start in
             let found = try find(id: id, occurrence: start)
             guard found.hasRecurrenceRules else { throw Failure.noSuchEvent.helperError }
             return found
         }
+    }
+
+    /// Changes the event `id` names (the occurrence at `occurrence` of a repeating one) as `changes`
+    /// says, over the occurrences `scope` covers, and returns it as saved. Its `start` and `end` are
+    /// the named occurrence's, saved as they are: for the whole series, every occurrence moves by as
+    /// many days, to the same time of day, and keeps the length confirmed. The occurrences `changes.exclude` names are deleted first, at the times the
+    /// user read them, once everything the edit needs has been checked.
+    func edit(id: String, occurrence: Date?, scope: EventScope, changes: EventChanges) async throws -> CalendarEvent {
+        let excluded = try await occurrencesToDelete(id: id, occurrence: occurrence, changes: changes)
         // Each committed as it goes, never left for a later save to commit.
         for occurrence in excluded { try store.remove(occurrence, span: .thisEvent, commit: true) }
         // Found again: the deletions changed the series.
@@ -422,10 +441,20 @@ final class EventKitStore {
     /// its attendees the cancellation. An occurrence changed on its own has an id of its own, and is
     /// deleted alone: with every following one, the rest of its series would go too.
     func delete(id: String) async throws {
+        let event = try await eventToDelete(id: id)
+        try store.remove(event, span: event.isDetached ? .thisEvent : .futureEvents, commit: true)
+    }
+
+    /// Whether `delete` would delete the event `id` names: throws what it would be refused with, and
+    /// writes nothing.
+    func checkDelete(id: String) async throws { _ = try await eventToDelete(id: id) }
+
+    /// Every check of `delete`, before anything is written: the event `id` names.
+    private func eventToDelete(id: String) async throws -> EKEvent {
         try await requireAccess(to: .event)
         let event = try find(id: id, occurrence: nil)
         guard event.calendar?.allowsContentModifications == true else { throw Failure.calendarReadOnly.helperError }
-        try store.remove(event, span: event.isDetached ? .thisEvent : .futureEvents, commit: true)
+        return event
     }
 
     /// `date` moved by as many calendar days as `from` is from `to`, to `to`'s time of day: across a
