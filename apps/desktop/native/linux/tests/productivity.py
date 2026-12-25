@@ -361,6 +361,10 @@ third = call('calendarEdit', {'id':series['id'], 'occurrence':week(2), 'scope':'
     'start':week(2)+3600000, 'end':week(2)+7200000, **unchanged})
 assert third['isDetached'] and third['id'] != series['id'] and third['id'].startswith(series['id'] + '|'), third
 assert third['occurrence'] == week(2) and third['start'] == week(2)+3600000 and third['recurrence'] == rule(count=30)
+# Stored as one occurrence, without the rule: with it, another app would repeat it as a series of its own.
+_, third_uid, third_rid = third['id'].split('|')
+third_stored = calendar_client.get_object_sync(third_uid, third_rid, None)[1].as_ical_string()
+assert 'RECURRENCE-ID' in third_stored and 'RRULE' not in third_stored, third_stored
 assert [row['start'] for row in rows('Weekly sync')] == [week(k) for k in range(30) if k != 2]
 assert call('calendarEvent', {'id':series['id'], 'occurrence':week(2)})['id'] == third['id']
 assert call('calendarEdit', {'id':third['id'], 'occurrence':None, 'scope':'thisOnly', 'location':'Room 4', **unchanged})['location'] == 'Room 4'

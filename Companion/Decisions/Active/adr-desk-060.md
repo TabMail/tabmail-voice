@@ -37,8 +37,7 @@ itself invites with, which EventKit keeps to itself. The owner chose the last, c
   count would repeat for ever),
   `isDetached` and `isInvitation` (attendees, and an organizer who isn't the user). People are removed
   by their addresses only, those the user confirmed: a "remove everyone" would take in someone added
-  while the user is asked. `calendarEdit`'s
-  `recurrence` absent keeps the rule and null clears it. Calendars come with whether each is the
+  while the user is asked. Calendars come with whether each is the
   default, and only those whose events can change.
 - **Finding an occurrence.** `event(withIdentifier:)` returns a series' first occurrence, so an
   occurrence of a repeating event is found by its id and `occurrence` among the events of its calendar
@@ -58,10 +57,9 @@ itself invites with, which EventKit keeps to itself. The owner chose the last, c
   off, or an all-day series on the day before. The occurrence named itself takes the start and end
   confirmed as they are (rebuilt from a time of day, one in the hour a fall-back change repeats would
   be the earlier of its two), and a timed series moved from a later occurrence keeps the length
-  confirmed, an all-day one its days (2026-10-18). A series whose rule names its days (`BYDAY`,
-  `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`) moved to another day is refused unless
-  the edit gives the rule it moves to, which the user then confirms: the start would no longer be one
-  of the rule's days, which RFC 5545 leaves undefined. The day is counted in the event's own zone
+  confirmed, an all-day one its days (2026-10-18). A series moved to another day is
+  refused: where its rule names its days (`BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`, `BYWEEKNO`,
+  `BYYEARDAY`) the start would no longer be one of them, which RFC 5545 leaves undefined. The day is counted in the event's own zone
   (the helper sends `timeZone`, null for a floating event, counted in the Mac's), where EventKit counts
   the rule's days and the helper moves the series: a move within the Mac's day can cross one there. A detached occurrence carries its series' rule
   in EventKit, yet is changed alone, by its id with or without `recurrence_id`: the app sends it as

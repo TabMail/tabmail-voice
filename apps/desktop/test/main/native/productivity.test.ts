@@ -177,6 +177,11 @@ describe("Native event editor boundary (Linux)", () => {
       title: "Sync", start, end: start + 3_600_000, isAllDay: false, location: null, notes: null, calendarId: "system-calendar", availability: "free",
       recurrence: { ...weekly, count: null, until: until.getTime() }, attendees: [{ email: "someone@example.com", name: "Someone" }],
     });
+    // A counted rule goes with its count and no last day, one without an end with neither.
+    for (const count of [6, null]) {
+      await new NativeEventStore(run, undefined, true).addEvent({ ...converted, recurrence: { ...weekly, count, until: null } });
+      expect(run.mock.lastCall?.[1]).toMatchObject({ recurrence: { ...weekly, count, until: null } });
+    }
     const plain = vi.fn().mockResolvedValue({ title: "Sync", calendar: "Personal", start, end: start, isAllDay: false, location: null, notes: null });
     await new NativeEventStore(plain).addEvent({ ...converted, end: new Date(start) });
     expect(plain).toHaveBeenCalledWith("calendarAdd", { title: "Sync", start, end: start, isAllDay: false, location: null, notes: null });

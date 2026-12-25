@@ -261,6 +261,9 @@ describe("helper wire contract", () => {
     ]);
     expect(await store.addEvent(event)).toEqual(read);
     expect(await store.addEvent({ ...event, calendarId: "calendar-1", availability: "free", recurrence, attendees: [{ email: "sam@example.com", name: null, status: "pending" }] })).toEqual(read);
+    // A counted rule goes with its count and no last day: never a number read as one.
+    await store.addEvent({ ...event, recurrence: { ...recurrence, count: 4, until: null } });
+    await store.addEvent({ ...event, recurrence: { ...recurrence, until: null } });
     expect(await editor.event("event-1", start)).toEqual(read);
     expect(await editor.event("event-1", null)).toEqual(read);
     expect(await editor.calendars()).toEqual(calendars);
@@ -290,6 +293,8 @@ describe("helper wire contract", () => {
       { method: "calendarEvents", params: { start: start.getTime(), end: end.getTime() }, timeout },
       { method: "calendarAdd", params: { ...added, calendarId: null, availability: "busy", recurrence: null, attendees: [] }, timeout },
       { method: "calendarAdd", params: { ...added, calendarId: "calendar-1", availability: "free", recurrence: helperRecurrence, attendees: [{ email: "sam@example.com", name: null }] }, timeout },
+      { method: "calendarAdd", params: { ...added, calendarId: null, availability: "busy", recurrence: { ...helperRecurrence, count: 4, until: null }, attendees: [] }, timeout },
+      { method: "calendarAdd", params: { ...added, calendarId: null, availability: "busy", recurrence: { ...helperRecurrence, until: null }, attendees: [] }, timeout },
       { method: "calendarEvent", params: { id: "event-1", occurrence: start.getTime() }, timeout },
       { method: "calendarEvent", params: { id: "event-1", occurrence: null }, timeout },
       { method: "calendars", params: {}, timeout },
