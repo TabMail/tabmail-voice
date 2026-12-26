@@ -46,14 +46,12 @@ try {
     assert.ok(!reply.error, `readScreen: ${reply.error?.message}`);
     return reply.result?.renderedText ?? "";
   };
-  const parts = (text) => ({ focus: text.includes("Synthetic focus"), start: text.includes("Synthetic visible start"), filler: text.includes("Synthetic filler words"), tail: text.includes("Synthetic hidden tail") });
+  const parts = (text) => ({ focus: text.includes("Synthetic focus"), start: text.includes("Synthetic visible start"), filler: text.includes("Synthetic filler words"), neighbor: text.includes("Synthetic hidden neighbor"), tail: text.includes("Synthetic hidden tail") });
   const shown = parts(await read({}));
   const whole = parts(await read({ wholeWindow: true }));
   process.stdout.write(`${JSON.stringify({ shown, whole })}\n`);
-  // What the window shows never takes the tail scrolled out of view. (It leaves this AppKit field
-  // out altogether: its part-in-view read fails here, as on main before the two scopes, #266.)
-  assert.ok(shown.focus && !shown.tail, "what the window shows takes nothing scrolled out of view");
-  assert.deepEqual(whole, { focus: true, start: true, filler: true, tail: true }, "the whole window takes the long field whole");
+  assert.deepEqual(shown, { focus: true, start: true, filler: true, neighbor: false, tail: false }, "what the window shows takes the part in view and nothing scrolled out of it");
+  assert.deepEqual(whole, { focus: true, start: true, filler: true, neighbor: true, tail: true }, "the whole window takes the long field whole");
   process.stdout.write("macOS AppKit field scopes passed\n");
 } catch (error) {
   process.stderr.write(`${error.stack}\n${readerErrors.slice(-2000)}\n`);

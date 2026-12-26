@@ -905,6 +905,47 @@ fn a_private_key_cut_by_a_window_loses_all_of_its_body_in_the_window() {
     }
 }
 
+/// The computing time this thread has had, in the system's own unit (nanoseconds; processor cycles on
+/// Windows, whose times come in steps of a sixty-fourth of a second): only for comparing two spans. The
+/// clock also counts the time a busy machine gives to other programs.
+fn thread_computing() -> u64 {
+    #[cfg(unix)]
+    {
+        #[repr(C)]
+        struct Timespec {
+            seconds: std::ffi::c_long,
+            nanoseconds: std::ffi::c_long,
+        }
+        unsafe extern "C" {
+            fn clock_gettime(clock: std::ffi::c_int, time: *mut Timespec) -> std::ffi::c_int;
+        }
+        // CLOCK_THREAD_CPUTIME_ID, from each system's <time.h>.
+        const THREAD_CLOCK: std::ffi::c_int = if cfg!(target_os = "macos") { 16 } else { 3 };
+        let mut time = Timespec {
+            seconds: 0,
+            nanoseconds: 0,
+        };
+        // SAFETY: `time` is a valid timespec for the call to fill.
+        assert_eq!(unsafe { clock_gettime(THREAD_CLOCK, &mut time) }, 0);
+        time.seconds as u64 * 1_000_000_000 + time.nanoseconds as u64
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn QueryThreadCycleTime(thread: *mut std::ffi::c_void, cycles: *mut u64) -> i32;
+        }
+        let mut cycles = 0;
+        // SAFETY: the pseudo handle needs no closing, and `cycles` is valid for the call to fill.
+        assert_ne!(
+            unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) },
+            0
+        );
+        cycles
+    }
+}
+
 /// Many secrets, one line break joined (a break the core put back in the caret's text, #365): the
 /// added reading maps each of its finds against only the runs it overlaps, so it costs about what
 /// the reading as laid out costs, not that times the number of runs. Every value stays redacted.
@@ -915,30 +956,29 @@ fn a_joined_break_among_many_secrets_costs_about_one_more_reading() {
     let joined = [line.len() - 1];
     // Compile before timing.
     taken("").unwrap();
-    // The quickest of a few readings of each: one slow reading under a busy machine is not the
-    // cost being measured.
+    // The least of a few readings of each: one slow reading is not the cost being measured.
     const READINGS: usize = 3;
-    let quickest = |read: &dyn Fn()| {
+    let least = |read: &dyn Fn()| {
         (0..READINGS)
             .map(|_| {
-                let start = Instant::now();
+                let start = thread_computing();
                 read();
-                start.elapsed()
+                thread_computing() - start
             })
             .min()
             .unwrap()
     };
     let laid_out = taken_with_edges(&text, &[]).unwrap();
     let across = taken_across_breaks(&text, &[], &joined).unwrap();
-    let once = quickest(&|| {
+    let once = least(&|| {
         taken_with_edges(&text, &[]).unwrap();
     });
-    let twice = quickest(&|| {
+    let twice = least(&|| {
         taken_across_breaks(&text, &[], &joined).unwrap();
     });
     assert!(
         twice < once * 4,
-        "across one break {twice:?}, as laid out {once:?}"
+        "across one break {twice}, as laid out {once}"
     );
     for run in &laid_out {
         assert!(

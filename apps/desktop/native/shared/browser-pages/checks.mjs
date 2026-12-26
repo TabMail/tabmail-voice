@@ -12,7 +12,7 @@ export const anchorTolerance = { between: 3, onScreen: 24 };
 /** How much taller or shorter than the page's caret its anchor may be. */
 export const anchorHeightRatio = { min: 0.5, max: 2 };
 
-/** Reads known to fail where a recorded issue is open, by system, then "browser page case read" (as
+/** Reads known to fail for a recorded issue, by system, then "browser page case read" (as
  * `"firefox codemirror long-empty-line readScreen"`), to the issue's number. The change fixing one removes
  * it here: a read listed here that passes fails the run until it is. A system with none (Windows) is not
  * listed. A page that fails as a whole is never recorded: whatever stopped it (a page not loaded, not in
@@ -26,10 +26,11 @@ export const knownFailures = {
     "chrome compose long-empty-line focusedFieldValue": 390,
     "chrome compose long-mid-line focusedFieldValue": 390,
   },
-  // macOS on a Mac mini (ARM64), Chrome read in the background by the debug helpers (2026-12-17). #525: the
-  // field read drops an empty line.
+  // macOS on a Mac mini (ARM64), Chrome read in the background by the debug helpers (2026-12-17). Both issues
+  // are closed without a change to the read, so these stay.
+  // #525: the field read drops an empty line. No known effect is left: the word learner allows for it (#536).
   // #526: the anchor on CodeMirror's empty line, the page's first case, is a few points left of the caret, so
-  // every other case's anchor is off from it.
+  // every other case's anchor is off from it. Display only: the pill sits a few points off the caret there.
   darwin: {
     "chrome codemirror empty-line focusedFieldValue": 525,
     "chrome codemirror long-empty-line focusedFieldValue": 525,

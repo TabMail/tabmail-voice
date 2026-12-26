@@ -651,12 +651,13 @@ vi.mock("../../src/main/overlayWindow.js", async (importOriginal) => ({
 }));
 vi.mock("../../src/main/tray.js", () => ({
   TrayMenu: class {
-    constructor(_resources: string, state: () => { update: unknown; fileProblems?: unknown }, actions: NonNullable<typeof app.trayActions>) {
+    constructor(_resources: string, state: () => { update: unknown; fileProblems?: unknown }, private readonly actions: NonNullable<typeof app.trayActions>) {
       app.trayActions = actions;
       app.trayState = state;
     }
     update() {
-      app.trayUpdates += 1;
+      // This launch's only: the app of the test before may still get a late answer.
+      if (app.trayActions === this.actions) app.trayUpdates += 1;
     }
   },
 }));
@@ -726,6 +727,12 @@ async function launch(platform: NodeJS.Platform, linuxExecutable = "/opt/TabMail
   vi.resetModules();
   await import("../../src/main/index.js");
   await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Waits for the tray update a launch ends in, once a helper has told the user's name: updates counted after it
+ * are the test's own. */
+async function launchUpdatedTray(): Promise<void> {
+  expect(await eventually(() => app.trayUpdates === 1)).toBe(true);
 }
 
 /** Signing in through the browser (ADR-DESK-070) as the website would: Sign In with TabMail, then the browser's
@@ -3870,6 +3877,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     await launch("darwin");
     const settingsState = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
     const unsaved = { error: "This couldn't be saved, so nothing changed. Check the disk and try again." };
+    await launchUpdatedTray();
     const pushes = app.trayUpdates;
     app.savesFail = true;
     expect(await send({ type: "setOptsOutOfAI", value: true })).toEqual(unsaved);
@@ -3991,6 +3999,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     app.dialogResponse = 2;
     await launch("darwin");
     expect(await eventually(() => app.dialogs.length === 1)).toBe(true);
+    await launchUpdatedTray();
     // Changes this session made, held until quit only.
     await send({ type: "setReadsScreen", value: false });
     const state = () => app.handlers.get(channels.getState)?.({}, "settings") as SettingsState;
@@ -4059,6 +4068,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     app.dialogResponse = 2;
     await launch("darwin");
     expect(await eventually(() => app.dialogs.length === 1)).toBe(true);
+    await launchUpdatedTray();
 
     const trayUpdates = app.trayUpdates;
     const pushed: unknown[] = [];
@@ -4084,6 +4094,7 @@ test("the real capture pipeline reads the delayed captured identity in both scop
     app.moveAsideFails = true;
     await launch("darwin");
     expect(await eventually(() => app.dialogs.length === 1)).toBe(true);
+    await launchUpdatedTray();
 
     const trayUpdates = app.trayUpdates;
     app.dialogResponses = [1, 0];

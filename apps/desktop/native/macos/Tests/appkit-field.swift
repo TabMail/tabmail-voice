@@ -3,9 +3,11 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // A window for `appkit-field.mjs`: a one-line field in focus over a long text view out of focus,
-// its start in view and its tail scrolled out of it. AppKit's text view gives its whole text to
+// its start in view, and a line near it and its tail scrolled out of it. AppKit's text view gives its whole text to
 // Accessibility (Chromium caps a field's at 10,000 characters, below the length where the two
-// scopes differ). Prints "ready" once in front; ends when its stdin closes.
+// scopes differ). Its lines are sentences: a field read in part is kept up to its last sentence end
+// (`source_window.rs`), so a text without one gives nothing. Prints "ready" once in front; ends when
+// its stdin closes.
 import AppKit
 
 let app = NSApplication.shared
@@ -18,7 +20,8 @@ focus.frame = NSRect(x: 20, y: 260, width: 560, height: 24)
 let scroll = NSTextView.scrollableTextView()
 scroll.frame = NSRect(x: 20, y: 20, width: 560, height: 220)
 let text = scroll.documentView as! NSTextView
-text.string = "Synthetic visible start\n" + String(repeating: "Synthetic filler words\n", count: 13000) + "Synthetic hidden tail"
+let filler = "Synthetic filler words.\n"
+text.string = "Synthetic visible start.\n" + String(repeating: filler, count: 100) + "Synthetic hidden neighbor.\n" + String(repeating: filler, count: 13000) + "Synthetic hidden tail."
 text.scroll(.zero)
 content.addSubview(focus)
 content.addSubview(scroll)
