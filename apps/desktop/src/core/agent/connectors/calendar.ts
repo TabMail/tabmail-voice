@@ -6,7 +6,8 @@ import * as config from "../../config.js";
 import { LocalDateTime } from "../../util/localDateTime.js";
 import { CancellationError } from "../../util/timeout.js";
 import type { EventQuestion, EventQuestionLine } from "../chat.js";
-import { Arguments, type ConnectorServices, type ConnectorTool, defineConnector, isJSONObject, ToolArgumentError, type ToolSettings } from "./contract.js";
+import { makeRepeatRefused, type OccurrencesMeant, repeatRuleRefused, SeriesQuestion } from "./calendarSeries.js";
+import { Arguments, type ConnectorServices, type ConnectorTool, defineConnector, isJSONObject, ToolArgumentError, type ToolConversation, type ToolSettings } from "./contract.js";
 import { isAddress } from "./email.js";
 
 /** An event in the user's calendars, as the calendar tools read and create them. The fields after
@@ -347,8 +348,8 @@ function repetition(recurrence: EventRecurrence): string {
 }
 
 /** The `recurrence` argument as the backend's tool definition describes it (an RRULE's fields), or
- * null for `{}`, which ends the repeating where that is allowed. */
-function recurrenceArgument(value: unknown, start: Date | null): EventRecurrence | null {
+ * null for `{}`, which doesn't repeat. */
+function recurrenceArgument(value: unknown, start: Date): EventRecurrence | null {
   if (!isJSONObject(value)) throw new ToolArgumentError("recurrence is not an object.");
   if (Object.keys(value).length === 0) return null;
   const frequency = typeof value.freq === "string" ? value.freq.toUpperCase() : value.freq;
@@ -367,7 +368,7 @@ function recurrenceArgument(value: unknown, start: Date | null): EventRecurrence
     if (parsed === null) throw ToolArgumentError.notADate("recurrence.until");
     // A day repeats through its end.
     until = parsed.hasTime ? parsed.date : new Date(LocalDateTime.addingDays(parsed.date, 1).getTime() - 1);
-    if (start !== null && until < start) throw new ToolArgumentError("recurrence.until is before the event starts.");
+    if (until < start) throw new ToolArgumentError("recurrence.until is before the event starts.");
   }
   if (count !== null && until !== null) throw new ToolArgumentError("recurrence takes count or until, not both.");
   const recurrence: EventRecurrence = {
@@ -633,12 +634,10 @@ function describeEventInFull(event: CalendarEvent): string {
 interface EditPlan {
   id: string;
   occurrence: Date | null;
-  scope: EventScope;
+  scope: OccurrencesMeant;
   current: CalendarEvent;
   changes: EventChanges;
 }
-
-const scopes: Record<string, EventScope> = { all: "all", this_only: "thisOnly", this_and_following: "thisAndFollowing" };
 
 /** Changes an event (`calendar_event_edit`) once the user confirms what the chat window shows: the
  * change made is the one the question was made from, never planned again over the event as it is
@@ -650,36 +649,38 @@ export class CalendarEventEditTool implements ConnectorTool {
   readonly progressLabel = "Changing the event";
 
   private readonly prepared = new WeakMap<Record<string, unknown>, EditPlan>();
-  constructor(private readonly editor: EventEditor) {}
+  private readonly question: SeriesQuestion;
+  constructor(private readonly editor: EventEditor) {
+    this.question = new SeriesQuestion(editor, "change");
+  }
 
   /** Throws for a change it can't make, an event it can't read or a change the store would refuse, so
    * nothing is changed unasked and the user is never asked about a change that can't be made. */
-  async confirmation(args: Record<string, unknown>, _signal: AbortSignal, _settings: ToolSettings): Promise<{ text: string; event: EventQuestion }> {
-    const plan = await this.plan(args);
+  async confirmation(args: Record<string, unknown>, _signal: AbortSignal, { conversation }: ToolSettings): Promise<{ text: string; event: EventQuestion }> {
+    const plan = await this.plan(args, conversation);
     const { id, current, changes, scope, occurrence } = plan;
     await this.editor.checkEdit(id, occurrence, scope, changes);
     this.prepared.set(args, plan);
+    this.question.cardShown(id, conversation);
+    const others = (current.attendees ?? []).some((attendee) => attendee.email.toLowerCase() !== current.organizer?.email.toLowerCase());
+    if (changes.exclude.length > 0) return datesQuestion(current, changes.exclude, others);
     const lines = ["Change this event?", current.title, spokenWhen(current)];
     if (current.isDetached) lines.push("Only this occurrence: it was changed on its own");
-    else if (current.recurrence && occurrence !== null && scope === "thisOnly") lines.push(`Only the occurrence on ${LocalDateTime.spoken(occurrence, false)}`);
-    else if (current.recurrence && occurrence !== null && scope === "thisAndFollowing") lines.push(`The occurrence on ${LocalDateTime.spoken(occurrence, false)} and every one after it`);
-    else if (current.recurrence) lines.push("Every occurrence");
+    else if (occurrence !== null && scope === "thisOnly") lines.push(`Only the occurrence on ${LocalDateTime.spoken(occurrence, false)}`);
+    else if (current.recurrence) lines.push(everyOccurrence);
     if (changes.title !== undefined) lines.push(`New title: ${changes.title}`);
     if (changes.start !== undefined && changes.end !== undefined) {
       lines.push(`New time: ${spokenWhen({ start: changes.start, end: changes.end, isAllDay: changes.isAllDay ?? current.isAllDay })}`);
       // Calendar keeps a deleted occurrence by its old time: moved, the series has it again.
-      if (current.recurrence && scope !== "thisOnly") lines.push("Every occurrence covered moves by as much, and any deleted from the series come back.");
+      if (current.recurrence && scope !== "thisOnly") lines.push("Every occurrence moves by as much, and any deleted from the series come back.");
     }
     // Every field the event is changed with is shown: text the user never saw could carry anything.
     if (changes.location !== undefined) lines.push(changes.location === "" ? "Remove the location" : `New location: ${changes.location}`);
     if (changes.notes !== undefined) lines.push(changes.notes === "" ? "Remove the notes" : `New notes: ${changes.notes}`);
     if (changes.availability !== undefined) lines.push(`Shown as ${changes.availability}`);
-    if (changes.recurrence !== undefined) lines.push(recurrenceChange(changes.recurrence, spokenRecurrence));
-    if (changes.exclude.length > 0) lines.push(`Delete the occurrences on: ${changes.exclude.map((date) => LocalDateTime.spoken(date, !current.isAllDay)).join("; ")}`);
     lines.push(...invitationLines(changes.invite, changes.uninvite));
-    const others = (current.attendees ?? []).filter((attendee) => attendee.email.toLowerCase() !== current.organizer?.email.toLowerCase());
-    if (others.length > 0) lines.push("Its attendees are emailed the change.");
-    return { text: lines.join("\n"), event: editCard(plan, others.length > 0) };
+    if (others) lines.push(attendeesToldOfChange);
+    return { text: lines.join("\n"), event: editCard(plan, others) };
   }
 
   async run(args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
@@ -689,36 +690,39 @@ export class CalendarEventEditTool implements ConnectorTool {
     if (signal.aborted) throw new CancellationError();
     const { id, occurrence, scope, changes } = plan;
     const saved = await this.editor.edit(id, occurrence, scope, changes);
+    if (changes.exclude.length > 0) return datesDeleted(plan.current, changes.exclude);
     return `Changed "${saved.title}": ${describeWhen(saved)} (${eventIDs(saved).join(", ")}).${missingInvitees(changes.invite, saved)}${availabilityNotKept(changes.availability, saved)}`;
   }
 
-  /** The change the arguments ask for, over the event as it is when asked; throws for one it can't make. */
-  async plan(args: Record<string, unknown>): Promise<EditPlan> {
+  /** The change the arguments ask for, over the event as it is when asked; throws for one it can't make,
+   * and for one of every occurrence that the user has not been asked about in `conversation`. */
+  private async plan(args: Record<string, unknown>, conversation: ToolConversation): Promise<EditPlan> {
     const id = Arguments.text(args, "event_id");
     if (id === null) throw ToolArgumentError.missing("event_id");
-    const occurrence = Arguments.localDate(args, "recurrence_id")?.date ?? null;
-    const rawScope = args.edit_scope ?? (occurrence === null ? "all" : "this_only");
-    const named = typeof rawScope === "string" ? scopes[rawScope] : undefined;
-    if (named === undefined) throw new ToolArgumentError("edit_scope must be all, this_only or this_and_following.");
-    const current = await this.editor.event(id, occurrence);
+    let occurrence = Arguments.localDate(args, "recurrence_id")?.date ?? null;
+    let current = await this.editor.event(id, occurrence);
     // Refused before the question: the user is never asked to confirm a change that can't be made.
     if (current.isInvitation) throw new EventStoreError("notOrganizer");
-    // An occurrence changed on its own has an id of its own, which names it alone.
-    if (current.isDetached && ((args.edit_scope !== undefined && named !== "thisOnly") || (args.recurrence !== undefined && args.recurrence !== null))) {
-      throw new ToolArgumentError("This occurrence was changed on its own, so its event_id changes it alone. To change the series, use the event_id and recurrence_id of another occurrence.");
-    }
-    // Changed alone, whether or not a recurrence_id names it: Calendar saves it over every later one otherwise.
+    if (args.recurrence !== undefined && args.recurrence !== null) throw new ToolArgumentError(current.recurrence || current.isDetached ? repeatRuleRefused : makeRepeatRefused);
     const repeats = Boolean(current.recurrence) && !current.isDetached;
-    const scope = current.isDetached ? "thisOnly" : repeats ? named : "all";
-    if (repeats && scope !== "all" && occurrence === null) throw new ToolArgumentError(`edit_scope ${String(rawScope)} needs recurrence_id: the occurrence it starts from.`);
+    const exclude = excludedOccurrences(args, repeats);
+    // Dates taken out of a series name themselves: nothing to ask.
+    let scope: OccurrencesMeant = "all";
+    const [firstExcluded] = exclude;
+    if (firstExcluded) {
+      occurrence = null;
+      current = await this.editor.event(id, firstExcluded);
+    } else {
+      scope = await this.question.occurrencesMeant(args.which_ones, id, current, occurrence, conversation);
+    }
 
-    const changes: EventChanges = { invite: attendeesArgument(args, "add_attendees"), uninvite: [], exclude: [] };
+    const changes: EventChanges = { invite: attendeesArgument(args, "add_attendees"), uninvite: [], exclude };
     const title = Arguments.text(args, "title");
     if (title !== null) changes.title = title;
     const times = editedTimes(args, current);
     if (times !== null) {
       // Moving a series needs the occurrence the new times are for: every one moves by as much.
-      if (repeats && occurrence === null) throw new ToolArgumentError("A repeating event's new start_iso or end_iso needs recurrence_id: the occurrence those times are for.");
+      if (repeats && !firstExcluded && occurrence === null) throw new ToolArgumentError("A repeating event's new start_iso or end_iso needs recurrence_id: the occurrence those times are for.");
       Object.assign(changes, times);
     }
     for (const field of ["location", "notes"] as const) {
@@ -728,47 +732,26 @@ export class CalendarEventEditTool implements ConnectorTool {
     const availability = availabilityArgument(args);
     if (availability !== undefined) changes.availability = availability;
     changes.uninvite = removedAttendees(args, current);
-    if (args.recurrence !== undefined && args.recurrence !== null) {
-      if (scope === "thisOnly") throw new ToolArgumentError("One occurrence can't repeat on its own: give edit_scope all or this_and_following to change how the event repeats.");
-      // The rule is written from the occurrence named, or for the whole series from its first, which a
-      // later occurrence named doesn't give: a last day before that occurrence then shortens the series.
-      const from = scope === "all" && occurrence !== null ? null : changes.start ?? current.start;
-      const rule = recurrenceArgument(args.recurrence, from);
-      if (current.recurrence) changes.recurrence = rule;
-      // A single event that is to stay single is not changed by {}, and a rule of one occurrence is no repeat.
-      else if (rule?.count === 1) throw new ToolArgumentError("recurrence with count 1 is not a repeat: this event happens once already, so leave recurrence out.");
-      else if (rule !== null) changes.recurrence = rule;
-    }
-    // A rule that picks its days would no longer match a series moved to another day, counted where
-    // Calendar counts the rule's days: in the event's zone, which can be another than the Mac's.
+    // Counted where Calendar counts a rule's days: in the event's zone, which can be another than the
+    // Mac's; a series made all day has none.
     const zone = current.timeZone ?? undefined;
-    if (current.recurrence && scope !== "thisOnly" && changes.start !== undefined && changes.recurrence === undefined && picksDays(current.recurrence) && dayIn(changes.start, zone) !== dayIn(current.start, zone)) {
-      throw new ToolArgumentError(`This series repeats ${rrule(current.recurrence)}: to move it to another day, give recurrence with the days it moves to.`);
+    if (repeats && scope === "all" && changes.start !== undefined && dayIn(changes.start, changes.isAllDay ? undefined : zone) !== dayIn(current.start, zone)) {
+      throw new ToolArgumentError(repeatRuleRefused);
     }
-    changes.exclude = excludedOccurrences(args, repeats, occurrence);
-    // Moved, the series has its deleted occurrences again: the ones named would come straight back.
-    if (changes.exclude.length > 0 && times !== null && scope !== "thisOnly") {
-      throw new ToolArgumentError("exdates_add can't go with new times for the series, which bring deleted occurrences back: move it first, then read it and delete the occurrences at their new times.");
-    }
-    const asked = changes.title ?? changes.start ?? changes.location ?? changes.notes ?? changes.availability;
-    if (asked === undefined && changes.recurrence === undefined && changes.invite.length === 0 && changes.uninvite.length === 0 && changes.exclude.length === 0) {
-      throw new ToolArgumentError("Nothing to change: give the fields to change.");
-    }
+    const asked = (changes.title ?? changes.start ?? changes.location ?? changes.notes ?? changes.availability) !== undefined || changes.invite.length > 0 || changes.uninvite.length > 0;
+    if (asked && firstExcluded) throw new ToolArgumentError("exdates_add goes in a call of its own: nothing was changed. Call once for the dates to delete, and once for the other change.");
+    if (!asked && !firstExcluded) throw new ToolArgumentError("Nothing to change: give the fields to change.");
     return { id, occurrence, scope, current, changes };
   }
 }
 
 /** The card of an edit's question: what changes, new values in the accent and those removed struck out. */
-function editCard({ current, changes, scope, occurrence }: EditPlan, attendeesTold: boolean): EventQuestion {
-  const series = Boolean(current.recurrence) && !current.isDetached;
-  const caption =
-    current.isDetached || (series && occurrence !== null && scope === "thisOnly") ? "Change this occurrence"
-    : series && occurrence !== null && scope === "thisAndFollowing" ? "Change this and later occurrences"
-    : series ? "Change every occurrence"
-    : "Change event";
+function editCard({ current, changes, scope }: EditPlan, attendeesTold: boolean): EventQuestion {
+  const series = Boolean(current.recurrence) && scope === "all";
+  const caption = series ? "Change every occurrence, past ones too" : scope === "thisOnly" ? "Change this occurrence" : "Change event";
   const times = changes.start !== undefined && changes.end !== undefined ? { start: changes.start, end: changes.end, isAllDay: changes.isAllDay ?? current.isAllDay } : undefined;
   const lines: EventQuestionLine[] = [];
-  if (times && current.recurrence && scope !== "thisOnly") lines.push(cardLine("repeat", "Every occurrence covered moves by as much, and any deleted from the series come back.", "note"));
+  if (times && series) lines.push(cardLine("repeat", "Every occurrence moves by as much, and any deleted from the series come back.", "note"));
   for (const [field, icon, removed] of [["location", "location", "Remove the location"], ["notes", "notes", "Remove the notes"]] as const) {
     const value = changes[field];
     if (value === undefined) continue;
@@ -776,20 +759,33 @@ function editCard({ current, changes, scope, occurrence }: EditPlan, attendeesTo
     else lines.push(current[field] ? cardLine(icon, current[field], "removed") : cardLine(icon, removed, "note"));
   }
   if (changes.availability !== undefined) lines.push(cardLine("availability", `Shown as ${changes.availability}`, "added"));
-  if (changes.recurrence !== undefined) lines.push(cardLine("repeat", recurrenceChange(changes.recurrence, (rule) => capitalized(repetition(rule))), "added"));
-  lines.push(...changes.exclude.map((date) => cardLine("deleted", LocalDateTime.shortDay(date, !current.isAllDay), "removed")));
   lines.push(...peopleLines(changes.invite, changes.uninvite, "added"));
   if (changes.invite.length > 0) lines.push(cardLine("mail", "Invitations are emailed.", "note"));
   if (changes.uninvite.length > 0) lines.push(cardLine("mail", "Those removed are emailed that they are no longer invited.", "note"));
-  if (attendeesTold) lines.push(cardLine("mail", "Its attendees are emailed the change.", "note"));
+  if (attendeesTold) lines.push(cardLine("mail", attendeesToldOfChange, "note"));
   return eventCard("change", caption, current, lines, { ...(changes.title === undefined ? {} : { title: changes.title }), ...(times === undefined ? {} : { times }) });
 }
 
-/** How a series' new rule is said: stopped, ended after its first occurrence, or as `said` puts it. */
-function recurrenceChange(rule: EventRecurrence | null, said: (rule: EventRecurrence) => string): string {
-  if (rule === null) return "Stops repeating";
-  if (rule.count === 1) return "Ends after 1 occurrence: the later ones are deleted";
-  return said(rule);
+const everyOccurrence = "Every occurrence, past ones too";
+const attendeesToldOfChange = "Its attendees are emailed the change.";
+const seriesStays = "The rest of the series stays.";
+
+/** The question before `dates` are deleted from the series `current` is an occurrence of, the first
+ * one named, whose day the card's page shows. */
+function datesQuestion(current: CalendarEvent, dates: Date[], attendeesTold: boolean): { text: string; event: EventQuestion } {
+  const single = dates.length === 1;
+  const lines = [single ? "Delete this occurrence?" : "Delete these occurrences?", current.title, ...(single ? [spokenWhen(current)] : dates.map((date) => LocalDateTime.spoken(date, !current.isAllDay))), seriesStays];
+  const card = [...(single ? [] : dates.map((date) => cardLine("deleted", LocalDateTime.shortDay(date, !current.isAllDay), "removed"))), cardLine("repeat", seriesStays, "note")];
+  if (attendeesTold) {
+    lines.push(attendeesToldOfChange);
+    card.push(cardLine("mail", attendeesToldOfChange, "note"));
+  }
+  return { text: lines.join("\n"), event: eventCard("delete", single ? "Delete this occurrence" : "Delete these occurrences", current, card) };
+}
+
+/** What the model reads once `dates` are deleted from their series. */
+function datesDeleted(event: CalendarEvent, dates: Date[]): string {
+  return `Deleted from the series "${event.title}": ${dates.map((date) => LocalDateTime.describe(date, !event.isAllDay)).join("; ")}. ${seriesStays}`;
 }
 
 /** `date`'s day (2099-01-15) in the time zone `zone`, or the Mac's. */
@@ -798,11 +794,6 @@ function dayIn(date: Date, zone: string | undefined): string {
   const offset = zone === undefined ? null : /^GMT([+-]\d{2})(\d{2})$/u.exec(zone);
   const timeZone = offset ? `${offset[1]}:${offset[2]}` : zone;
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
-}
-
-/** Whether `rule` names the days it falls on (BYDAY and the like), rather than repeating its start's. */
-function picksDays(rule: EventRecurrence): boolean {
-  return [rule.days, rule.monthDays, rule.months, rule.positions, rule.yearWeeks, rule.yearDays].some((part) => part.length > 0);
 }
 
 /** The new start, end and all-day of an edit, or null when it changes none of them. A new start
@@ -884,7 +875,7 @@ function removedAttendees(args: Record<string, unknown>, current: CalendarEvent)
 }
 
 /** The occurrences `exdates_add` drops from a repeating event, by their starts. */
-function excludedOccurrences(args: Record<string, unknown>, repeats: boolean, occurrence: Date | null): Date[] {
+function excludedOccurrences(args: Record<string, unknown>, repeats: boolean): Date[] {
   const value = args.exdates_add;
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new ToolArgumentError("exdates_add is not a list.");
@@ -893,59 +884,90 @@ function excludedOccurrences(args: Record<string, unknown>, repeats: boolean, oc
   return (value as unknown[]).map((item) => {
     const parsed = typeof item === "string" ? LocalDateTime.parse(item) : null;
     if (parsed === null) throw ToolArgumentError.notADate("exdates_add");
-    if (occurrence !== null && parsed.date.getTime() === occurrence.getTime()) throw new ToolArgumentError("exdates_add has the occurrence being changed: change it, or drop it alone.");
     return parsed.date;
   });
 }
 
-/** Deletes an event (`calendar_event_delete`), every occurrence of a repeating one, once the user
- * confirms; its attendees are emailed the cancellation. One occurrence is dropped with
- * `calendar_event_edit`'s `exdates_add`, or by its own event_id when it was changed on its own. */
+/** Deletes an event (`calendar_event_delete`) once the user confirms: of a repeating one, the
+ * occurrence named, or every one after the user was asked (`SeriesQuestion`). The attendees of an event
+ * deleted whole are emailed the cancellation. */
 export class CalendarEventDeleteTool implements ConnectorTool {
   readonly name = "calendar_event_delete";
   readonly connector = "calendar";
   readonly progressLabel = "Deleting the event";
 
-  private readonly prepared = new WeakMap<Record<string, unknown>, CalendarEvent & { id: string }>();
-  constructor(private readonly editor: EventEditor) {}
+  private readonly prepared = new WeakMap<Record<string, unknown>, DeletePlan>();
+  private readonly question: SeriesQuestion;
+  constructor(private readonly editor: EventEditor) {
+    this.question = new SeriesQuestion(editor, "delete");
+  }
 
   /** Throws for an event it can't read or the store would refuse to delete, so nothing is deleted
    * unasked and the user is never asked about one that can't be. */
-  async confirmation(args: Record<string, unknown>): Promise<{ text: string; event: EventQuestion }> {
-    const event = await this.target(args);
-    await this.editor.checkDelete(event.id);
-    this.prepared.set(args, event);
+  async confirmation(args: Record<string, unknown>, _signal: AbortSignal, { conversation }: ToolSettings): Promise<{ text: string; event: EventQuestion }> {
+    const plan = await this.plan(args, conversation);
+    const { id, event, dates } = plan;
+    if (dates) await this.editor.checkEdit(id, null, "all", deletingOnly(dates));
+    else await this.editor.checkDelete(id);
+    this.prepared.set(args, plan);
+    this.question.cardShown(id, conversation);
+    const others = (event.attendees ?? []).some((attendee) => attendee.email.toLowerCase() !== event.organizer?.email.toLowerCase());
+    if (dates) return datesQuestion(event, dates, others);
     const lines = ["Delete this event?", event.title, spokenWhen(event)];
     const card: EventQuestionLine[] = [];
     const series = Boolean(event.recurrence) && !event.isDetached;
-    if (series) lines.push("Every occurrence is deleted.");
+    if (series) lines.push("Every occurrence is deleted, past ones too.");
     if (event.isDetached) lines.push("Only this occurrence is deleted: it was changed on its own.");
     let told: string | null = null;
     if (event.isInvitation) told = "You were invited to it: it is removed from your calendar.";
-    else if ((event.attendees ?? []).some((attendee) => attendee.email.toLowerCase() !== event.organizer?.email.toLowerCase())) told = "Its attendees are emailed a cancellation.";
+    else if (others) told = "Its attendees are emailed a cancellation.";
     if (told !== null) {
       lines.push(told);
       card.push(cardLine("mail", told, "note"));
     }
-    const caption = series ? "Delete every occurrence" : event.isDetached ? "Delete this occurrence" : "Delete event";
+    const caption = series ? "Delete every occurrence, past ones too" : event.isDetached ? "Delete this occurrence" : "Delete event";
     return { text: lines.join("\n"), event: eventCard("delete", caption, event, card) };
   }
 
   async run(args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
     // The event the question named, never read again: deleted as the user was told.
-    const event = this.prepared.get(args);
+    const plan = this.prepared.get(args);
     this.prepared.delete(args);
-    if (event === undefined) throw new Error("This deletion needs a new confirmation.");
+    if (plan === undefined) throw new Error("This deletion needs a new confirmation.");
     if (signal.aborted) throw new CancellationError();
-    await this.editor.delete(event.id);
+    const { id, event, dates } = plan;
+    if (dates) {
+      await this.editor.edit(id, null, "all", deletingOnly(dates));
+      return datesDeleted(event, dates);
+    }
+    await this.editor.delete(id);
     return `Deleted "${event.title}"${event.recurrence && !event.isDetached ? ", every occurrence" : ""}.`;
   }
 
-  private async target(args: Record<string, unknown>): Promise<CalendarEvent & { id: string }> {
+  private async plan(args: Record<string, unknown>, conversation: ToolConversation): Promise<DeletePlan> {
     const id = Arguments.text(args, "event_id");
     if (id === null) throw ToolArgumentError.missing("event_id");
-    return { ...(await this.editor.event(id, null)), id };
+    const occurrence = Arguments.localDate(args, "recurrence_id")?.date ?? null;
+    const event = await this.editor.event(id, occurrence);
+    const scope = await this.question.occurrencesMeant(args.which_ones, id, event, occurrence, conversation);
+    // By its own id, whichever named it: the series' id would delete the whole series.
+    if (event.isDetached || !event.recurrence) return { id: event.id ?? id, event, dates: null };
+    if (scope === "thisOnly" && occurrence !== null) return { id, event, dates: [occurrence] };
+    // The card of the whole series shows its first occurrence, whichever one the call names.
+    return { id, event: occurrence === null ? event : await this.editor.event(id, null), dates: null };
   }
+}
+
+/** What a deletion was asked about: the event `id` names whole, or the occurrences of it at `dates`. */
+interface DeletePlan {
+  id: string;
+  event: CalendarEvent;
+  dates: Date[] | null;
+}
+
+/** The change that only takes `dates` out of a series: how a store deletes one occurrence. */
+function deletingOnly(dates: Date[]): EventChanges {
+  return { invite: [], uninvite: [], exclude: dates };
 }
 
 /** Reads the user's open reminders (`reminders_read`), soonest due first and those with no due date

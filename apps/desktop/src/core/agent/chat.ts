@@ -72,7 +72,7 @@ export interface AgentChat {
 export interface EventQuestion {
   /** What confirming does: the button's word, and a delete's is red. */
   action: "add" | "change" | "delete";
-  /** Above the page: "New event", "Change this occurrence", "Delete every occurrence". */
+  /** Above the page: "New event", "Change this occurrence", "Delete every occurrence, past ones too". */
   caption: string;
   /** The page: the event's (or the occurrence's) day, as "Oct", 21 and "Wed". */
   month: string;

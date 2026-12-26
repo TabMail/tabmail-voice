@@ -61,11 +61,25 @@ const eventQuestions = {
     { icon: "mail", text: "Invitations are emailed.", detail: null, tone: "note" },
     { icon: "mail", text: "Its attendees are emailed the change.", detail: null, tone: "note" },
   ] },
-  delete: { action: "delete", caption: "Delete every occurrence", month: "Oct", day: 26, weekday: "Mon", title: "Weekly 1:1", newTitle: null, time: "9:00 – 9:30 AM", newTime: null, lines: [
+  "change-every": { action: "change", caption: "Change every occurrence, past ones too", month: "Oct", day: 20, weekday: "Tue", title: "Team sync", newTitle: null, time: "10:00 – 10:30 AM", newTime: "4:00 – 4:30 PM", lines: [
+    { icon: "repeat", text: "Every occurrence moves by as much, and any deleted from the series come back.", detail: null, tone: "note" },
+    { icon: "mail", text: "Its attendees are emailed the change.", detail: null, tone: "note" },
+  ] },
+  "delete-one": { action: "delete", caption: "Delete this occurrence", month: "Oct", day: 26, weekday: "Mon", title: "Weekly 1:1", newTitle: null, time: "9:00 – 9:30 AM", newTime: null, lines: [
+    { icon: "repeat", text: "The rest of the series stays.", detail: null, tone: "note" },
+    { icon: "mail", text: "Its attendees are emailed the change.", detail: null, tone: "note" },
+  ] },
+  "delete-dates": { action: "delete", caption: "Delete these occurrences", month: "Oct", day: 26, weekday: "Mon", title: "Weekly 1:1", newTitle: null, time: "9:00 – 9:30 AM", newTime: null, lines: [
+    { icon: "deleted", text: "Mon, Oct 26, 9:00 AM", detail: null, tone: "removed" },
+    { icon: "deleted", text: "Mon, Nov 9, 9:00 AM", detail: null, tone: "removed" },
+    { icon: "repeat", text: "The rest of the series stays.", detail: null, tone: "note" },
+    { icon: "mail", text: "Its attendees are emailed the change.", detail: null, tone: "note" },
+  ] },
+  delete: { action: "delete", caption: "Delete every occurrence, past ones too", month: "Oct", day: 26, weekday: "Mon", title: "Weekly 1:1", newTitle: null, time: "9:00 – 9:30 AM", newTime: null, lines: [
     { icon: "mail", text: "Its attendees are emailed a cancellation.", detail: null, tone: "note" },
   ] },
 };
-const eventRequests = { add: "Set up a weekly design review on Wednesdays at 10 in Room 5 with Alex and Sam", change: "Move Thursday's team sync to 3, add Pat, Sam, Jordan and Morgan, and drop Alex and Chris", delete: "Delete my weekly one-on-one" };
+const eventRequests = { add: "Set up a weekly design review on Wednesdays at 10 in Room 5 with Alex and Sam", change: "Move Thursday's team sync to 3, add Pat, Sam, Jordan and Morgan, and drop Alex and Chris", "change-every": "Yes, all of them, at 4", "delete-one": "Cancel Monday's one-on-one", "delete-dates": "Cancel my one-on-ones on October 26 and November 9", delete: "All of them" };
 /** Bullets as Settings shows them, each under a label of its own. */
 const shown = (texts: string[]) => texts.map((text, index) => ({ text, stored: text, labels: [["0000000000000001", index + 1] as [string, number]] }));
 const settings = {

@@ -17,7 +17,8 @@ itself invites with, which EventKit keeps to itself. The owner chose the last, c
   `-[EKCalendarItem removeAttendee:]`, and, on an event's first invitation,
   `addOrganizerAndSelfAttendeeForNewInvitation` (the organizer and the user, as Calendar adds them).
   Each is looked up when used (`class_getClassMethod`/`class_getInstanceMethod`), never linked, so a
-  macOS without one refuses (`invitationsUnavailable`) instead of crashing. Once the event is saved,
+  macOS without one refuses (`invitationsUnavailable`) instead of crashing; the refusal before the card
+  uses what the store found when it was made. Once the event is saved,
   its calendar's server emails the invitations, updates and cancellations, as it does for Calendar's
   own; the helper sends nothing. Inviting needs a calendar a server shares (CalDAV, which Google and
   iCloud are, or Exchange; `calendarNoInvitations` otherwise). Measured: Google sends the invitation
@@ -79,7 +80,7 @@ itself invites with, which EventKit keeps to itself. The owner chose the last, c
   `calendar_event_delete` removes a whole series (`.futureEvents` from its first) or, for a detached
   occurrence, that one; the question and the result say "every occurrence" only for a series.
 - **The confirmation says what changes**: each field, who is invited or uninvited ("emailed the
-  change"), the occurrences deleted, and for a series moved in time, "Every occurrence covered moves by
+  change"), the occurrences deleted, and for a series moved in time, "Every occurrence moves by
   as much, and any deleted from the series come back": measured on Google, moving a series' time
   restores the occurrences left out of it, as Google's own Calendar warns. Deleting an event the user
   was invited to says it only leaves the user's calendar; one the user organized, that attendees are
@@ -256,3 +257,27 @@ change. Now the app asks the helper first, with the write's own request:
 - Still refused after the question: an invitation EventKit turns down while the event is being filled, which is known
   only by doing it, and whatever changed or failed since the check.
 - Windows has no editor, so its adds aren't checked.
+
+**Amendment 2026-12-25: the assistant makes fewer calendar changes, the same as on iOS and in Thunderbird (voice #454).**
+Changes to repeating events were the source of most calendar bugs, and people make them in a calendar app. The assistant adds
+events, a new series included; changes or deletes a single event, one occurrence, or every occurrence; and deletes dates from
+a series. Replaced: `edit_scope`, and every sentence above that says the assistant splits a series or sets how one repeats.
+- **`which_ones`** (`one`, `from_a_date_on`, `every_one`, `not_said`) with `recurrence_id`, in the edit and the deletion
+  alike (`calendarSeries.ts`). An event that happens once ignores it. An occurrence changed on its own is changed and deleted
+  alone, by its own id; `every_one` there is refused, saying to name one at the series' usual time.
+- **Every occurrence is asked about first**, by the app and not by the model's judgement: refused with the question "Just
+  this one, or all of them, past ones too?" until the chat window holds, after that refusal, a reply of the model with a
+  question mark and then a new request of the user. The answer is for that series and that action only, and is used up by the
+  card; within the request that shows the card it stays good, because a card can be answered aloud ("yes, but at 4") and the
+  tool is then called again. It is kept in memory with the chat window and goes with it. The card says "past ones too".
+- **Refused before the card**, each with the sentence to tell the user and nothing written: from one date on (from the first
+  occurrence on is every one, and is asked about), any `recurrence` in an edit, and a time that puts a whole series on another
+  day, counted in the series' own zone. The refusal of "from one date on" sends the user to their calendar app, whose own
+  question offers it; Thunderbird's says to end the series and add another, because Thunderbird itself can't.
+- **Dates are deleted in a call of their own** (`exdates_add` alone), so their card never hides another change: they are
+  named one by one, so nothing is asked, and the card lists them and says the rest stays. The deletion tool with one
+  occurrence does the same, through the helper's `exclude`.
+- No tool takes a time zone, so none can be ignored; one added later has to say what it does to a series.
+- The helpers can still split a series and write a rule to an existing event. Nothing asks them to; they lose it in a change
+  of its own.
+- Texts: the backend's Voice files at protocol 2.0.2 (ADR-DESK-064).

@@ -195,6 +195,8 @@ export class DictationController extends Observable {
    * released wherever the chat goes and when the account changes. A first request that failed leaves it for the next
    * one when its empty chat window closes (`teardown`), so a value it sent bare stays known. */
   private chatPrivacy: PrivacySessionContext | null = null;
+  /** Stands for the open chat window in `ToolConversation.window`: a new one for each window. */
+  private chatWindow: object = {};
   /** The open chat's answers as the model wrote them (`AgentOutcome.stored`, a hidden value as its id with its entry),
    * by turn id, never on `AgentChat`: the next request's transcript sends them so, and their entries are carried into
    * a renewed filter context, so a value hidden on a cue the new context never saw stays hidden. Memory only; they go
@@ -989,7 +991,7 @@ export class DictationController extends Observable {
         const memoryTools = new MemoryTools(this.deps.memory);
         const personalization = this.dictationPersonalization;
         // What the tools work with, from the settings read at key-down: a change meanwhile applies next time.
-        const toolSettings: ToolSettings = { eventDuration: settings.eventDuration };
+        const toolSettings: ToolSettings = { eventDuration: settings.eventDuration, conversation: { window: this.chatWindow, turns: chat?.turns ?? [] } };
         this.chatPrivacy ??= new PrivacySessionContext(this.keyedEngine());
         const privacy = new PrivacyToolLoop(PrivacyLoopScope.session(this.chatPrivacy));
         const registry = this.requestTools(offered, connectorTools, memoryTools, toolSettings, windowRead, context, email.app, transcript, targetApp, isCurrent, signal, privacy);
@@ -1376,8 +1378,10 @@ export class DictationController extends Observable {
       return "Error: the arguments were not a JSON object.";
     }
     let asked: ToolQuestion | null;
+    const preparing = performance.now();
     try {
       asked = await tool.confirmation(args, signal, settings);
+      log.debug(`DictationController: ${tool.name} question ready in ${Math.round(performance.now() - preparing)} ms`);
     } catch (error) {
       if (!isCurrent() || signal.aborted) return config.connectorToolUnanswered;
       log.error(`DictationController: ${tool.name} preparation failed: ${errorName(error)}`);
@@ -2033,6 +2037,7 @@ export class DictationController extends Observable {
     cancelTimer(this.chatCloseTimer);
     this.chatCloseTimer = null;
     this.chatStored = new Map();
+    this.chatWindow = {};
     this.setChat(null);
   }
 

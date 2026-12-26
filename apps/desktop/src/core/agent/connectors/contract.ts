@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { LocalDateTime } from "../../util/localDateTime.js";
-import type { EventQuestion } from "../chat.js";
+import type { ChatTurn, EventQuestion } from "../chat.js";
 import { trimWhitespace } from "../../util/text.js";
 import type { ScriptRunner } from "./macos/appleScript.js";
 import type { EventStore } from "./calendar.js";
@@ -46,11 +46,24 @@ export interface ConnectorTool {
   run(args: Record<string, unknown>, signal: AbortSignal, settings: ToolSettings, recorder: PrivacyToolRound): Promise<string>;
 }
 
-/** The settings a tool works with, those of the request it runs in, read once as the request
+/** What a tool works with of the request it runs in: the settings, read once as the request
  * started: a change in Settings or by `change_setting` meanwhile applies from the next request. */
 export interface ToolSettings {
   /** How long a new event lasts when no end is given (minutes; `AppSettings.eventDuration`). */
   eventDuration: number;
+  /** The chat this request is part of. */
+  conversation: ToolConversation;
+}
+
+/** The chat window's conversation as one request finds it, for a tool that has the model ask the user
+ * something in its reply, and is called again once a later request answers. One object for each
+ * request, so a tool can tell the same request from the next. */
+export interface ToolConversation {
+  /** The same object in every request of one chat window, and in no other window's: what a tool
+   * remembers of a conversation, it keeps under this, and forgets with it. */
+  readonly window: object;
+  /** What was said before this request, oldest first. */
+  readonly turns: readonly ChatTurn[];
 }
 
 /** A tool's question: its words, or its words and the calendar event the window draws for them. The
