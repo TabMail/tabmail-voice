@@ -527,7 +527,8 @@ describe("MemoryTools", () => {
       const result = (await run(config.memorySearchTool, { query: "w" })) as { results: string };
       expect(result.results.includes("482193")).toBe(shown);
       // The cut moves back out of the value's evidence (the value and its cue): no part of it is sent.
-      if (!shown) expect(result.results).not.toContain("482");
+      // Its timestamp is left out of the check: its digits follow the clock.
+      if (!shown) expect(result.results.replace(/\[timestamp: [^\n]*\]/gu, "")).not.toContain("482");
     });
 
     /** The source limit is exact: an exchange of exactly that length is previewed, one unit more is withheld. */
