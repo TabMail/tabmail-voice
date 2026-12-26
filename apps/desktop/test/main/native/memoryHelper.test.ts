@@ -37,6 +37,8 @@ describe("MemoryHelper", () => {
   const starts = () => lines("starts.log").length;
   const ends = () => lines("ends.log").length;
   const lastArgs = () => JSON.parse(readFileSync(join(record, "args.json"), "utf8")) as string[];
+  /** Waits for what another process does: however long a busy machine takes to start it or to run it. */
+  const soon = (check: () => void) => vi.waitFor(check, { timeout: 10_000 });
   const rowsOf = (memory: MemoryHelper) => memory.search({ query: "", from: "", to: "", limit: 100 });
 
   beforeEach(() => {
@@ -71,7 +73,7 @@ describe("MemoryHelper", () => {
   test("prepare starts it ahead of a request, which then reuses it", async () => {
     const memory = make();
     memory.prepare();
-    await vi.waitFor(() => expect(existsSync(join(record, "init.json"))).toBe(true));
+    await soon(() => expect(existsSync(join(record, "init.json"))).toBe(true));
     await memory.stats();
     expect(starts()).toBe(1);
   });
@@ -221,7 +223,7 @@ describe("MemoryHelper", () => {
     try {
       const memory = make();
       await memory.search({ query: "dentist appointment", from: "", to: "", limit: 5 });
-      await vi.waitFor(() => expect(seen.some((line) => line.startsWith("voice-memory: ") && line.includes("dentist appointment"))).toBe(true));
+      await soon(() => expect(seen.some((line) => line.startsWith("voice-memory: ") && line.includes("dentist appointment"))).toBe(true));
       expect(errors.filter((line) => line.includes("dentist"))).toEqual([]);
     } finally {
       stop();
@@ -253,7 +255,7 @@ describe("MemoryHelper", () => {
     test("keeps memory across helper starts (the file it deletes is where memory is)", async () => {
       const memory = make([], { idleTimeout: 50 });
       await memory.index(rows, 1 << 30);
-      await vi.waitFor(() => expect(ends()).toBe(1));
+      await soon(() => expect(ends()).toBe(1));
       expect(await rowsOf(memory)).toHaveLength(3);
       expect(starts()).toBe(2);
     });
@@ -293,7 +295,7 @@ describe("MemoryHelper", () => {
       const folders = memoryFolders(directory);
       const page = new MemoryPage(memory, () => existsSync(folders.databaseFile), { memorySizeLimit: 1 << 30, setMemorySizeLimit: () => true }, () => []);
       await memory.index(rows, 1 << 30);
-      await vi.waitFor(() => expect(ends()).toBe(1));
+      await soon(() => expect(ends()).toBe(1));
       // What the cut-short clear left.
       rmSync(folders.databaseFile);
       writeFileSync(`${folders.databaseFile}-wal`, "the latest exchanges");
@@ -350,7 +352,7 @@ describe("MemoryHelper", () => {
     test("with no helper running, still deletes what memory holds", async () => {
       const memory = make([], { idleTimeout: 50 });
       await memory.index(rows, 1 << 30);
-      await vi.waitFor(() => expect(ends()).toBe(1));
+      await soon(() => expect(ends()).toBe(1));
       await memory.clear();
       expect(existsSync(memoryFolders(directory).databaseFile)).toBe(false);
       expect(await memory.stats()).toEqual({ docs: 0, usedBytes: 0 });
@@ -400,7 +402,7 @@ describe("MemoryHelper", () => {
   test("ends when unused, and starts again when next used", async () => {
     const memory = make([], { idleTimeout: 100 });
     await memory.stats();
-    await vi.waitFor(() => expect(ends()).toBe(1));
+    await soon(() => expect(ends()).toBe(1));
     await memory.stats();
     expect(starts()).toBe(2);
   });
@@ -413,8 +415,8 @@ describe("MemoryHelper", () => {
     for (let cycle = 1; cycle <= 4; cycle += 1) {
       await memory.stats();
       expect(running()).toBe(1);
-      await vi.waitFor(() => expect(ends()).toBe(cycle));
-      await vi.waitFor(() => expect(running()).toBe(0));
+      await soon(() => expect(ends()).toBe(cycle));
+      await soon(() => expect(running()).toBe(0));
     }
     expect(starts()).toBe(4);
   });
@@ -432,27 +434,27 @@ describe("MemoryHelper", () => {
   test("an ended helper's exit fails none of the next helper's requests", async () => {
     const memory = make(["--linger", "300", "--slow-on", "memorySearch", "600"], { idleTimeout: 50 });
     await memory.stats();
-    await vi.waitFor(() => expect(ends()).toBe(1));
+    await soon(() => expect(ends()).toBe(1));
     expect(await memory.search({ query: "a", from: "", to: "", limit: 1 })).toEqual([]);
     // The next helper is still the one in use, and is itself ended when unused: the first one's
     // exit didn't make it forgotten (left running, and a third started beside it on the same files).
     await memory.stats();
     expect(starts()).toBe(2);
-    await vi.waitFor(() => expect(ends()).toBe(2), { timeout: 3_000 });
+    await soon(() => expect(ends()).toBe(2));
   });
 
   test("ends when unused after its latest request, not only its first", async () => {
     const memory = make([], { idleTimeout: 150 });
     await memory.stats();
     await memory.stats();
-    await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+    await soon(() => expect(ends()).toBe(1));
     expect(starts()).toBe(1);
   });
 
   test("a request that timed out doesn't keep the helper from ending when unused", async () => {
     const memory = make(["--silent-on", "memorySearch"], { requestTimeout: 100, idleTimeout: 100 });
     await expect(memory.search({ query: "a", from: "", to: "", limit: 1 })).rejects.toMatchObject({ kind: "timeout" });
-    await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+    await soon(() => expect(ends()).toBe(1));
   });
 
   /** The helper died, and a request is written to it before its exit is seen: the write fails, which
@@ -486,8 +488,11 @@ describe("MemoryHelper", () => {
       return [0, 1, 2, 3, 4, 5].map((i) => memoryRow(`question ${i}`, `answer ${i}`, now - (6 - i) * day, String(i)));
     };
     const sizeOf = (rows: readonly { content: string }[]) => Buffer.byteLength(rows[0]?.content ?? "", "utf8");
-    // Long past the idle timeout and the fake's remaining idle steps.
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 600));
+    /** Waits until the helper has trimmed memory's file to `docs` exchanges, then long past the idle timeout. */
+    const trimmedTo = async (docs: number) => {
+      await soon(() => expect(JSON.parse(readFileSync(memoryFolders(directory).databaseFile, "utf8"))).toHaveLength(docs));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    };
 
     test("finishes with nothing more asked: memory ends within the limit, the newest kept", async () => {
       const memory = make(["--trim-step", "1", "30"], { idleTimeout: 50 });
@@ -495,7 +500,7 @@ describe("MemoryHelper", () => {
       await memory.index(rows, 1 << 30);
       const limit = sizeOf(rows) * 2;
       expect(await memory.trim(limit)).toEqual({ removed: 1, withinLimit: false });
-      await settle();
+      await trimmedTo(2);
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
       expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["turn:5", "turn:4"]);
       expect(ends()).toBe(0);
@@ -508,8 +513,7 @@ describe("MemoryHelper", () => {
       await memory.index(rows, 1 << 30);
       const limit = sizeOf(rows) * 2;
       await expect(memory.trim(limit)).rejects.toMatchObject({ kind: "timeout", method: "memoryTrim" });
-      // Past its answer (800 ms after the timeout), the idle timeout and the remaining idle steps.
-      await new Promise((resolve) => setTimeout(resolve, 1_400));
+      await trimmedTo(2);
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
       expect(starts()).toBe(1);
     });
@@ -518,10 +522,10 @@ describe("MemoryHelper", () => {
       const memory = make(["--trim-step", "1", "30", "--slow-on", "memoryTrim", "1600"], { idleTimeout: 50, requestTimeout: 800 });
       const rows = sixRows();
       await memory.index(rows, 1 << 30);
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
       const limit = sizeOf(rows) * 2;
       await expect(memory.trim(limit)).rejects.toMatchObject({ kind: "timeout", method: "memoryTrim" });
-      await new Promise((resolve) => setTimeout(resolve, 1_400));
+      await trimmedTo(2);
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
       expect(starts()).toBe(2);
     });
@@ -537,8 +541,7 @@ describe("MemoryHelper", () => {
       const newest = memory.trim(limit);
       expect(await older).toEqual({ removed: 0, withinLimit: true });
       await expect(newest).rejects.toMatchObject({ kind: "timeout", method: "memoryTrim" });
-      // Past the newest's answer (200 ms after its timeout), the idle timeout and the idle steps.
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await trimmedTo(2);
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
       expect(starts()).toBe(1);
     });
@@ -550,7 +553,7 @@ describe("MemoryHelper", () => {
       const limit = sizeOf(rows) * 2;
       expect(await memory.trim(limit)).toEqual({ removed: 1, withinLimit: false });
       await memory.index([memoryRow("question 6", "answer 6", Date.now(), "6")], limit);
-      await settle();
+      await trimmedTo(2);
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
       expect((await rowsOf(memory)).map((hit) => hit.memId)).toEqual(["turn:6", "turn:5"]);
       expect(starts()).toBe(1);
@@ -560,7 +563,7 @@ describe("MemoryHelper", () => {
       const memory = make(["--trim-step", "1", "100", "--linger", "400"], { idleTimeout: 50 });
       const rows = sixRows();
       await memory.index(rows, 1 << 30);
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
       const first = Number(lines("starts.log")[0]);
       const limit = sizeOf(rows) * 2;
       expect(await memory.trim(limit)).toEqual({ removed: 1, withinLimit: false });
@@ -572,10 +575,10 @@ describe("MemoryHelper", () => {
           return false;
         }
       };
-      await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 3_000 });
+      await soon(() => expect(alive()).toBe(false));
       // A request after that exit (Settings reading usage) waits for the idle end again.
       await memory.stats();
-      await settle();
+      await trimmedTo(2);
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
       expect(starts()).toBe(2);
     });
@@ -586,10 +589,10 @@ describe("MemoryHelper", () => {
       await memory.index(rows, 1 << 30);
       const limit = sizeOf(rows) * 2;
       expect(await memory.trim(limit)).toEqual({ removed: 1, withinLimit: false });
-      await settle();
+      await trimmedTo(2);
       expect(ends()).toBe(0);
       expect(await memory.trim(limit)).toEqual({ removed: 0, withinLimit: true });
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
     });
 
     test("Clear All still ends it, and memory starts empty", async () => {
@@ -601,7 +604,7 @@ describe("MemoryHelper", () => {
       expect(ends()).toBe(1);
       expect(await memory.stats()).toEqual({ docs: 0, usedBytes: 0 });
       // The helper started after Clear All has no trim left: it ends when unused.
-      await vi.waitFor(() => expect(ends()).toBe(2), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(2));
     });
 
     test("a trim no helper could be started for keeps no later helper from ending when unused", async () => {
@@ -610,7 +613,7 @@ describe("MemoryHelper", () => {
       await expect(helper.trim(1)).rejects.toMatchObject({ kind: "failed", method: "init" });
       options.executable = process.execPath;
       await helper.stats();
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
     });
 
     test("a helper that died with its trim unfinished keeps none started after it from ending when unused", async () => {
@@ -619,10 +622,10 @@ describe("MemoryHelper", () => {
       await memory.index(rows, 1 << 30);
       expect(await memory.trim(sizeOf(rows) * 2)).toEqual({ removed: 1, withinLimit: false });
       process.kill(Number(lines("starts.log")[0]), "SIGKILL");
-      await vi.waitFor(() => expect((memory as unknown as { child: unknown }).child).toBeNull());
+      await soon(() => expect((memory as unknown as { child: unknown }).child).toBeNull());
       await memory.stats();
       expect(starts()).toBe(2);
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
     });
 
     /** A trim that fails leaves nothing pending in the helper; keeping it loaded would hold its model
@@ -632,7 +635,7 @@ describe("MemoryHelper", () => {
       const rows = sixRows();
       await memory.index(rows, 1 << 30);
       await expect(memory.trim(sizeOf(rows) * 2)).rejects.toMatchObject({ name: "MemoryError", method: "memoryTrim" });
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
     });
 
     /** The helper's latest `memoryTrim` replaces an older one's pending limit before it fails, so
@@ -643,10 +646,10 @@ describe("MemoryHelper", () => {
       await memory.index(rows, 1 << 30);
       expect(await memory.trim(sizeOf(rows) * 2)).toEqual({ removed: 1, withinLimit: false });
       await expect(memory.trim(sizeOf(rows) * 2)).rejects.toMatchObject({ name: "MemoryError", method: "memoryTrim" });
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
       // What the first trim committed stays, and the next helper ends when unused as usual.
       expect(await memory.stats()).toEqual({ docs: 5, usedBytes: sizeOf(rows) * 5 });
-      await vi.waitFor(() => expect(ends()).toBe(2), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(2));
     });
 
     /** A reply of the wrong shape says nothing about what is left to trim, so the helper is kept. */
@@ -668,8 +671,7 @@ describe("MemoryHelper", () => {
       const newest = memory.trim(limit);
       await expect(older).rejects.toMatchObject({ name: "MemoryError", method: "memoryTrim" });
       await expect(newest).rejects.toMatchObject({ kind: "timeout", method: "memoryTrim" });
-      // Past the newest's answer (200 ms after its timeout), the idle timeout and the idle steps.
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await trimmedTo(2);
       expect(await memory.stats()).toEqual({ docs: 2, usedBytes: limit });
       expect(starts()).toBe(1);
     });
@@ -680,14 +682,14 @@ describe("MemoryHelper", () => {
       await memory.index(rows, 1 << 30);
       expect(await memory.trim(sizeOf(rows) * 2)).toEqual({ removed: 1, withinLimit: false });
       memory.stop();
-      await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+      await soon(() => expect(ends()).toBe(1));
     });
   });
 
   test("an idle end that came while the helper was starting waits from when it answered", async () => {
     const memory = make(["--slow-on", "init", "200"], { idleTimeout: 50 });
     memory.prepare();
-    await vi.waitFor(() => expect(ends()).toBe(1), { timeout: 3_000 });
+    await soon(() => expect(ends()).toBe(1));
     expect(starts()).toBe(1);
   });
 

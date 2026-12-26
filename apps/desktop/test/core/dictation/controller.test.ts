@@ -2872,6 +2872,7 @@ describe("DictationController", { timeout: 20_000 }, () => {
       { note: "due after the deadline", noticeDelay: 300 },
       { note: "shown before the deadline", noticeDelay: 50 },
     ])("a retry still running past the deadline leaves the failure alone, and the next hold starts (note $note)", async ({ noticeDelay }) => {
+      vi.useFakeTimers();
       transcription.enqueue(502, { error: "transcription_failed" });
       transcription.enqueue(200, cleanedReply);
       let tries = 0;
@@ -2883,19 +2884,30 @@ describe("DictationController", { timeout: 20_000 }, () => {
       const phases: Phase[] = [];
       controller.onPhaseChange = (phase) => phases.push(phase);
 
-      await holdAndRelease(controller);
+      try {
+        controller.handle("start");
+        await vi.advanceTimersByTimeAsync(config.minimumHoldDuration);
+        expect(controller.phase.kind).toBe("listening");
+        controller.handle("finish");
+        await vi.advanceTimersByTimeAsync(controller.transcriptionDeadline - 1);
+        expect(settled(controller)).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
 
-      expect(await eventually(() => settled(controller))).toBe(true);
-      expect(controller.phase).toEqual(failed(new TransportError("timeout").message));
-      expect(phases.some((phase) => phase.kind === "retrying")).toBe(noticeDelay === 50);
-      // Past the note's time and the late answer.
-      await sleep(1_500);
-      expect(transcription.requests).toHaveLength(2);
-      expect(pastes).toEqual([]);
-      expect(isResting(controller.phase)).toBe(true);
-      controller.handle("start");
-      expect(await eventually(() => controller.phase.kind === "listening")).toBe(true);
-      controller.handle("cancel");
+        expect(settled(controller)).toBe(true);
+        expect(controller.phase).toEqual(failed(new TransportError("timeout").message));
+        expect(phases.some((phase) => phase.kind === "retrying")).toBe(noticeDelay === 50);
+        // Past the note's time and the late answer.
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(transcription.requests).toHaveLength(2);
+        expect(pastes).toEqual([]);
+        expect(isResting(controller.phase)).toBe(true);
+        controller.handle("start");
+        await vi.advanceTimersByTimeAsync(config.minimumHoldDuration);
+        expect(controller.phase.kind).toBe("listening");
+      } finally {
+        controller.handle("cancel");
+        vi.useRealTimers();
+      }
     });
 
     /** The deadline counts from the release, not from the upload after the release tail: one shorter
@@ -10844,18 +10856,20 @@ describe("DictationController", { timeout: 20_000 }, () => {
     });
 
     /** Every chunk in, but the deadline passed before its timer fired (timers run late under load):
-     * there is no time left for a polish, and none is sent. Here the clock runs at twice the timers'
-     * speed, so it passes the deadline while the last chunk is still answering, before the timer. */
+     * there is no time left for a polish, and none is sent. Here the clock passes the deadline as the
+     * last chunk answers, long before the timer. */
     test("chunks all in after the deadline passed: no polish is sent", async () => {
+      let passed = 0;
       const backend = new ChunkBackend(async (chunk) => {
-        if (chunk === 1) await sleep(500);
+        if (chunk === 1) {
+          await sleep(20);
+          passed = config.transcriptionDeadline;
+        }
         return part(chunk);
       });
       const { controller, capture, pastes } = makeLong(backend);
-      controller.transcriptionDeadline = 1_000;
       const now = performance.now.bind(performance);
-      const start = now();
-      const clock = vi.spyOn(performance, "now").mockImplementation(() => start + (now() - start) * 2);
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + passed);
       try {
         await startHearing(controller, capture, pausedSpeech(23, 12, 4));
         expect(await eventually(() => backend.chunks === 1)).toBe(true);

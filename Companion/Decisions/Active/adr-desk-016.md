@@ -121,8 +121,10 @@ there is room".
   On the Mac a field's whole text is what its provider gives: AppKit gives a text view's whole
   text, so its two scopes differ; Chromium caps a text field's character count and value at 10,000
   characters (measured 2026-10-26: 10,000 of a 23,045-character textarea), so reading the whole
-  window can't take more of one than what the window shows. An unfocused long AppKit text view is
-  left out of what the window shows, as before the two scopes (#266).
+  window can't take more of one than what the window shows. A long AppKit text view out of focus
+  gives what the window shows its part in view (measured 2026-12-25; #266 had measured none, with a
+  text that had no sentence ends). A field read in part is kept only up to a sentence's end, so a
+  long text out of focus without a sentence mark in or near its part in view is left out.
 - **The field in focus.** Reading what the window shows, the focused field is the caret block: the
   text around the caret, at most 2,000 characters a side, as before. Reading the whole window, it is
   read whole like any field (an editable page walked like any page), just after the caret block,
