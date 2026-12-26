@@ -9,19 +9,16 @@ import Testing
 /// The helpers' diagnostics reach the app's log as stderr lines.
 struct HelperLogTests {
     /// A debug line is written in every build, with nothing in the environment to turn it on: the
-    /// app decides whether to keep it, since a release build logs while debug mode is on.
-    @Test func aDebugLineIsWrittenWithoutASwitch() throws {
+    /// app decides whether to keep it, since a release build logs while debug mode is on. Written in
+    /// a process of its own, whose stderr is read whole: pointed elsewhere in the process the tests
+    /// share, stderr would lose the results the other tests print meanwhile.
+    @Test func aDebugLineIsWrittenWithoutASwitch() async throws {
         #expect(ProcessInfo.processInfo.environment["TABMAIL_VOICE_DEBUG"] == nil)
-        let pipe = Pipe()
-        let saved = dup(STDERR_FILENO)
-        dup2(pipe.fileHandleForWriting.fileDescriptor, STDERR_FILENO)
         let marker = UUID().uuidString
-        HelperLog.debug("probe \(marker)")
-        dup2(saved, STDERR_FILENO)
-        close(saved)
-        try pipe.fileHandleForWriting.close()
+        let result = try await #require(processExitsWith: .success, observing: [\.standardErrorContent]) { [marker = marker as String] in
+            HelperLog.debug("probe \(marker)")
+        }
 
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        #expect(output.split(separator: "\n").contains("debug probe \(marker)"))
+        #expect(String(decoding: result.standardErrorContent, as: UTF8.self).split(separator: "\n").contains("debug probe \(marker)"))
     }
 }

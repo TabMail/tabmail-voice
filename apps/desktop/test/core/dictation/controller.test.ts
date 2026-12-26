@@ -6951,6 +6951,31 @@ describe("DictationController", { timeout: 20_000 }, () => {
             expect(controller.chat?.confirmationEvent).toBeNull();
           });
 
+          /** The speech model's rate limit on a spoken answer: tried again as for a dictation, with the
+           * same note on the pill, and the answer counts. */
+          test("the speech model's rate limit on a spoken answer is tried again, and the answer counts", async () => {
+            const tool = Object.assign(new FakeLoopTool(), { question: confirmationQuestion });
+            const phases: Phase[] = [];
+            const { controller, done } = await ask([tool], [calling(sameCall), calling(confirming), reply(answer)], (controller) => {
+              controller.transcriptionRetryDelays = [1, 1];
+              controller.transcriptionRetryNoticeDelay = 0;
+            });
+            expect(await eventually(() => controller.chat?.confirmation === confirmationQuestion)).toBe(true);
+            const asked = transcription.requests.length;
+            controller.onPhaseChange = (phase) => phases.push(phase);
+
+            transcription.enqueue(429, { error: "transcription_rate_limited" });
+            await sayAloud(controller, "Yes, go ahead.");
+            await done;
+
+            // The same recording, sent again as it was.
+            expect(transcription.requests).toHaveLength(asked + 2);
+            expect(transcription.requests[asked + 1]?.body).toBe(transcription.requests[asked]?.body);
+            expect(phases).toContainEqual({ kind: "retrying", message: retryingMessage });
+            expect(told(1)).toEqual([config.connectorToolAnsweredAloud(confirmationQuestion, "Yes, go ahead.", "q1")]);
+            expect(tool.runs).toEqual([{ title: "Launch review", day: "friday" }]);
+          });
+
           /** Opt Out of AI switched on while the question shows: the spoken answer's transcription is
            * refused as it goes out, and the request it answers ends there saying AI features are off,
            * its call never run and nothing more sent (ADR-DESK-010, amended 2026-11-18). */
