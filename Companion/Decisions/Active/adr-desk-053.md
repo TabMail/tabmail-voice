@@ -64,7 +64,7 @@ never waits on it longer than its own wait. This replaces the terminal-only exce
 `terminalReadBudgetMs` and every time check in the walk and its caret sources, and Linux drops
 `withoutDeadline()`. What is not a screen read keeps its own bound: on macOS the look for an
 excluded page before a field read for corrections (`focusedFieldPageScanBudget`, 0.2 s), on Windows
-that read's looks (200 ms) and the look through what holds a page's selection
+that read's looks (`focusedFieldPageScanMs`, 200 ms) and the look through what holds a page's selection
 (`contextSelectionScanMs`), and on Linux the whole field read (`fieldReadMilliseconds`, 1.5 s, the
 time it had before).
 
@@ -128,7 +128,7 @@ a per-platform one — a separate program, a screen reader and a focused-field r
   going, or a request past `fieldReaderTimeout` (`correctionWatchDuration`), restarts it. On Linux it
   takes requests only after its start-up focus lookup, as the screen reader does. The AppArmor
   profile lets it leave the app's profile (`Ux`) as the other helpers do.
-- **The field read's own limits stay** (Windows' 200 ms looks and `terminalFieldReadMs`, Linux
+- **The field read's own limits stay** (Windows' `focusedFieldPageScanMs` and `terminalFieldReadMs`, Linux
   `fieldReadMilliseconds`, macOS `focusedFieldPageScanBudget`): they bound how hard a read every half
   second works a slow app. On Windows the read no longer runs under `voice-windows.exe`'s 2.5 s
   watchdog; the app's timeout ends a stuck one.

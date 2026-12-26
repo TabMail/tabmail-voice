@@ -6516,6 +6516,37 @@ describe("DictationController", { timeout: 20_000 }, () => {
           expect(controller.recentBubbles).toEqual(["calendar"]);
         });
 
+        /** A tool that ends because its request was canceled is that request's end, not a failure to report, whatever it
+         * throws then; a tool that fails while its request goes on is one. Either line names the error's type only. */
+        test.each([
+          ["canceled", new CancellationError(), "debug", "canceled: CancellationError"],
+          ["canceled", new Error("PDF reading was canceled."), "debug", "canceled: Error"],
+          ["going on", new Error("The page went away."), "ERROR", "failed: Error"],
+          ["going on", new CancellationError(), "ERROR", "failed: CancellationError"],
+        ])("a tool that ends with its request %s (%s) is logged at level %s", async (request, error, level, line) => {
+          const canceled = request === "canceled";
+          const file: string[][] = [];
+          const errors: string[] = [];
+          configureLog({ isDebugBuild: true, sinks: { file: (at, text) => file.push([at, text]), error: (text) => errors.push(text) } });
+          try {
+            const tool = Object.assign(new FakeLoopTool(), {
+              run: async (_args: Record<string, unknown>, signal: AbortSignal) => {
+                tool.runs.push(_args);
+                if (canceled) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+                throw error;
+              },
+            });
+            const { controller, done } = await ask([tool], [calling(["example_create", "{}"]), reply(answer)]);
+            expect(await eventually(() => tool.runs.length === 1)).toBe(true);
+            if (canceled) controller.cancel();
+            await done;
+            expect(file.filter(([, text]) => /example_create (canceled|failed)/.test(text!))).toEqual([[level, `DictationController: example_create ${line}`]]);
+            expect(errors).toEqual(canceled ? [] : [`DictationController: example_create ${line}`]);
+          } finally {
+            configureLog({ isDebugBuild: false, sinks: { error: () => {} } });
+          }
+        });
+
         /** Only the tools of apps switched on at key-down are offered, and one of a switched-off app the
          * model calls anyway does not run: the model is told there is no such tool. A switch changed
          * during the request applies from the next. */

@@ -1479,7 +1479,9 @@ export class DictationController extends Observable {
       return await tool.run(args, signal, settings, recorder);
     } catch (error) {
       recorder.dropFrom(recorded);
-      log.error(`DictationController: ${tool.name} failed: ${errorName(error)}`);
+      // A run its canceled request ended is that request's end, not a failure to report.
+      if (signal.aborted) log.debug(`DictationController: ${tool.name} canceled: ${errorName(error)}`);
+      else log.error(`DictationController: ${tool.name} failed: ${errorName(error)}`);
       return `Error: ${error instanceof Error ? error.message : String(error)}`;
     }
   }

@@ -160,7 +160,7 @@ public:
         auto element = focused(window, &refusal);
         if (!element && refusal && std::string_view(refusal) == "protected-field") return {{"value", nullptr}};
         if (!element) return nullptr;
-        if (refusedPages(window, element.Get(), exclusions, 200, true)) return {{"value", nullptr}};
+        if (refusedPages(window, element.Get(), exclusions, HelperConfig::focusedFieldPageScanMs, true)) return {{"value", nullptr}};
         // A terminal's text is its scrollback and no editable field: its field is the box around its
         // cursor, which the shared core cuts from the viewport the screen read takes (`terminal_box`).
         if (isTerminal(window)) {
@@ -180,7 +180,7 @@ public:
             // Preflight the metadata of the exact IA2 text object. Its bridged
             // identity can differ from the native provider's focused element.
             if (!logical->valid() || !owns(window, logical->metadata()) ||
-                refusedPages(window, logical->metadata(), exclusions, 200, true) ||
+                refusedPages(window, logical->metadata(), exclusions, HelperConfig::focusedFieldPageScanMs, true) ||
                 !safeTextSubtree(logical->metadata())) return {{"value", nullptr}};
             value = logical->value(maxLength);
         }
@@ -259,7 +259,6 @@ public:
         } else if (pageInFocus && !walk::readingWholeWindow()) {
             caret = selectedInPage(window, element.Get(), exclusions);
         }
-        else if (element && !protectedFocus && terminal) caret = readOnlyParts(element.Get());
         // Keep approved page sides privately until redaction projects only the selection. The
         // whole-window read carries no independent caret source.
         const auto keep = walk::around(isEditable);
@@ -603,18 +602,6 @@ private:
             return pageSelectionSource(tree, enclosing, exclusions, [&] { return UiaCaretSource::read(pattern.Get(), {}, whole.Get()); });
         } catch (const std::exception&) {
             return CaretSource{{}, true};
-        }
-    }
-    // The text around the caret in a terminal's focused pane, which is no editable field.
-    // None when it gives no text selection or can't be shown safe.
-    std::optional<CaretSource> readOnlyParts(IUIAutomationElement* element) {
-        ComPtr<IUIAutomationTextPattern> pattern;
-        if (FAILED(element->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&pattern))) || !pattern) return std::nullopt;
-        try {
-            if (!safeTextSubtree(element, HelperConfig::contextSelectionScanMs)) return std::nullopt;
-            return textParts(element);
-        } catch (const std::exception&) {
-            return std::nullopt;
         }
     }
     static bool isDocument(IUIAutomationElement* element) {
