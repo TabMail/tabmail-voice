@@ -265,6 +265,11 @@ final class FakeEventStore: EKEventStore, @unchecked Sendable {
     private(set) var reminderDueBefore: [Date?] = []
     private(set) var fetches = 0
     private(set) var saved: [EKCalendarItem] = []
+    /// What each held when it was saved, which is all a calendar keeps: `saved` holds the live items,
+    /// which show a change made after the save too.
+    private(set) var savedEvents: [CalendarEvent] = []
+    private(set) var savedReminders: [ReminderItem] = []
+    private(set) var savedAlarms: [[Date?]] = []
 
     lazy var calendar: EKCalendar = {
         let calendar = EKCalendar(for: .event, eventStore: self)
@@ -363,6 +368,12 @@ final class FakeEventStore: EKEventStore, @unchecked Sendable {
         #expect(commit)
         if savesFail { throw CocoaError(.fileWriteUnknown) }
         saved.append(event)
+        guard event.startDate != nil else {
+            Issue.record("an event was saved before it was filled in")
+            return
+        }
+        nonisolated(unsafe) let item = event
+        savedEvents.append(MainActor.assumeIsolated { EventKitStore.calendarEvent(item) })
         spans.append(span)
         writes.append("save \(event.title ?? "")")
     }
@@ -370,6 +381,8 @@ final class FakeEventStore: EKEventStore, @unchecked Sendable {
     override func save(_ reminder: EKReminder, commit: Bool) throws {
         #expect(commit)
         saved.append(reminder)
+        savedReminders.append(EventKitStore.reminderItem(reminder))
+        savedAlarms.append((reminder.alarms ?? []).map(\.absoluteDate))
     }
 
     func event(_ title: String, start: Date, hours: Double) -> EKEvent {
@@ -559,7 +572,7 @@ extension EventKitTests {
             #expect(fake.saved.count == 1)
             let saved = try #require(fake.saved.first as? EKEvent)
             #expect(saved.calendar === fake.calendar)
-            #expect(EventKitStore.calendarEvent(saved) == added)
+            #expect(fake.savedEvents == [added])
             #expect(added == CalendarEvent(
                 title: "Launch review", start: start, end: start + 1800, isAllDay: false, calendar: "Work", location: "Room 4", notes: "bring the deck",
                 calendarId: fake.calendar.calendarIdentifier, timeZone: TimeZone.current.identifier
@@ -582,7 +595,7 @@ extension EventKitTests {
 
             let saved = try #require(fake.saved.first as? EKEvent)
             #expect(saved.calendar === fake.sharedCalendar && fake.spans == [.futureEvents])
-            #expect(added.calendar == "Team" && added.recurrence == event.recurrence)
+            #expect(added.calendar == "Team" && added.recurrence == event.recurrence && fake.savedEvents == [added])
             #expect(Set(added.attendees.map(\.email)).isSuperset(of: ["alex@example.com", "sam@example.com"]))
 
             await #expect(throws: EventKitStore.Failure.noSuchCalendar.helperError) {
@@ -664,12 +677,12 @@ extension EventKitTests {
 
             #expect(saved.title == "Kickoff" && saved.start == start + 3600 && saved.end == start + 5400)
             #expect(saved.location == nil && saved.notes == "Bring the deck" && saved.availability == "free")
-            #expect(fake.spans == [.thisEvent] && fake.removed.isEmpty)
+            #expect(fake.spans == [.thisEvent] && fake.removed.isEmpty && fake.savedEvents == [saved])
 
             var clearing = EventChanges()
             clearing.notes = ""
             let cleared = try await store(fake).edit(id: "event-1", occurrence: nil, scope: .all, changes: clearing)
-            #expect(cleared.notes == nil && event.notes == nil)
+            #expect(cleared.notes == nil && fake.savedEvents.last == cleared)
         }
 
         /// For the whole series, the first occurrence moves by as much as the one named, saved for every
@@ -685,9 +698,10 @@ extension EventKitTests {
             changes.start = later.startDate + 3600
             changes.end = later.startDate + 3600 + 2700
 
-            _ = try await store(fake).edit(id: "series-1", occurrence: later.startDate, scope: scope, changes: changes)
+            let reply = try await store(fake).edit(id: "series-1", occurrence: later.startDate, scope: scope, changes: changes)
 
             let edited = scope == .all ? first : later
+            #expect(fake.savedEvents == [reply])
             let base = scope == .all ? start : start + 7 * 86_400
             #expect(fake.saved.count == 1 && fake.saved.first === edited)
             #expect(edited.startDate == base + 3600 && edited.endDate == base + 3600 + 2700)
@@ -1018,6 +1032,7 @@ extension EventKitTests {
             let saved = try #require(fake.saved.first as? EKReminder)
             #expect(saved.calendar === fake.list)
             #expect(added == ReminderItem(title: "Call back", list: "Errands", due: start, dueHasTime: true, notes: "about Friday"))
+            #expect(fake.savedReminders == [added])
         }
 
         /// A reminder due at a time keeps its instant when the Mac's zone changes before it is due: its
@@ -1086,21 +1101,18 @@ extension EventKitTests {
             _ = try await events.add(ReminderItem(title: "Call back", list: "", due: midnight, dueHasTime: false, notes: nil))
             _ = try await events.add(ReminderItem(title: "Call back", list: "", due: nil, dueHasTime: false, notes: nil))
 
-            let saved = fake.saved.compactMap { $0 as? EKReminder }
-            guard saved.count == 4 else {
-                Issue.record("expected four reminders saved, got \(saved.count)")
+            guard fake.savedReminders.count == 4 else {
+                Issue.record("expected four reminders saved, got \(fake.savedReminders.count)")
                 return
             }
-            for timed in saved.prefix(2) {
-                let alarms = timed.alarms ?? []
-                let savedDue = EventKitStore.reminderItem(timed).due
+            for timed in 0..<2 {
+                let savedDue = fake.savedReminders[timed].due
                 #expect(savedDue != nil)
-                #expect(alarms.count == 1)
-                #expect(alarms.first?.absoluteDate == savedDue)
+                #expect(fake.savedAlarms[timed] == [savedDue])
             }
-            #expect(EventKitStore.reminderItem(saved[1]).due == midnight)
-            #expect((saved[2].alarms ?? []).isEmpty)
-            #expect((saved[3].alarms ?? []).isEmpty)
+            #expect(fake.savedReminders[1].due == midnight)
+            #expect(fake.savedAlarms[2].isEmpty)
+            #expect(fake.savedAlarms[3].isEmpty)
         }
 
         /// With no default calendar or list, nothing is saved and the app is told which.

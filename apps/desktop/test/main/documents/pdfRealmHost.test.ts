@@ -57,11 +57,19 @@ test.each([
   await expect(read(probe)).rejects.toThrow(unreadable);
 });
 
+/** The run's clock moves on 10 ms each time it is read, so a busy machine adds nothing to it. */
 test("a run past its deadline is ended, even inside one long job", async () => {
   realm.timeout = 200;
   const started = Date.now();
-  await expect(read(async () => { for (;;); })).rejects.toThrow(unreadable);
-  expect(Date.now() - started).toBeLessThan(5_000);
+  let now = started;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
+  try {
+    await expect(read(async () => { for (;;); })).rejects.toThrow(unreadable);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(now - started).toBeGreaterThanOrEqual(realm.timeout);
+  expect(now - started).toBeLessThan(5_000);
 });
 
 /** A parse error's message may quote the document: none of it leaves the realm. */
