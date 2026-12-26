@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import { LocalDateTime } from "../../util/localDateTime.js";
-import type { CalendarEvent, EventEditor } from "./calendar.js";
+import type { CalendarEvent, EventEditor, EventScope } from "./calendar.js";
 import { ToolArgumentError, type ToolConversation } from "./contract.js";
 
 /**
@@ -12,9 +12,6 @@ import { ToolArgumentError, type ToolConversation } from "./contract.js";
  * occurrence is changed or deleted, and what is refused. The iPhone app and the Thunderbird add-on have
  * the same rules (ADR-DESK-060, amendment 2026-12-25).
  */
-
-/** What a call covers: every occurrence (an event that happens once has one), or the one named. */
-export type OccurrencesMeant = "all" | "thisOnly";
 
 const doneWord = { change: "changed", delete: "deleted" };
 
@@ -51,7 +48,7 @@ export class SeriesQuestion {
 
   /** The occurrences of `event`, read at `occurrence`, that a call means by `whichOnes`
    * (`which_ones`). Throws what the model is told: to ask the user first, or what is refused. */
-  async occurrencesMeant(whichOnes: unknown, id: string, event: CalendarEvent, occurrence: Date | null, conversation: ToolConversation): Promise<OccurrencesMeant> {
+  async occurrencesMeant(whichOnes: unknown, id: string, event: CalendarEvent, occurrence: Date | null, conversation: ToolConversation): Promise<EventScope> {
     if (!event.recurrence && !event.isDetached) return "all";
     if (whichOnes === "from_a_date_on" && !(await this.isFirst(id, event, occurrence))) {
       // The day the calendar shows it on, which is another than its recurrence_id's once it was moved.

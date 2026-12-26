@@ -361,11 +361,14 @@ third = call('calendarEdit', {'id':series['id'], 'occurrence':week(2), 'scope':'
     'start':week(2)+3600000, 'end':week(2)+7200000, **unchanged})
 assert third['isDetached'] and third['id'] != series['id'] and third['id'].startswith(series['id'] + '|'), third
 assert third['occurrence'] == week(2) and third['start'] == week(2)+3600000 and third['recurrence'] == rule(count=30)
+# Stored as one occurrence, without the rule: with it, another app would repeat it as a series of its own.
+_, third_uid, third_rid = third['id'].split('|')
+third_stored = calendar_client.get_object_sync(third_uid, third_rid, None)[1].as_ical_string()
+assert 'RECURRENCE-ID' in third_stored and 'RRULE' not in third_stored, third_stored
 assert [row['start'] for row in rows('Weekly sync')] == [week(k) for k in range(30) if k != 2]
 assert call('calendarEvent', {'id':series['id'], 'occurrence':week(2)})['id'] == third['id']
 assert call('calendarEdit', {'id':third['id'], 'occurrence':None, 'scope':'thisOnly', 'location':'Room 4', **unchanged})['location'] == 'Room 4'
 assert call('calendarEdit', {'id':third['id'], 'occurrence':None, 'scope':'thisOnly', 'location':'', **unchanged})['location'] is None
-call('calendarEdit', {'id':third['id'], 'occurrence':None, 'scope':'thisOnly', 'recurrence':None, **unchanged}, False)
 print('EDS one occurrence changed alone, then by its own id, passed')
 
 assert refused('calendarEdit', {'id':series['id'], 'occurrence':None, 'scope':'all', **{**unchanged, 'exclude':[week(4), week(4)+5*3600000]}}) == 'noSuchEvent'
@@ -384,26 +387,8 @@ assert all(row['end'] - row['start'] == 5400000 for row in later)
 assert [row['start'] for row in rows('Third moved')] == [week(2)+3600000]
 print('EDS series moved by days to a new time of day, keeping the length confirmed, passed')
 
-following = call('calendarEdit', {'id':series['id'], 'occurrence':at(20, 1, 30), 'scope':'thisAndFollowing', 'title':'Later sync',
-    'start':at(20, 1, 120), 'end':at(20, 1, 180), **unchanged})
-assert following['id'] != series['id'] and following['id'].count('|') == 1 and following['occurrence'] == following['start'], following
-assert following['recurrence'] == rule(count=10), following
-assert [row['start'] for row in rows('Later sync')] == [at(k, 1, 120) for k in range(20, 30)]
-assert [row['start'] for row in rows('Weekly sync')] == [at(k, 1, 30) for k in range(20)]
-assert call('calendarEvent', {'id':series['id'], 'occurrence':None})['recurrence'] == rule(count=20)
-single = call('calendarEdit', {'id':following['id'], 'occurrence':None, 'scope':'all', 'recurrence':None, **unchanged})
-assert single['recurrence'] is None and single['occurrence'] is None and len(rows('Later sync')) == 1
-print('EDS this and following split into a series of its own, and a rule ended, passed')
-
-daily = call('calendarEdit', {'id':following['id'], 'occurrence':None, 'scope':'all',
-    'recurrence':rule(frequency='DAILY', until=at(20, 3, 120)), **unchanged})
-assert daily['recurrence'] == rule(frequency='DAILY', until=at(20, 3, 120)), daily
-assert len(rows('Later sync')) == 3
-assert call('calendarDelete', {'id':following['id']}) == {} and rows('Later sync') == []
-print('EDS a rule set on a single event, with a timed end, passed')
-
 assert call('calendarDelete', {'id':third['id']}) == {} and rows('Third moved') == []
-assert len(rows('Weekly sync')) == 20
+assert len(rows('Weekly sync')) == 30
 assert call('calendarDelete', {'id':series['id']}) == {} and rows('Weekly sync') == []
 assert refused('calendarDelete', {'id':series['id']}) == 'noSuchEvent'
 print('EDS deletion of one changed occurrence, then of a series, passed')
@@ -487,13 +472,6 @@ assert [row['start'] for row in rows('Renamed series')] == [week(k) for k in ran
 assert call('calendarDelete', {'id':excluding['id']}) == {}
 print('EDS occurrences deleted together with another change stay deleted, passed')
 
-whole = call('calendarAdd', event(title='Whole from first', start=week(16), end=week(16)+3600000, recurrence=rule(count=4)))
-renamed = call('calendarEdit', {'id':whole['id'], 'occurrence':week(16), 'scope':'thisAndFollowing', 'title':'Whole renamed', **unchanged})
-assert renamed['id'] == whole['id'] and renamed['recurrence'] == rule(count=4), renamed
-assert [row['start'] for row in rows('Whole renamed')] == [week(k) for k in range(16, 20)] and rows('Whole from first') == []
-assert call('calendarDelete', {'id':whole['id']}) == {}
-print('EDS this and following from the first occurrence changes the series without splitting it, passed')
-
 day_weeks = lambda k: ms(first_day + datetime.timedelta(weeks=k))
 weekly_days = call('calendarAdd', event(title='Day weekly', start=day_weeks(17), end=day_weeks(17), isAllDay=True, recurrence=rule(count=3)))
 alone_day = call('calendarEdit', {'id':weekly_days['id'], 'occurrence':day_weeks(18), 'scope':'thisOnly', 'title':'Day moved alone', **unchanged})
@@ -503,56 +481,17 @@ assert [(row['start'], row['isAllDay']) for row in rows('Day moved alone')] == [
 assert call('calendarDelete', {'id':weekly_days['id']}) == {} and rows('Day moved alone') == []
 print('EDS one day of an all-day series changed alone, without a second copy, passed')
 
-ruled = call('calendarAdd', event(title='Rule split', start=week(20), end=week(20)+3600000, recurrence=rule(count=6)))
-later_rule = rule(frequency='DAILY', until=at(23, 2, 60))
-split = call('calendarEdit', {'id':ruled['id'], 'occurrence':week(23), 'scope':'thisAndFollowing', 'recurrence':later_rule, **unchanged})
-assert split['id'] != ruled['id'] and split['recurrence'] == later_rule, split
-assert call('calendarEvent', {'id':ruled['id'], 'occurrence':None})['recurrence'] == rule(count=3)
-assert [row['start'] for row in rows('Rule split')] == [week(20), week(21), week(22), week(23), at(23, 1), at(23, 2)]
-assert call('calendarDelete', {'id':ruled['id']}) == {} and call('calendarDelete', {'id':split['id']}) == {}
-print('EDS a new rule from one occurrence on leaves the ones before it as they were, passed')
-
-# A single event saved in UTC, made to repeat weekly: its occurrences keep the time of day in the
-# user's zone across a daylight-saving change, as one created repeating does.
-made = call('calendarAdd', event(title='Made weekly'))
-assert made['timeZone'] == 'UTC', made
-weekly = call('calendarEdit', {'id':made['id'], 'occurrence':None, 'scope':'all', 'recurrence':rule(count=30), **unchanged})
-assert weekly['timeZone'] == ('UTC' if zone in ('UTC', 'Etc/UTC') else zone), (weekly, zone)
-assert [row['start'] for row in rows('Made weekly')] == [week(k) for k in range(30)]
-assert call('calendarDelete', {'id':made['id']}) == {}
-print('EDS a single event made to repeat keeps its local time of day, passed')
-
-# A change from one occurrence on is made to the new series as confirmed: EDS counts a split's
-# COUNT from the series it ends, and puts back a start that still falls on one of its occurrences.
-counted = call('calendarAdd', event(title='Counted split', start=week(24), end=week(24)+3600000, recurrence=rule(count=6)))
-# Another event already starting there is not the new series.
-same_time = call('calendarAdd', event(title='Same time', start=week(27), end=week(27)+1800000))
-counted_new = call('calendarEdit', {'id':counted['id'], 'occurrence':week(27), 'scope':'thisAndFollowing',
-    'recurrence':rule(frequency='DAILY', count=5), **unchanged})
-assert counted_new['id'] not in (None, counted['id']) and counted_new['recurrence'] == rule(frequency='DAILY', count=5), counted_new
-assert [row['start'] for row in rows('Counted split')] == [week(24), week(25), week(26)] + [at(27, day) for day in range(5)]
-assert [row['start'] for row in rows('Same time')] == [week(27)]
-assert call('calendarDelete', {'id':counted['id']}) == {} and call('calendarDelete', {'id':counted_new['id']}) == {} and call('calendarDelete', {'id':same_time['id']}) == {}
-daily_split = call('calendarAdd', event(title='Daily split', start=week(28), end=week(28)+3600000, recurrence=rule(frequency='DAILY', count=6)))
-earlier = call('calendarEdit', {'id':daily_split['id'], 'occurrence':at(28, 3), 'scope':'thisAndFollowing', 'title':'Daily earlier',
-    'start':at(28, 2), 'end':at(28, 2)+3600000, **unchanged})
-assert earlier['id'] not in (None, daily_split['id']) and earlier['start'] == at(28, 2) and earlier['recurrence'] == rule(frequency='DAILY', count=3), earlier
-assert [row['start'] for row in rows('Daily split')] == [at(28, day) for day in range(3)]
-assert [row['start'] for row in rows('Daily earlier')] == [at(28, day) for day in range(2, 5)]
-assert call('calendarDelete', {'id':daily_split['id']}) == {} and call('calendarDelete', {'id':earlier['id']}) == {}
-print('EDS this and following saves a new counted rule and a start moved back by whole days as confirmed, passed')
-
-# A series another app stored in UTC keeps its instants when only its rule changes.
+# A series another app stored in UTC keeps its instants when it is renamed.
 utc_series = ICalGLib.Component.new_from_string(f'BEGIN:VEVENT\r\nUID:utc-series\r\nSUMMARY:UTC series\r\nDTSTART:{utc(week(0))}\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;COUNT=30\r\nEND:VEVENT\r\n')
 assert calendar_client.create_object_sync(utc_series, ECal.OperationFlags.NONE, None)[0]
 utc_starts = [row['start'] for row in rows('UTC series')]
 assert len(utc_starts) == 30
 utc_first = rows('UTC series')[0]
-ended = call('calendarEdit', {'id':utc_first['id'], 'occurrence':None, 'scope':'all', 'recurrence':rule(count=20), **unchanged})
-assert ended['timeZone'] == 'UTC' and ended['recurrence'] == rule(count=20), ended
-assert [row['start'] for row in rows('UTC series')] == utc_starts[:20]
+named_anew = call('calendarEdit', {'id':utc_first['id'], 'occurrence':None, 'scope':'all', 'title':'UTC renamed', **unchanged})
+assert named_anew['timeZone'] == 'UTC' and named_anew['recurrence'] == rule(count=30), named_anew
+assert [row['start'] for row in rows('UTC renamed')] == utc_starts and rows('UTC series') == []
 assert call('calendarDelete', {'id':utc_first['id']}) == {}
-print('EDS a rule changed on a series stored in UTC leaves its instants as they were, passed')
+print('EDS a change to a series stored in UTC leaves its instants as they were, passed')
 
 # Every rule field the app writes reads back as written, and is stored as RFC 5545 says it.
 weekday = lambda code, week=0: {'weekday':['SU','MO','TU','WE','TH','FR','SA'].index(code)+1, 'week':week}
@@ -619,36 +558,15 @@ assert rows('Read only event') == [] and rows('No default event') == [] and len(
 assert call('calendarDelete', {'id':writable['id']}) == {}
 print('EDS a read-only calendar and a missing default calendar refuse without saving, passed')
 
-# A split names its occurrence in the series' own zone, as EDS's server backends (Google, CalDAV,
-# Exchange) take it for the new series' start; its local backend converts it itself, so what the
-# backend receives is read here (recorded at the library boundary).
-record = os.path.join(os.environ['HOME'], 'split-recurrence-id.txt')
-zoned = call('calendarAdd', event(title='Zoned split', start=week(34), end=week(34)+3600000, recurrence=rule(count=6)))
-recorded = subprocess.run([executable], input=json.dumps({'method':'calendarEdit', 'params':{'id':zoned['id'], 'occurrence':week(36),
-    'scope':'thisAndFollowing', 'title':'Zoned later', **unchanged}})+'\n', text=True, capture_output=True, timeout=20,
-    env={**os.environ, 'LD_PRELOAD':sys.argv[2], 'VOICE_PRODUCTIVITY_FAULT':'record', 'VOICE_PRODUCTIVITY_RECORD':record})
-assert recorded.returncode == 0, recorded.stderr
-# One line per split, unfolded (RFC 5545 folds a long one).
-[named] = open(record).read().replace('\r\n ', '').replace('\n ', '').splitlines()
-assert named.rstrip('Z').endswith(':' + (day0 + datetime.timedelta(weeks=36)).strftime('%Y%m%dT%H%M%S')), named
-if zone not in ('UTC', 'Etc/UTC'): assert ';TZID=' in named and zone in named, named
-assert [row['start'] for row in rows('Zoned split')] == [week(34), week(35)] and [row['start'] for row in rows('Zoned later')] == [week(k) for k in range(36, 40)]
-assert call('calendarDelete', {'id':zoned['id']}) == {} and call('calendarDelete', {'id':json.loads(recorded.stdout)['id']}) == {}
-print("EDS a split names its occurrence in the series' zone, as a server backend keeps it, passed")
-
-# Where the series' start is excluded, EDS counts the next occurrence as the first and changes the
-# whole series from it: so does the helper.
+# Where the series' start was deleted, moving the series from the first occurrence left moves every one
+# by as much from the series' own start, which comes back as the confirmation says deleted ones do.
 first_gone = call('calendarAdd', event(title='First excluded', start=week(35), end=week(35)+3600000, recurrence=rule(frequency='DAILY', count=5)))
 call('calendarEdit', {'id':first_gone['id'], 'occurrence':None, 'scope':'all', **{**unchanged, 'exclude':[week(35)]}})
-renamed_first = call('calendarEdit', {'id':first_gone['id'], 'occurrence':at(35, 1), 'scope':'thisAndFollowing', 'title':'First excluded renamed', **unchanged})
-assert renamed_first['id'] == first_gone['id'] and renamed_first['recurrence'] == rule(frequency='DAILY', count=5), renamed_first
-assert [row['start'] for row in rows('First excluded renamed')] == [at(35, day) for day in range(1, 5)] and rows('First excluded') == []
-# Moved from there, every occurrence moves by as much from the series' own start, which comes back as
-# the confirmation says deleted ones do; the count is the series'.
-call('calendarEdit', {'id':first_gone['id'], 'occurrence':at(35, 1), 'scope':'thisAndFollowing', 'start':at(35, 1, 60), 'end':at(35, 1, 120), **unchanged})
-assert [row['start'] for row in rows('First excluded renamed')] == [at(35, day, 60) for day in range(5)]
+assert [row['start'] for row in rows('First excluded')] == [at(35, day) for day in range(1, 5)]
+call('calendarEdit', {'id':first_gone['id'], 'occurrence':at(35, 1), 'scope':'all', 'start':at(35, 1, 60), 'end':at(35, 1, 120), **unchanged})
+assert [row['start'] for row in rows('First excluded')] == [at(35, day, 60) for day in range(5)]
 assert call('calendarDelete', {'id':first_gone['id']}) == {}
-print('EDS this and following from the first occurrence left after an excluded start changes the series, passed')
+print('EDS a series moved from the first occurrence left after a deleted start moves whole, passed')
 
 # A series another app changed from one occurrence on (RANGE), or whose rule the app reads only in
 # part (RDATE, EXRULE), is changed in the calendar app, though it can be deleted here.
@@ -661,7 +579,7 @@ for uid, extra in [('ranged-series', None), ('extra-dates', 'RDATE:' + utc(week(
     before = rows(uid) + rows(uid + ' later')
     assert before and all(row['recurrence'] is not None for row in before), before
     for row in before:
-        for scope in ['all', 'thisOnly', 'thisAndFollowing']:
+        for scope in ['all', 'thisOnly']:
             assert refused('calendarEdit', {'id':row['id'], 'occurrence':row['occurrence'], 'scope':scope, 'title':'Changed here', **unchanged}) == 'unsupportedRecurrence', (uid, row, scope)
     assert rows(uid) + rows(uid + ' later') == before and rows('Changed here') == []
     assert call('calendarDelete', {'id':before[0]['id']}) == {} and rows(uid) == [] and rows(uid + ' later') == []
@@ -676,21 +594,7 @@ assert [row['start'] for row in floating_rows] == [week(k) for k in range(30)], 
 call('calendarEdit', {'id':floating_rows[0]['id'], 'occurrence':week(3), 'scope':'all', 'start':at(3, 0, 30), 'end':at(3, 0, 90), **unchanged})
 assert [row['start'] for row in rows('Floating series')] == [at(k, 0, 30) for k in range(30)]
 assert call('calendarDelete', {'id':floating_rows[0]['id']}) == {}
-# Changed from its first occurrence on, a floating series changes as a whole, as EDS decides it
-# from the recurrence id it parses; from a later one it is split there, at the same local time.
-floating_first = ICalGLib.Component.new_from_string(f'BEGIN:VEVENT\r\nUID:floating-first\r\nSUMMARY:Floating first\r\nDTSTART:{floating_start}\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT\r\n')
-assert calendar_client.create_object_sync(floating_first, ECal.OperationFlags.NONE, None)[0]
-first_rows = rows('Floating first')
-call('calendarEdit', {'id':first_rows[0]['id'], 'occurrence':week(0), 'scope':'thisAndFollowing', 'title':'Floating renamed', **unchanged})
-assert [row['start'] for row in rows('Floating renamed')] == [week(k) for k in range(4)] and rows('Floating first') == []
-assert {row['id'] for row in rows('Floating renamed')} == {first_rows[0]['id']}
-renamed = rows('Floating renamed')
-call('calendarEdit', {'id':renamed[0]['id'], 'occurrence':week(2), 'scope':'thisAndFollowing', 'title':'Floating later', **unchanged})
-assert [row['start'] for row in rows('Floating renamed')] == [week(0), week(1)]
-assert [row['start'] for row in rows('Floating later')] == [week(2), week(3)]
-for title in ['Floating renamed', 'Floating later']:
-    assert call('calendarDelete', {'id':rows(title)[0]['id']}) == {}
-print('EDS a floating series moved keeps its local time of day, changed from its first occurrence as a whole, passed')
+print('EDS a floating series moved keeps its local time of day, passed')
 
 # An occurrence another app changed alone, under its own zoned recurrence id, is deleted as itself.
 new_york = ZoneInfo('America/New_York')
@@ -707,33 +611,6 @@ assert rows('York alone') == [] and [row['start'] for row in rows('York series')
 assert call('calendarDelete', {'id':york_rows[0]['id']}) == {}
 print('EDS an occurrence changed alone by another app, deleted by its date from the series, passed')
 
-# A split past an occurrence changed on its own is refused before anything is written: EDS would drop
-# that change (its local backend) or leave it to the old series (its server ones). Split after it, or
-# with it dropped in the same change, it goes ahead.
-kept = call('calendarAdd', event(title='Kept series', start=at(10, 2), end=at(10, 2, 60), recurrence=rule(count=8)))
-call('calendarEdit', {'id':kept['id'], 'occurrence':at(14, 2), 'scope':'thisOnly', 'title':'Moved alone', 'start':at(14, 3), 'end':at(14, 3, 60), **unchanged})
-kept_before = rows('Kept series') + rows('Moved alone')
-assert [row['start'] for row in kept_before] == [at(k, 2) for k in range(10, 18) if k != 14] + [at(14, 3)], kept_before
-for extra in [[], [at(11, 2)]]:
-    assert refused('calendarEdit', {'id':kept['id'], 'occurrence':at(12, 2), 'scope':'thisAndFollowing', 'title':'Kept renamed', **{**unchanged, 'exclude':extra}}) == 'unsupportedRecurrence'
-assert rows('Kept series') + rows('Moved alone') == kept_before and rows('Kept renamed') == []
-# From the series' own start the whole series changes, which keeps the changed one.
-call('calendarEdit', {'id':kept['id'], 'occurrence':at(10, 2), 'scope':'thisAndFollowing', 'location':'Room 2', **unchanged})
-assert [(row['start'], row['location']) for row in rows('Kept series')] == [(at(k, 2), 'Room 2') for k in range(10, 18) if k != 14] and len(rows('Moved alone')) == 1
-# Dropping occurrences alone splits nothing, so it goes ahead.
-call('calendarEdit', {'id':kept['id'], 'occurrence':at(12, 2), 'scope':'thisAndFollowing', **{**unchanged, 'exclude':[at(17, 2)]}})
-assert [row['start'] for row in rows('Kept series')] == [at(k, 2) for k in range(10, 17) if k != 14] and len(rows('Moved alone')) == 1
-call('calendarEdit', {'id':kept['id'], 'occurrence':at(15, 2), 'scope':'thisAndFollowing', 'title':'Kept later', **unchanged})
-assert [row['start'] for row in rows('Kept later')] == [at(k, 2) for k in range(15, 17)] and [row['start'] for row in rows('Moved alone')] == [at(14, 3)]
-call('calendarEdit', {'id':kept['id'], 'occurrence':at(12, 2), 'scope':'thisAndFollowing', 'title':'Kept renamed', **{**unchanged, 'exclude':[at(14, 2)]}})
-assert rows('Moved alone') == [] and [row['start'] for row in rows('Kept renamed')] == [at(12, 2), at(13, 2)]
-assert [row['start'] for row in rows('Kept series')] == [at(10, 2), at(11, 2)]
-# One occurrence can't take a rule of its own.
-call('calendarEdit', {'id':kept['id'], 'occurrence':at(10, 2), 'scope':'thisOnly', 'recurrence':rule(count=2), **unchanged}, succeeds=False)
-for title in ['Kept series', 'Kept renamed', 'Kept later']:
-    assert call('calendarDelete', {'id':rows(title)[0]['id']}) == {}
-print('EDS a split past an occurrence changed on its own refused, after it or dropping it made, passed')
-
 # A single event is found at its own start only, has no occurrences to drop, and each change raises its
 # sequence (attendees' calendars take an update by it, RFC 5546).
 single = call('calendarAdd', event(title='Single kept', start=at(20, 3), end=at(20, 3, 60)))
@@ -747,16 +624,6 @@ assert calendar_client.get_object_sync(single_uid, None, None)[1].get_sequence()
 assert call('calendarDelete', {'id':single['id']}) == {}
 print('EDS a single event found at its start only, nothing to drop, its sequence raised by a change, passed')
 
-# An all-day series split from a later day: both parts stay all day, the new one from that day.
-day = lambda k: ms(first_day + datetime.timedelta(weeks=k, days=5))
-day_split = call('calendarAdd', event(title='Day split', isAllDay=True, start=day(21), end=day(21), recurrence=rule(count=5)))
-call('calendarEdit', {'id':day_split['id'], 'occurrence':day(23), 'scope':'thisAndFollowing', 'title':'Day split later', **unchanged})
-assert [(row['start'], row['isAllDay']) for row in rows('Day split')] == [(day(k), True) for k in range(21, 23)]
-assert [(row['start'], row['isAllDay']) for row in rows('Day split later')] == [(day(k), True) for k in range(23, 26)]
-for title in ['Day split', 'Day split later']:
-    assert call('calendarDelete', {'id':rows(title)[0]['id']}) == {}
-print('EDS an all-day series split from a later day stays all day, passed')
-
 # A series with an end made all day, then timed again: its end is written as its start is (RFC 5545
 # 3.3.10), and the same occurrences stay.
 def until_text(row):
@@ -767,13 +634,15 @@ assert until_text(until_series).endswith('Z')
 call('calendarEdit', {'id':until_series['id'], 'occurrence':at(26, 4), 'scope':'all', 'isAllDay':True, 'start':ms(first_day + datetime.timedelta(weeks=26, days=4)), 'end':ms(first_day + datetime.timedelta(weeks=26, days=4)), **unchanged})
 assert 'T' not in until_text(until_series), until_text(until_series)
 assert [row['start'] for row in rows('Until series')] == [ms(first_day + datetime.timedelta(weeks=k, days=4)) for k in range(26, 29)]
-call('calendarEdit', {'id':until_series['id'], 'occurrence':ms(first_day + datetime.timedelta(weeks=26, days=4)), 'scope':'all', 'isAllDay':False, 'start':at(26, 4), 'end':at(26, 4, 60), **unchanged})
+timed_again = call('calendarEdit', {'id':until_series['id'], 'occurrence':ms(first_day + datetime.timedelta(weeks=26, days=4)), 'scope':'all', 'isAllDay':False, 'start':at(26, 4), 'end':at(26, 4, 60), **unchanged})
 assert until_text(until_series).endswith('Z') and [row['start'] for row in rows('Until series')] == [at(k, 4) for k in range(26, 29)]
+# Timed again in the user's zone, so it keeps its time of day across a daylight-saving change.
+assert timed_again['timeZone'] == ('UTC' if zone in ('UTC', 'Etc/UTC') else zone), (timed_again, zone)
 assert call('calendarDelete', {'id':until_series['id']}) == {}
 print('EDS a series with an end made all day and timed again keeps its end in the start\'s form, passed')
 
 # A rule another app stored with a week start (every other week counts from it): made all day, only its
-# end is rewritten; its rule changed, the week start stays; a rule without an end is left as stored.
+# end is rewritten; a rule without an end is left as stored.
 def rule_text(row):
     return calendar_client.get_object_sync(row['id'].split('|')[1], None, None)[1].get_first_property(ICalGLib.PropertyKind.RRULE_PROPERTY).as_ical_string().replace('\r\n ', '').strip()
 tuesday = (day0 + datetime.timedelta(weeks=30)).astimezone(datetime.timezone.utc)
@@ -789,9 +658,6 @@ first_date = datetime.datetime.combine(week_dates[0], datetime.time())
 call('calendarEdit', {'id':week_rows[0]['id'], 'occurrence':week_rows[0]['occurrence'], 'scope':'all', 'isAllDay':True, 'start':ms(first_date), 'end':ms(first_date), **unchanged})
 assert dates('Week start') == week_dates and all(row['isAllDay'] for row in rows('Week start'))
 assert 'WKST=SU' in rule_text(week_rows[0]) and 'T' not in rule_text(week_rows[0]).split('UNTIL=')[1].split(';')[0], rule_text(week_rows[0])
-longer = {**rows('Week start')[0]['recurrence'], 'until':ms(first_date + datetime.timedelta(weeks=9))}
-call('calendarEdit', {'id':week_rows[0]['id'], 'occurrence':rows('Week start')[0]['occurrence'], 'scope':'all', 'recurrence':longer, **unchanged})
-assert 'WKST=SU' in rule_text(week_rows[0]) and dates('Week start')[:len(week_dates)] == week_dates and len(dates('Week start')) > len(week_dates), (rule_text(week_rows[0]), dates('Week start'))
 assert call('calendarDelete', {'id':week_rows[0]['id']}) == {}
 counted = ICalGLib.Component.new_from_string(f'BEGIN:VEVENT\r\nUID:week-counted\r\nSUMMARY:Week counted\r\nDTSTART:{stamp(tuesday)}\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,SU;WKST=SU;COUNT=4\r\nEND:VEVENT\r\n')
 assert calendar_client.create_object_sync(counted, ECal.OperationFlags.NONE, None)[0]
@@ -802,15 +668,15 @@ call('calendarEdit', {'id':counted_rows[0]['id'], 'occurrence':counted_rows[0]['
 rule_value = lambda text: text.split(':', 1)[1]
 assert rule_value(rule_text(counted_rows[0])) == rule_value(counted_rule) and dates('Week counted') == counted_dates, (counted_rule, rule_text(counted_rows[0]))
 assert call('calendarDelete', {'id':counted_rows[0]['id']}) == {}
-print('EDS a rule with its own week start keeps it made all day and with its rule changed, and an endless one is left as stored, passed')
+print('EDS a rule with its own week start keeps it made all day, and one without an end date is left as stored, passed')
 
-# A check leaves the calendar exactly as it was, over every scope, with occurrences to delete, a split and
-# a deletion; one that isn't read as true or false is refused, never taken for the write.
+# A check leaves the calendar exactly as it was, over every scope, with occurrences to delete, and a
+# deletion; one that isn't read as true or false is refused, never taken for the write.
 looked = call('calendarAdd', event(title='Looked at', start=at(35, 1), end=at(35, 1, 60), recurrence=rule(count=5)))
 everything = lambda: sorted(component.as_ical_string() for component in calendar_client.get_object_list_sync('#t', None)[1])
 before = everything()
 checks = [('calendarAdd', event(title='Only checked', recurrence=rule(count=2))), ('calendarDelete', {'id':looked['id']})]
-for scope, occurrence in [('all', None), ('all', at(36, 1)), ('thisOnly', at(36, 1)), ('thisAndFollowing', at(36, 1)), ('thisAndFollowing', at(35, 1))]:
+for scope, occurrence in [('all', None), ('all', at(36, 1)), ('thisOnly', at(36, 1))]:
     checks.append(('calendarEdit', {'id':looked['id'], 'occurrence':occurrence, 'scope':scope, 'title':'Only checked', **{**unchanged, 'exclude':[at(38, 1)]}}))
 for method, params in checks:
     result = answer(method, {**params, 'check':True})
@@ -824,8 +690,10 @@ print('EDS a check answers for every write and scope and changes nothing, passed
 
 # Requests the app never sends are refused and change nothing: the helper checks its input behind the app.
 checked = call('calendarAdd', event(title='Checked fields', start=at(33, 1), end=at(33, 1, 60)))
-for change in [{'scope':'some'}, {'title':''}, {'availability':'maybe'}, {'isAllDay':'yes'}, {'recurrence':rule(interval=0)}, {'recurrence':rule(count=0)}]:
+for change in [{'scope':'some'}, {'scope':'thisAndFollowing'}, {'title':''}, {'availability':'maybe'}, {'isAllDay':'yes'}]:
     call('calendarEdit', {'id':checked['id'], 'occurrence':None, 'scope':'all', 'title':'Checked renamed', **unchanged, **change}, succeeds=False)
+for repeat in [rule(interval=0), rule(count=0)]:
+    call('calendarAdd', event(title='Checked renamed', recurrence=repeat), succeeds=False)
 assert [row['title'] for row in rows('Checked fields')] == ['Checked fields'] and rows('Checked renamed') == []
 assert call('calendarDelete', {'id':checked['id']}) == {}
 print('EDS requests the app never sends refused, changing nothing, passed')

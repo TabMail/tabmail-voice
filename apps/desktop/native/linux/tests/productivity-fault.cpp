@@ -3,7 +3,6 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #include <libecal/libecal.h>
 #include <dlfcn.h>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 namespace {
@@ -72,18 +71,4 @@ extern "C" gboolean e_client_is_readonly(EClient* client) {
 extern "C" ESource* e_source_registry_ref_default_calendar(ESourceRegistry* registry) {
     if (mode("nodefault")) return nullptr;
     return next<decltype(&e_source_registry_ref_default_calendar)>("e_source_registry_ref_default_calendar")(registry);
-}
-// `record`: the RECURRENCE-ID each split (THIS_AND_FUTURE) names is appended to the file
-// VOICE_PRODUCTIVITY_RECORD names, as the backend receives it.
-extern "C" gboolean e_cal_client_modify_object_sync(ECalClient* client, ICalComponent* component, ECalObjModType mod, ECalOperationFlags flags,
-    GCancellable* cancel, GError** error) {
-    const char* path = std::getenv("VOICE_PRODUCTIVITY_RECORD");
-    if (mode("record") && path && mod == E_CAL_OBJ_MOD_THIS_AND_FUTURE) {
-        ICalProperty* rid = i_cal_component_get_first_property(component, I_CAL_RECURRENCEID_PROPERTY);
-        gchar* text = rid ? i_cal_property_as_ical_string(rid) : nullptr;
-        if (FILE* file = std::fopen(path, "a")) { std::fputs(text ? text : "none\n", file); std::fclose(file); }
-        g_free(text);
-        if (rid) g_object_unref(rid);
-    }
-    return next<decltype(&e_cal_client_modify_object_sync)>("e_cal_client_modify_object_sync")(client, component, mod, flags, cancel, error);
 }

@@ -185,8 +185,6 @@ enum EventScope: String, Sendable {
     case all
     /// Only the occurrence named.
     case thisOnly
-    /// The occurrence named and every one after it, split off as a series of their own.
-    case thisAndFollowing
 }
 
 /// A calendar events can be added to.
@@ -202,12 +200,6 @@ struct EventCalendar: Equatable, Sendable {
 
 /// What a change to an event sets; nil leaves a field as it is.
 struct EventChanges: Sendable {
-    enum Recurrence: Sendable, Equatable {
-        case keep
-        case clear
-        case set(EventRecurrence)
-    }
-
     var title: String?
     var start: Date?
     var end: Date?
@@ -219,7 +211,6 @@ struct EventChanges: Sendable {
     var invite: [EventAttendee] = []
     /// Lowercased emails.
     var uninvite: [String] = []
-    var recurrence: Recurrence = .keep
     /// Occurrences dropped from the series, by their starts.
     var exclude: [Date] = []
 }
@@ -390,9 +381,8 @@ final class EventKitStore {
         let target = try find(id: id, occurrence: occurrence)
         // An occurrence changed on its own is changed alone, as it is deleted: saved for the following
         // events, it would be saved over every later occurrence.
-        let repeats = target.hasRecurrenceRules && !target.isDetached
-        let edited = repeats && scope == .all ? try find(id: id, occurrence: nil) : target
-        var span: EKSpan = repeats && scope != .thisOnly ? .futureEvents : .thisEvent
+        let wholeSeries = target.hasRecurrenceRules && !target.isDetached && scope == .all
+        let edited = wholeSeries ? try find(id: id, occurrence: nil) : target
 
         if let title = changes.title { edited.title = title }
         if let isAllDay = changes.isAllDay { edited.isAllDay = isAllDay }
@@ -417,13 +407,6 @@ final class EventKitStore {
         if let location = changes.location { edited.location = location.isEmpty ? nil : location }
         if let notes = changes.notes { edited.notes = notes.isEmpty ? nil : notes }
         if let availability = changes.availability { edited.availability = availability == "free" ? .free : .busy }
-        switch changes.recurrence {
-        case .keep: break
-        case .clear: edited.recurrenceRules = nil
-        case .set(let recurrence): edited.recurrenceRules = [recurrence.rule]
-        }
-        // Set with `.thisEvent`, EventKit rewrites a new rule as a daily one.
-        if changes.recurrence != .keep { span = .futureEvents }
 
         if !changes.invite.isEmpty || !changes.uninvite.isEmpty {
             if !changes.invite.isEmpty { try requireInvitations(in: edited.calendar) }
@@ -436,7 +419,7 @@ final class EventKitStore {
                 guard Invitations.invite(attendee.email, name: attendee.name, to: edited) else { throw Failure.invitationsUnavailable.helperError }
             }
         }
-        try store.save(edited, span: span, commit: true)
+        try store.save(edited, span: wholeSeries ? .futureEvents : .thisEvent, commit: true)
         return Self.calendarEvent(edited)
     }
 

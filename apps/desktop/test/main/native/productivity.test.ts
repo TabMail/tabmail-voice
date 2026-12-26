@@ -177,6 +177,11 @@ describe("Native event editor boundary (Linux)", () => {
       title: "Sync", start, end: start + 3_600_000, isAllDay: false, location: null, notes: null, calendarId: "system-calendar", availability: "free",
       recurrence: { ...weekly, count: null, until: until.getTime() }, attendees: [{ email: "someone@example.com", name: "Someone" }],
     });
+    // A counted rule goes with its count and no last day, one without an end with neither.
+    for (const count of [6, null]) {
+      await new NativeEventStore(run, undefined, true).addEvent({ ...converted, recurrence: { ...weekly, count, until: null } });
+      expect(run.mock.lastCall?.[1]).toMatchObject({ recurrence: { ...weekly, count, until: null } });
+    }
     const plain = vi.fn().mockResolvedValue({ title: "Sync", calendar: "Personal", start, end: start, isAllDay: false, location: null, notes: null });
     await new NativeEventStore(plain).addEvent({ ...converted, end: new Date(start) });
     expect(plain).toHaveBeenCalledWith("calendarAdd", { title: "Sync", start, end: start, isAllDay: false, location: null, notes: null });
@@ -196,18 +201,15 @@ describe("Native event editor boundary (Linux)", () => {
     const [read] = await new NativeEventStore(run, undefined, true).events(new Date(start - 1), new Date(start + 1));
     expect(read?.attendees?.map((person) => person.status)).toEqual(answers);
   });
-  it("sends an edit's changes, keeping, ending or setting the rule", async () => {
+  it("sends an edit's changes over the occurrences asked", async () => {
     const run = vi.fn().mockResolvedValue(row);
     const editor = new NativeEventStore(run, undefined, true).editor;
     const changes = { start: new Date(start + 60_000), end: new Date(start + 120_000), invite: [{ email: "new@example.com", name: null, status: "pending" }], uninvite: ["old@example.com"], exclude: [new Date(start + 7 * 86_400_000)] };
-    await editor?.edit(row.id, new Date(start), "thisAndFollowing", changes);
-    expect(run).toHaveBeenLastCalledWith("calendarEdit", { id: row.id, occurrence: start, scope: "thisAndFollowing", start: start + 60_000, end: start + 120_000,
+    await editor?.edit(row.id, new Date(start), "thisOnly", changes);
+    expect(run).toHaveBeenLastCalledWith("calendarEdit", { id: row.id, occurrence: start, scope: "thisOnly", start: start + 60_000, end: start + 120_000,
       invite: [{ email: "new@example.com", name: null }], uninvite: ["old@example.com"], exclude: [start + 7 * 86_400_000] });
-    expect(JSON.stringify(run.mock.lastCall?.[1])).not.toContain("recurrence");
-    await editor?.edit(row.id, null, "all", { recurrence: null, invite: [], uninvite: [], exclude: [] });
-    expect(run.mock.lastCall?.[1]).toMatchObject({ recurrence: null, occurrence: null });
-    await editor?.edit(row.id, null, "all", { recurrence: { ...weekly, until: null }, invite: [], uninvite: [], exclude: [] });
-    expect(run.mock.lastCall?.[1]).toMatchObject({ recurrence: weekly });
+    await editor?.edit(row.id, null, "all", { title: "Kickoff", invite: [], uninvite: [], exclude: [] });
+    expect(run).toHaveBeenLastCalledWith("calendarEdit", { id: row.id, occurrence: null, scope: "all", title: "Kickoff", invite: [], uninvite: [], exclude: [] });
   });
   it("asks whether it would make a write with the write's own request, and writes nothing itself", async () => {
     const run = vi.fn().mockResolvedValue(row);
