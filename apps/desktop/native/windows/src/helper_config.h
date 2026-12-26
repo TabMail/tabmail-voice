@@ -23,6 +23,9 @@ inline constexpr unsigned long long accessibilityWatchdogMs = 2500;
 // screen read waits that long. A stop cannot cut the call short, so this is also the longest a stopped read can keep
 // the reader.
 inline constexpr uint32_t lookCopyMs = 30000;
+// Longest each look for a page of an excluded website may take before the focused field is read (ms), as the Mac's
+// `focusedFieldPageScanBudget`: the field is read every half second while corrections are watched.
+inline constexpr unsigned long long focusedFieldPageScanMs = 200;
 // Longest a terminal's field read for corrections may take (ms), in voice-field-reader: the app
 // asks for one every half second while it watches the field, and a read cut short gives no field.
 inline constexpr unsigned long long terminalFieldReadMs = 1000;

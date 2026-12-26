@@ -80,8 +80,9 @@ export interface DictationSettings {
   /** The user's name, sent with agent mode's requests so the backend can tell the user's own messages
    * on screen from other people's; empty when not set. */
   userName: string;
-  /** The user's dictionary words (ADR-DESK-038), typed and learned, each most recently used first: all
-   * of them for the cleanup, the most important for the speech model (`dictationVocabulary`). */
+  /** The user's dictionary words (ADR-DESK-038), typed and learned, each most recently used first:
+   * at most `config.cleanupDictionaryMaxWords` of them for the cleanup (`cleanupDictionary`), the most
+   * important for the speech model (`dictationVocabulary`). */
   dictionary: DictionaryWords;
   /** Whether the dictation's paste is watched to learn the user's corrections. */
   learnsWords: boolean;

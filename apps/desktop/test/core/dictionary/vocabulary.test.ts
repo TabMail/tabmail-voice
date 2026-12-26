@@ -92,6 +92,17 @@ describe("dictationVocabulary", () => {
     expect(dictationVocabulary({ typed, learned: ["Xyvora"] }, shown, ["brevalle", "Quillon"], false)).toEqual(sent.slice(0, 100));
   });
 
+  /** A word of the cleanup's dictionary that only the whole window shows, and that the first 100 left no room for, is no
+   * screen term: it reaches the cleanup in its own dictionary. */
+  test("a dictionary word in the whole window goes only in the cleanup's dictionary", () => {
+    const [typed, learned] = [words("Typed", 100), words("Learned", 50)];
+    // The screen's 30 leave the learned words 20 of the first 100.
+    const sent = dictationVocabulary({ typed, learned }, words("Shown", 30), ["Quillon", "LEARNED40", "Brevalle"], true);
+    expect(sent.slice(80, 100)).toEqual(learned.slice(0, 20));
+    expect(sent.slice(100)).toEqual(["Quillon", "Brevalle"]);
+    expect(cleanupDictionary({ typed, learned })).toContain("Learned40");
+  });
+
   /** #310: the cleanup's dictionary holds only 500 of the user's words, so a word past them that is
    * on screen goes as a screen term, never in neither list; one among them goes as the dictionary's. */
   test("a dictionary word past the cleanup's 500 goes as a screen term", () => {
