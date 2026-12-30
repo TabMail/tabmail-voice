@@ -27,9 +27,9 @@ adds TabMail's signed apt repository, so updates come with your system updates; 
 
 ## See it in action
 
-https://github.com/user-attachments/assets/eb30f9e0-971c-447b-8601-e2550767ee82
+https://github.com/user-attachments/assets/a21b61e3-122b-4755-a1cd-ace04cf75cc4
 
-Can't see the video? [Watch it on YouTube](https://youtu.be/q8aHxmUA8tE) · [Try TabMail Voice](https://tabmail.ai/voice)
+Can't see the video? [Watch it on YouTube](https://youtu.be/UIY4nkvZFQw) · [Try TabMail Voice](https://tabmail.ai/voice)
 
 [Audio-described version and captions](https://tabmail.ai/demo-accessibility/#voice).
 
