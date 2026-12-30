@@ -9,13 +9,13 @@
 Dictation that knows what you're talking about. Hold **Right Option (⌥)** on a Mac,
 or **Right Alt** on Windows and Linux, speak, and let go: your words are transcribed
 into whatever you're writing in. With screen reading enabled, visible names, acronyms,
-and terms help the transcriber recognize what you say. There is no separate filler-word or
-grammar cleanup pass.
+and terms help the transcriber recognize what you say. Smart dictation then removes filler
+words and fixes grammar; turn it off in Settings for faster, word-for-word text.
 
 Switch to **agent mode** to dictate an intention. “Count me in” uses the
-conversation on screen to write a reply. Use Answer to check your calendar and
-search the web, then ask Compose to write a reply using that conversation in the
-field you already have open. Review the result and send it yourself.
+conversation on screen to write a reply. One request can also look something up
+first: “Reply with two times I'm free this week” checks your calendar, then writes
+the reply in the field you already have open. Review the result and send it yourself.
 Speech is transcribed by TabMail's servers and isn't stored.
 
 Runs on macOS 15 or later (Apple Silicon and Intel), Windows 10 and 11 (x64 and Arm64) and
