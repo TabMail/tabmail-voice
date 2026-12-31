@@ -11,7 +11,7 @@
 #include <sstream>
 
 using namespace voice;
-static void require(bool value, std::source_location where = std::source_location::current()) { if (!value) { std::cerr << "check failed at line " << where.line() << "\n"; std::_Exit(1); } }
+static void require(bool value, std::source_location where = std::source_location::current()) { if (!value) { dprintf(STDERR_FILENO, "check failed at line %u\n", unsigned(where.line())); std::_Exit(1); } }
 struct Fixture {
     Object<GDBusConnection> bus;
     std::vector<unsigned char> original{'S', 'y', 'n', 't', 'h', 'e', 't', 'i', 'c'};
@@ -174,7 +174,7 @@ int main() {
     gchar* temporary = g_dir_make_tmp("voice-portal-test-XXXXXX", nullptr); require(temporary != nullptr);
     const std::string tokenPath = std::string(temporary) + "/token"; g_free(temporary);
     Fixture fixture; Output output; InputSession input(output, tokenPath); auto loop = g_main_loop_new(nullptr, false);
-    g_timeout_add_seconds(16, [](gpointer) -> gboolean { std::_Exit(1); }, nullptr);
+    g_timeout_add_seconds(16, [](gpointer) -> gboolean { require(false); return G_SOURCE_REMOVE; }, nullptr);
     bool restoredWithoutGrant = true;
     input.restore([&](bool granted) { restoredWithoutGrant = granted; });
     require(!restoredWithoutGrant && fixture.grants == 0);
